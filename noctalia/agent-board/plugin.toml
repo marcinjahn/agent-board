@@ -1,0 +1,60 @@
+id = "marcinjahn/agent-board"
+name = "agent-board"
+version = "1.0.0"
+plugin_api = 42
+license = "MIT"
+icon = "layout-list"
+description = "Shows how many items on agent-board wait for you, and the sessions they are in."
+tags = ["development"]
+dependencies = ["agent-board", "xdg-open"]
+
+[[setting]]
+key = "interval"
+type = "int"
+label_key = "settings.interval.label"
+description_key = "settings.interval.description"
+default = 5
+min = 2
+max = 60
+
+[[setting]]
+key = "command"
+type = "file"
+label_key = "settings.command.label"
+description_key = "settings.command.description"
+default = ""
+
+[[service]]
+id = "reader"
+entry = "reader.luau"
+
+[[widget]]
+id = "mark"
+entry = "mark.luau"
+
+  [[widget.setting]]
+  key = "hide_at_zero"
+  type = "bool"
+  label_key = "settings.hide_at_zero.label"
+  description_key = "settings.hide_at_zero.description"
+  default = false
+
+  [[widget.setting]]
+  key = "count_color"
+  type = "select"
+  label_key = "settings.count_color.label"
+  default = "amber"
+  options = [
+    { value = "amber", label_key = "settings.count_color.amber" },
+    { value = "accent", label_key = "settings.count_color.accent" },
+  ]
+
+[[panel]]
+id = "sessions"
+entry = "sessions.luau"
+width = 380
+height = "content"
+max_height = 560
+placement = "attached"
+position = "auto"
+open_near_click = true

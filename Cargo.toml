@@ -14,6 +14,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 base64 = "0.22.1"
 board-core = { path = "crates/board-core", version = "0.1.0" }
 board-desktop = { path = "crates/board-desktop", version = "0.1.0" }
+board-noctalia = { path = "crates/board-noctalia", version = "0.1.0" }
 board-server = { path = "crates/board-server", version = "0.1.0" }
 board-session-host = { path = "crates/board-session-host", version = "0.1.0" }
 clap = { version = "4.6.10", features = ["derive"] }
@@ -42,6 +43,7 @@ tokio = { version = "1.54.2", features = [
     "process",
     "io-util",
 ] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 tower = "0.5.3"
 tower-http = "0.7.1"
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
@@ -61,6 +63,7 @@ web-push-native = { version = "0.6.0", default-features = false }
 assert_cmd = "2.2.2"
 ece-native = "0.6.0"
 insta = "1.49.0"
+mlua = { version = "0.12.3", default-features = false, features = ["luau", "vendored"] }
 rqrr = { version = "0.11.0", default-features = false }
 tempfile = "3.27.0"
 

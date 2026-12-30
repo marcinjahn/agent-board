@@ -14,6 +14,7 @@ anyhow.workspace = true
 axum.workspace = true
 board-core.workspace = true
 board-desktop.workspace = true
+board-noctalia.workspace = true
 board-server.workspace = true
 board-session-host.workspace = true
 clap.workspace = true

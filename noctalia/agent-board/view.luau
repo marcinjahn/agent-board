@@ -1,0 +1,315 @@
+--!nonstrict
+-- What the widget shows for what was read. Nothing here starts a program or changes the shared state.
+
+local view = {}
+
+local AMBER = "#f0a020"
+local AMBER_INK = "#1a1205"
+
+local DIMMED = 0.45
+local QUIET = 0.8
+
+local FAILURES_UNTIL_TROUBLE = 2
+local QUIET_ROWS_SHOWN = 5
+local LARGEST_COUNT_ON_BAR = 99
+
+local STATES = { ["ok"] = true, ["unreachable"] = true, ["older board"] = true }
+
+local function text(value)
+  if type(value) == "string" or type(value) == "number" then
+    return tostring(value)
+  end
+  return ""
+end
+
+local function list(value)
+  return type(value) == "table" and value or {}
+end
+
+function view.program(configured, installed)
+  local chosen = noctalia.string.trim(text(configured))
+  if chosen:sub(1, 1) == "~" then
+    return noctalia.expandPath(chosen)
+  end
+  if chosen ~= "" then
+    return chosen
+  end
+  local binary = text(list(installed).binary)
+  return binary ~= "" and binary or "agent-board"
+end
+
+function view.command(program)
+  return { program, "waiting", "--json" }
+end
+
+-- The document a finished run printed, or nil where the run counts as a failed reading. The exit
+-- code is not looked at: the command prints a document for a board it cannot reach as well.
+function view.document(result)
+  if result.timedOut then
+    return nil
+  end
+  local document = noctalia.json.decode(result.stdout)
+  if type(document) ~= "table" or not STATES[document.state] then
+    return nil
+  end
+  if document.state == "ok" and type(document.total) ~= "number" then
+    return nil
+  end
+  return document
+end
+
+-- A failed reading keeps the last document, so that one miss changes nothing on the bar.
+function view.nextReading(previous, document, found, installedVersion)
+  previous = list(previous)
+  return {
+    document = document or previous.document,
+    failures = document and 0 or (previous.failures or 0) + 1,
+    found = found,
+    installedVersion = installedVersion,
+  }
+end
+
+local function condition(reading)
+  if reading == nil then
+    return "unread"
+  end
+  if reading.failures >= FAILURES_UNTIL_TROUBLE then
+    return reading.found and "unreachable" or "not found"
+  end
+  if reading.document == nil then
+    return "unread"
+  end
+  return reading.document.state
+end
+
+local function address(value)
+  if type(value) == "string" and (value:find("^http://") or value:find("^https://")) then
+    return value
+  end
+  return nil
+end
+
+function view.boardAddress(reading)
+  return address(list(list(reading).document).boardUrl)
+end
+
+function view.mark(reading, hideAtZero, countColor)
+  local now = condition(reading)
+  if now == "unread" then
+    return { visible = true, image = "mark.svg", opacity = DIMMED, tooltip = noctalia.tr("reading") }
+  end
+  if now ~= "ok" then
+    return {
+      visible = true,
+      image = "mark-off.svg",
+      opacity = DIMMED,
+      tooltip = noctalia.tr(now == "older board" and "older_board" or "unreachable"),
+    }
+  end
+
+  local total = reading.document.total
+  if total <= 0 then
+    return {
+      visible = not hideAtZero,
+      image = "mark.svg",
+      opacity = QUIET,
+      tooltip = noctalia.tr("nothing"),
+    }
+  end
+  local accent = countColor == "accent"
+  return {
+    visible = true,
+    image = "mark.svg",
+    opacity = 1,
+    tooltip = noctalia.tr("waiting", { count = tostring(total) }),
+    count = total > LARGEST_COUNT_ON_BAR and `{LARGEST_COUNT_ON_BAR}+` or tostring(total),
+    fill = accent and "primary" or AMBER,
+    ink = accent and "on_primary" or AMBER_INK,
+  }
+end
+
+local function badge(count, fill, ink)
+  return ui.row({ key = "count", fill = fill, radius = 8, paddingH = 5, align = "center", justify = "center" }, {
+    ui.label({ text = count, color = ink, fontSize = 11, fontWeight = "bold" }),
+  })
+end
+
+function view.markTree(mark, vertical)
+  local children = {
+    ui.image({ key = "mark", path = mark.image, width = 16, height = 16, fit = "contain", opacity = mark.opacity }),
+  }
+  if mark.count then
+    table.insert(children, badge(mark.count, mark.fill, mark.ink))
+  end
+  local container = vertical and ui.column or ui.row
+  return container({ gap = 5, align = "center", justify = "center" }, children)
+end
+
+local function line(key, words)
+  return ui.label({ key = key, text = words, fontSize = 13, color = "on_surface_variant", maxLines = 3 })
+end
+
+local function countOf(session)
+  return type(session.count) == "number" and session.count or 0
+end
+
+local function sessionRow(key, session, open)
+  local count = countOf(session)
+  local quiet = count <= 0 or session.silenced == true
+  local children = {
+    ui.column({ gap = 2, flexGrow = 1 }, {
+      ui.label({
+        text = text(session.title),
+        fontSize = 13,
+        fontWeight = not quiet and "semibold" or nil,
+        color = quiet and "on_surface_variant" or "on_surface",
+        maxLines = 1,
+      }),
+      ui.label({ text = text(session.state), fontSize = 11, color = "on_surface_variant", maxLines = 2 }),
+    }),
+  }
+  if count > 0 then
+    local fill = quiet and "on_surface_variant/0.2" or AMBER
+    table.insert(children, badge(tostring(count), fill, quiet and "on_surface_variant" or AMBER_INK))
+  end
+
+  local url = address(session.url)
+  return ui.row({
+    key = key,
+    gap = 8,
+    align = "center",
+    paddingH = 10,
+    paddingV = quiet and 4 or 8,
+    radius = 8,
+    fill = not quiet and "on_surface/0.07" or nil,
+    onClick = url and function()
+      open(url)
+    end or nil,
+  }, children)
+end
+
+local function sorted(document)
+  local groups, quietTotal, quietGroups = {}, 0, {}
+  for index, group in ipairs(list(document.groups)) do
+    local entry = { key = text(group.key), title = text(group.title), loud = {}, quiet = {} }
+    if entry.key == "" then
+      entry.key = tostring(index)
+    end
+    for _, session in ipairs(list(group.sessions)) do
+      table.insert(countOf(session) > 0 and entry.loud or entry.quiet, session)
+    end
+    if #entry.quiet > 0 then
+      quietTotal += #entry.quiet
+      table.insert(quietGroups, entry.key)
+    end
+    table.insert(groups, entry)
+  end
+  return groups, quietTotal, quietGroups
+end
+
+local function foldedWords(count, groups)
+  local only = #groups == 1 and groups[1]
+  local key = (only == "running" or only == "paused") and `more.{only}` or "more.sessions"
+  return noctalia.tr(key, { count = tostring(count) })
+end
+
+local function sessionList(document, unfolded, actions)
+  local groups, quietTotal, quietGroups = sorted(document)
+  local folded = quietTotal > QUIET_ROWS_SHOWN and not unfolded
+  local children = {}
+  for _, group in ipairs(groups) do
+    local rows = {}
+    local function add(sessions)
+      for _, session in ipairs(sessions) do
+        local key = `session-{group.key}-{#rows + 1}-{text(session.id)}`
+        table.insert(rows, sessionRow(key, session, actions.open))
+      end
+    end
+    add(group.loud)
+    if not folded then
+      add(group.quiet)
+    end
+    if #rows > 0 then
+      table.insert(
+        rows,
+        1,
+        ui.label({ text = group.title, fontSize = 12, fontWeight = "bold", color = "on_surface_variant" })
+      )
+      table.insert(children, ui.column({ key = `group-{group.key}`, gap = 4 }, rows))
+    end
+  end
+  if folded then
+    table.insert(
+      children,
+      ui.row({ key = "more", paddingH = 10, paddingV = 6, radius = 8, onClick = actions.unfold }, {
+        line("more-words", foldedWords(quietTotal, quietGroups)),
+      })
+    )
+  end
+  if #children == 0 then
+    return line("line", noctalia.tr("no_sessions"))
+  end
+  return ui.scroll({ key = "sessions", flexGrow = 1, gap = 12 }, children)
+end
+
+local LINES = {
+  ["unread"] = "reading",
+  ["unreachable"] = "unreachable",
+  ["not found"] = "not_found",
+  ["older board"] = "older_board",
+}
+
+function view.panel(reading, unfolded, actions)
+  local now = condition(reading)
+  local document = list(list(reading).document)
+
+  local head = {
+    ui.label({
+      text = noctalia.tr("name"),
+      fontSize = 16,
+      fontWeight = "bold",
+      color = "on_surface",
+      flexGrow = 1,
+    }),
+  }
+  if now == "ok" then
+    local waiting = document.total > 0
+    table.insert(
+      head,
+      badge(
+        tostring(document.total),
+        waiting and AMBER or "on_surface_variant/0.2",
+        waiting and AMBER_INK or "on_surface_variant"
+      )
+    )
+  end
+
+  local children = { ui.row({ key = "head", gap = 8, align = "center" }, head) }
+  local installedVersion = list(reading).installedVersion
+  if installedVersion and document.widgetVersion and document.widgetVersion ~= installedVersion then
+    table.insert(children, line("older-widget", noctalia.tr("older_widget")))
+  end
+  if now == "ok" then
+    table.insert(children, sessionList(document, unfolded, actions))
+  else
+    table.insert(children, line("line", noctalia.tr(LINES[now])))
+  end
+
+  local board = view.boardAddress(reading)
+  if board then
+    table.insert(
+      children,
+      ui.button({
+        key = "open-board",
+        text = noctalia.tr("open_board"),
+        variant = "primary",
+        onClick = function()
+          actions.open(board)
+        end,
+      })
+    )
+  end
+  return ui.column({ gap = 12, flexGrow = 1 }, children)
+end
+
+return view
