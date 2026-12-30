@@ -2,10 +2,12 @@
    box of the pane as far as it is seen, and how far down the page a sheet over it covers, handed to the style sheet. A sheet lies in
    the browser's top layer, so no pane can hold it. */
 
+import { writeProperty } from "./css-values.ts";
 import { drawnAs, frameBox } from "./frame.ts";
+import { finePointer } from "./layout.ts";
 import { mainScroll, pagePane, placesBarRoom } from "./page.tsx";
 import { scrollerOf } from "./place.ts";
-import { sheetPlace } from "./rules/page-layout.ts";
+import { frameFollows, framePlace, sheetPlace } from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
@@ -16,20 +18,34 @@ export function placeSheet(): void {
   const resume = ControlsStore.resumeSheet.value !== null;
   if (!OpenedStore.opened.value && !LayoutStore.menuOpen.value && !resume)
     return;
+  const arrangement = drawnAs("phone") ? "phone" : "desk";
   const { box, lowerEdge } = sheetPlace({
-    arrangement: drawnAs("phone") ? "phone" : "desk",
+    arrangement,
     pane: scrollerOf(mainScroll()).getBoundingClientRect(),
     frame: frameBox(),
+    frameTop: frameFollows({ arrangement, finePointer: finePointer.matches })
+      ? frameTop()
+      : null,
     placesRoom: placesBarRoom(),
     inUse: LayoutStore.frameInUse.value,
     viewport: LayoutStore.viewportSeen.value,
   });
-  const root = document.documentElement.style;
-  root.setProperty("--sheet-pane-top", `${box.top}px`);
-  root.setProperty("--sheet-pane-left", `${box.left}px`);
-  root.setProperty("--sheet-pane-width", `${box.width}px`);
-  root.setProperty("--sheet-pane-height", `${box.height}px`);
-  root.setProperty("--sheet-lower-edge", `${lowerEdge}px`);
+  writeProperty("--sheet-pane-top", box.top);
+  writeProperty("--sheet-pane-left", box.left);
+  writeProperty("--sheet-pane-width", box.width);
+  writeProperty("--sheet-pane-height", box.height);
+  writeProperty("--sheet-lower-edge", lowerEdge);
+}
+
+/* As readViewport() placed it last. */
+function frameTop(): number {
+  const seen = LayoutStore.viewportSeen.value;
+  const place = framePlace(
+    LayoutStore.frameInUse.value,
+    seen && { height: seen.height, offsetTop: seen.top, scale: seen.scale },
+    window.innerHeight,
+  );
+  return place?.top ?? 0;
 }
 
 /* The panes also change without the window, by their handles and as one beside them closes. */

@@ -279,7 +279,8 @@
   `control`) is `place` of `stores/selection.ts`; `rules/places.ts` says which places a session has
   and which view shows each (`viewOf()`). What scrolls depends on the arrangement: in `desk` the
   sessions list or rail, `#main-scroll` and `#control` each by themselves, in `phone` the pane
-  `#page-pane`. The document does not scroll.
+  `#page-pane`. The document does not scroll, except where a browser scrolls it for a focused field,
+  which is undone for a field in a sheet (see "A sheet and the on-screen keyboard").
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
   `overviewScroller()` and `areaSeen()` (that element's box, on a phone less the room of the bar
   of places over its lower end, `placesBarRoom()`), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
@@ -310,7 +311,8 @@
   (`LayoutStore.controlFocused`), and what is read in the Overview keeps its place (`keepPlace()`).
   On a touch screen a focused field of the page is
   scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
-  until the reader scrolls, and no input sticks to the pane's edge over it. With a coarse pointer what is pressed as a whole (buttons,
+  until the reader scrolls, and no input sticks to the pane's edge over it; a field in a sheet is
+  scrolled only where it is not whole in sight. With a coarse pointer what is pressed as a whole (buttons,
   summaries, labels of checkboxes and radios, the phone's bar and the bar of places) is not selected
   by a long press, and what is read is, an item's title in the label of its checkbox included.
   `phone` drops the columns' boxes with
@@ -354,6 +356,55 @@
   columns take. `sizeColumns()` sets `--sessions-width` and `--main-width` on `.wrap` only where
   the width in use differs from the style sheet's own. The content of the Overview must hold at
   380 px in a wide window.
+
+### A sheet and the on-screen keyboard
+
+While a field in a sheet has the focus on a touch screen, the sheet stands in the visual viewport
+with its lower edge on the keyboard, and the page behind it stands still. Every field that opens a
+keyboard counts by being inside `dialog.sheet` (`sheetAround()` of `components/sheet.tsx`), so a new
+sheet needs nothing of its own.
+
+- The style sheet places every sheet by `--frame-top` and `--frame-height`, the variables of the page
+  frame. A sheet that is measured from a pane (`over-pane`, `clear-of-places`) takes the
+  `--sheet-*` variables besides, which `sheet-place.ts` writes from `sheetPlace()`. CSS alone does
+  not hold: only a layout viewport that shrinks with the keyboard moves a fixed box, which
+  `interactive-widget=resizes-content` in `index.html` asks for. Chrome on Android and Safari from
+  27.3 do that, and nothing is then moved twice, as the visual viewport has no offset in it.
+- WebKit counts `getBoundingClientRect()` from the visual viewport, other engines from the layout
+  viewport. `sheetPlace()` therefore uses only the distance between the pane and the frame, and
+  takes the frame's own top from the caller (`frameTop`). Never add `offsetTop` to a measured box.
+- `viewportTop()` takes the top of the visual viewport from `pageTop` less the document's scroll,
+  because `offsetTop` can be out of date in iOS.
+- iOS may move the visual viewport some 300 ms after its `resize`, without an event. From the focus
+  and from each `resize` and `scroll` of the visual viewport, `on-screen-keyboard.ts` therefore calls
+  `readViewport()` on every frame for `KEYBOARD_FOLLOW_MS`, and then rests. Two equal readings do not
+  end this, as they also come before such a late move. A touch does not end it either; after it, a
+  reader's scroll is kept until the next `resize`.
+- The scroll of the sheet and of the document are taken at the focus. The document's is put back at
+  every reading. Both are put back when the keyboard has closed, by a blur, by a dismissal that
+  leaves the focus, or with the sheet.
+
+`tests/browser/phone-keyboard.ts` is a stand-in for the keyboard: it sets the values and sends the
+events, late or not at all, and can count boxes from either viewport. It shows that the page follows
+what is described here, not what a phone does.
+
+What browsers do, as read on 2026-12-30:
+
+- Chrome on Android resizes only the visual viewport unless the page asks for `resizes-content`; in
+  Safari the layout viewport and viewport units stay
+  (<https://developer.chrome.com/blog/viewport-resize-behavior>).
+- Safari 27.3 supports `interactive-widget`; its notes do not mention pages on the Home Screen
+  (<https://webkit.org/blog/18661/webkit-features-for-safari-27-3/>).
+- WebKit takes the visual viewport's offset off client boxes, `documentToClientOffset()` in
+  <https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/page/LocalFrameView.cpp>.
+- Values that come late, stay after the keyboard has closed, or disagree with `pageTop`:
+  <https://bugs.webkit.org/show_bug.cgi?id=265578>, <https://bugs.webkit.org/show_bug.cgi?id=297779>,
+  <https://bugs.webkit.org/show_bug.cgi?id=311821>. The late move without an event was measured in a
+  simulator of iOS 18 (<https://github.com/human-kit/ui/pull/357>).
+- `overflow: hidden` does not keep iOS from scrolling the document
+  (<https://bugs.webkit.org/show_bug.cgi?id=240860>).
+- The VirtualKeyboard API and `env(keyboard-inset-*)` are not in all browsers, and no source was
+  found for WebKit, so the page does not use them.
 
 ## Sessions on the page
 

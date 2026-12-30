@@ -148,6 +148,11 @@ export function Sheet({
   );
 }
 
+/* The sheet that holds the element, whichever it is. */
+export function sheetAround(element: Element): HTMLDialogElement | null {
+  return element.closest<HTMLDialogElement>("dialog.sheet");
+}
+
 /* The box within fills the dialog, so only the dimmed page has the dialog itself as its target. */
 function isBeside({
   target,

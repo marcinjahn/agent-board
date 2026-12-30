@@ -122,15 +122,31 @@ type VisibleViewport = { height: number; offsetTop: number; scale: number };
 /* In the window, in CSS pixels. */
 type Box = { top: number; left: number; width: number; height: number };
 
+type Span = { top: number; bottom: number };
+
 /* The visible viewport, with its offset in the window as `top`. */
 type SeenViewport = { top: number; height: number; scale: number };
 
+/* What the browser says of where the visible viewport is: in the window (`offsetTop`), in the
+   document (`pageTop`) and how far the document is scrolled. `windowHeight` is that of the window as
+   laid out, which a keyboard over the page leaves as it is. */
+type ViewportOffsets = {
+  offsetTop: number;
+  pageTop: number;
+  scrollY: number;
+  height: number;
+  windowHeight: number;
+};
+
 /* `frame` is the page frame, which holds the pane, `placesRoom` what the bar of the places takes of
-   the frame's lower end, and `inUse` is frameInUse(). */
+   the frame's lower end, and `inUse` is frameInUse(). The pane and the frame are as measured, and
+   `frameTop` is where the frame stands in the window by the style sheet; without it the measured
+   place is that. */
 type SheetPlaceInput = {
   arrangement: Arrangement;
   pane: Box;
   frame: Box;
+  frameTop?: number | null;
   placesRoom: number;
   inUse: boolean;
   viewport: SeenViewport | null;
@@ -283,6 +299,11 @@ var SHORT_UPRIGHT_WIDTH = 600;
    comes back when the keyboard is found closed restarts that wait, and the session is resized once
    and not twice. */
 var KEYBOARD_SETTLE_MS = 150;
+
+/* How long, in milliseconds, a sheet follows the visible viewport after the last thing the browser
+   said of it. Safari on iOS moves the viewport up to some 300 ms after its last event, so two equal
+   readings do not yet mean that it rests. */
+var KEYBOARD_FOLLOW_MS = 1000;
 
 /* Scroll positions are fractional, so a box this close to an end is at that end. */
 var SCROLL_END_SLACK = 1;
@@ -801,6 +822,32 @@ function compactPlace(
   return framePlace(inUse, viewport, windowHeight);
 }
 
+/* Where the visible viewport begins in the window while a sheet's field is typed in. Safari on iOS
+   can report an `offsetTop` that is behind, or one left over from a keyboard that has closed. What
+   it says of the document is right then, and the visible viewport never reaches past the window. */
+function viewportTop(input: ViewportOffsets): number {
+  const top = finite(input.pageTop)
+    ? input.pageTop - input.scrollY
+    : input.offsetTop;
+  const furthest = Math.max(0, input.windowHeight - input.height);
+  return Math.min(Math.max(0, top), furthest);
+}
+
+/* How far to scroll a pane that does not show a field and its label whole, so that they stand in
+   its middle, or the field alone where the pane is too low for both. 0 where they are in sight. */
+function scrollToField(pane: Span, field: Span, label: Span | null): number {
+  const both = label
+    ? {
+        top: Math.min(field.top, label.top),
+        bottom: Math.max(field.bottom, label.bottom),
+      }
+    : field;
+  const room = pane.bottom - pane.top;
+  const shown = both.bottom - both.top <= room ? both : field;
+  if (shown.top >= pane.top && shown.bottom <= pane.bottom) return 0;
+  return (shown.top + shown.bottom - pane.top - pane.bottom) / 2;
+}
+
 /* What is seen of a box of the window above an on-screen keyboard. `viewport` counts only while the
    frame is in use, see framePlace(), and not while the page is pinched. */
 function seenBox(box: Box, inUse: boolean, viewport: SeenViewport | null): Box {
@@ -814,10 +861,20 @@ function seenBox(box: Box, inUse: boolean, viewport: SeenViewport | null): Box {
 
 /* Where a sheet over a pane stands: `box` is what is seen of the pane above the bar of the places,
    and `lowerEdge` is how far down the window the sheet covers the page. On a phone that is the end of
-   the page frame, so that the bar is covered too. */
+   the page frame, so that the bar is covered too.
+   WebKit measures boxes from the visible viewport and other browsers from the window, so only what
+   lies between the pane and the frame is taken from the measured boxes. */
 function sheetPlace(input: SheetPlaceInput): SheetPlace {
-  const { arrangement, pane, frame, placesRoom, inUse, viewport } = input;
-  const { top, left, width } = pane;
+  const { arrangement, pane, placesRoom, inUse, viewport } = input;
+  /* Named one by one: a DOMRect has nothing of its own to spread. */
+  const frame = {
+    top: input.frameTop ?? input.frame.top,
+    left: input.frame.left,
+    width: input.frame.width,
+    height: input.frame.height,
+  };
+  const { left, width } = pane;
+  const top = pane.top - input.frame.top + frame.top;
   const bottom = Math.min(
     top + pane.height,
     frame.top + frame.height - placesRoom,
@@ -1159,6 +1216,7 @@ export type {
   KeyboardRoom,
   VisibleViewport,
   FramePlace,
+  ViewportOffsets,
   SheetPlaceInput,
   SheetPlace,
   PartsInput,
@@ -1199,6 +1257,7 @@ export {
   paneChange,
   KEYBOARD_MIN_HEIGHT,
   KEYBOARD_SETTLE_MS,
+  KEYBOARD_FOLLOW_MS,
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
@@ -1207,6 +1266,8 @@ export {
   frameInUse,
   framePlace,
   compactPlace,
+  viewportTop,
+  scrollToField,
   sheetPlace,
   SQUEEZED_HEIGHT,
   squeezed,

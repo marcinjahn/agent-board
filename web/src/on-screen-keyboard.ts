@@ -3,9 +3,9 @@
 import { controlHasFocus } from "./components/control-view.tsx";
 import { messageField } from "./components/message-box.tsx";
 import { searchInput } from "./components/items-frame.tsx";
-import { isInOpenedRow } from "./components/opened-row.tsx";
+import { sheetAround } from "./components/sheet.tsx";
 import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
-import { cssValue } from "./css-values.ts";
+import { cssValue, writeProperty } from "./css-values.ts";
 import { isInOverview } from "./cursor.ts";
 import { drawnAs, writeCompactView, writeKeyboardUse } from "./frame.ts";
 import { arrangementNow, finePointer, updateLayout } from "./layout.ts";
@@ -22,6 +22,10 @@ import type { KeyboardUse } from "./rules/page-layout.ts";
 import { placeSheet } from "./sheet-place.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as TerminalStore from "./stores/terminal.ts";
+
+function isPinched(): boolean {
+  return (window.visualViewport?.scale ?? 1) > 1;
+}
 
 /* What is seen of the page, which an on-screen keyboard over it takes from. */
 export function visibleHeight(): number {
@@ -51,9 +55,8 @@ function isTextEntry(element: Element): boolean {
     element === searchInput() ||
     isSessionField(element) ||
     (isTextField(element) &&
-      (isInOverview(element) ||
-        isInOpenedRow(element) ||
-        isInStartForm(element)))
+      (isInOverview(element) || isInStartForm(element))) ||
+    (opensKeyboard(element) && sheetAround(element) !== null)
   );
 }
 
@@ -81,25 +84,120 @@ function opensKeyboard(element: EventTarget | null): boolean {
    Null once the reader has scrolled, as their place then counts. */
 let followed: Element | null = null;
 
+/* The sheet whose field is typed in, from the focus until the page frame is at rest again, and what
+   the browser and the page scroll to show the field, as it was before. `pane` is what scrolls in the
+   sheet. */
+type TypedSheet = {
+  sheet: HTMLDialogElement;
+  field: Element;
+  pane: Element | null;
+  paneTop: number;
+  documentTop: number;
+};
+
+let typedSheet: TypedSheet | null = null;
+
+/* The next reading of a sheet that follows the visible viewport, null once it rests, and when it is
+   to rest. */
+let nextFollowing: number | null = null;
+let followsUntil = 0;
+
 /* Only on a touch screen, where a keyboard takes half the view. */
-function followField(field: Element | null): void {
-  const follows =
+function isFollowed(field: Element | null): field is Element {
+  return (
     !!field &&
     isTextEntry(field) &&
     !isSessionField(field) &&
-    matchMedia("(pointer: coarse)").matches;
-  followed = follows ? field : null;
+    matchMedia("(pointer: coarse)").matches
+  );
 }
 
+function followField(field: Element | null): void {
+  followed = isFollowed(field) ? field : null;
+}
+
+/* The touches while a keyboard slides in are not the reader's way to another place. */
 function leaveField(): void {
+  if (nextFollowing === null) followed = null;
+}
+
+/* To be called at the focus, before anything is scrolled for it. The next field of the sheet keeps
+   what was there before the first, as long as the keyboard stays. */
+function typeInSheet(field: Element | null): void {
+  const sheet = isFollowed(field) ? sheetAround(field) : null;
+  if (!field || !sheet) {
+    if (typedSheet && opensKeyboard(field)) {
+      undoDocumentScroll(typedSheet);
+      typedSheet = null;
+    }
+    return;
+  }
+  if (typedSheet?.sheet === sheet && LayoutStore.keyboardUse.value !== null) {
+    typedSheet.field = field;
+  } else {
+    const pane = scrollBoxAround(field);
+    typedSheet = {
+      sheet,
+      field,
+      pane,
+      paneTop: pane?.scrollTop ?? 0,
+      documentTop:
+        typedSheet?.documentTop ?? document.documentElement.scrollTop,
+    };
+  }
+  followViewport();
+}
+
+/* iOS scrolls the document for a focused field, whatever its `overflow`, and the page behind the
+   sheet with it. */
+function undoDocumentScroll({ documentTop }: TypedSheet): void {
+  const root = document.documentElement;
+  if (root.scrollTop !== documentTop)
+    root.scrollTo({ top: documentTop, behavior: "instant" });
+}
+
+/* A sheet that has closed meanwhile starts anew when it opens again. */
+function putBack(typed: TypedSheet): void {
+  undoDocumentScroll(typed);
+  if (typed.sheet.open && typed.pane) typed.pane.scrollTop = typed.paneTop;
   followed = null;
+}
+
+/* Reads on each frame for a while, see KEYBOARD_FOLLOW_MS. */
+function followViewport(): void {
+  if (!typedSheet) return;
+  followsUntil = performance.now() + PageLayout.KEYBOARD_FOLLOW_MS;
+  nextFollowing ??= requestAnimationFrame(readOnFrame);
+}
+
+function readOnFrame(): void {
+  nextFollowing = null;
+  if (!typedSheet || performance.now() >= followsUntil) return;
+  readViewport();
+  nextFollowing = requestAnimationFrame(readOnFrame);
 }
 
 function showFollowedField(): void {
   if (!followed || followed !== document.activeElement) return;
-  if (window.visualViewport && window.visualViewport.scale > 1) return;
-  if (drawnAs("desk") || isInOpenedRow(followed)) centreInPane(followed);
+  if (isPinched()) return;
+  if (sheetAround(followed)) showInPane(followed);
+  else if (drawnAs("desk")) centreInPane(followed);
   else followed.scrollIntoView({ block: "center" });
+}
+
+function showInPane(field: Element): void {
+  const pane = scrollBoxAround(field);
+  if (!pane) return;
+  const label =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+      ? field.labels?.[0]
+      : null;
+  const distance = PageLayout.scrollToField(
+    pane.getBoundingClientRect(),
+    field.getBoundingClientRect(),
+    label?.getBoundingClientRect() ?? null,
+  );
+  if (distance) pane.scrollBy({ top: distance, behavior: "instant" });
 }
 
 /* Scrolls what holds the field and nothing around it, so that the other panes stay as they are. */
@@ -121,12 +219,6 @@ function scrollBoxAround(element: Element): Element | null {
   return box;
 }
 
-function writeProperty(name: string, pixels: number | null | undefined): void {
-  const root = document.documentElement.style;
-  if (pixels === null || pixels === undefined) root.removeProperty(name);
-  else root.setProperty(name, pixels + "px");
-}
-
 /* By the window as it now is: the layout store takes up a new width only after this. */
 function arrangementAndPointer() {
   return {
@@ -145,13 +237,17 @@ function sideInsets(): number {
 
 /* Without a place of their own the style sheet gives the page frame and the compact Control view
    the whole window. */
-function writePlaces(inUse: boolean): void {
-  const { visualViewport, innerWidth, innerHeight } = window;
+function writePlaces(
+  inUse: boolean,
+  { height, top, scale }: LayoutStore.ViewportMeasures,
+): void {
+  const { innerWidth, innerHeight } = window;
+  const viewport = window.visualViewport && { height, offsetTop: top, scale };
   const follows = inUse && PageLayout.frameFollows(arrangementAndPointer());
-  const frame = PageLayout.framePlace(follows, visualViewport, innerHeight);
+  const frame = PageLayout.framePlace(follows, viewport, innerHeight);
   writeProperty("--frame-top", frame?.top);
   writeProperty("--frame-height", frame?.height);
-  const compact = PageLayout.compactPlace(follows, visualViewport, innerHeight);
+  const compact = PageLayout.compactPlace(follows, viewport, innerHeight);
   writeProperty("--visible-top", compact?.top);
   writeProperty("--visible-height", compact?.height);
   LayoutStore.shortUpright.value = PageLayout.shortUpright({
@@ -179,6 +275,21 @@ function readAgainLater(): void {
   }, PageLayout.KEYBOARD_SETTLE_MS);
 }
 
+function viewportTop(): number {
+  const { visualViewport } = window;
+  const { scrollTop, clientHeight } = document.documentElement;
+  if (!visualViewport) return 0;
+  const { offsetTop, pageTop, height, scale } = visualViewport;
+  if (!typedSheet || scale > 1) return offsetTop;
+  return PageLayout.viewportTop({
+    offsetTop,
+    pageTop,
+    scrollY: scrollTop,
+    height,
+    windowHeight: clientHeight,
+  });
+}
+
 /* The one way in which the page takes up what the browser says of the visible viewport and the
    focus. iOS changes the measures late, without an event or not at all, so they are read again
    after a wait: when they are new, when the caller expects them to be late (`again`), and once the
@@ -188,12 +299,13 @@ function readAgainLater(): void {
    key row then comes and goes together with the keyboard, and the session is resized once for
    both. */
 function readViewport({ again = false, waited = false } = {}): void {
+  if (typedSheet && !isPinched()) undoDocumentScroll(typedSheet);
   const seen = LayoutStore.viewportSeen.value;
   const measures: LayoutStore.ViewportMeasures = {
     width: window.innerWidth,
     insets: sideInsets(),
     height: visibleHeight(),
-    top: window.visualViewport?.offsetTop ?? 0,
+    top: viewportTop(),
     scale: window.visualViewport?.scale ?? 1,
   };
   const resized =
@@ -227,10 +339,17 @@ function readViewport({ again = false, waited = false } = {}): void {
   const takesFocusUp = refocused && atRest;
   if (takesFocusUp) LayoutStore.controlFocused.value = controlHasFocus();
 
-  writePlaces(inUse);
+  const hadKeyboard = LayoutStore.keyboardUse.value !== null;
+  writePlaces(inUse, measures);
   updateKeyboard(measures, takesFocusUp);
   placeSheet();
   if (changed) showFollowedField();
+  /* After a blur only once the frame is at rest: until then the sheet stays under the finger that
+     presses its button. */
+  const dismissed =
+    hadKeyboard && fieldFocused && LayoutStore.keyboardUse.value === null;
+  if (typedSheet && (dismissed || !inUse)) putBack(typedSheet);
+  if (!inUse) typedSheet = null;
   /* Coming to rest, or into use again, moves the page only where the visible viewport is not the
      whole window. */
   const moved =
@@ -303,6 +422,8 @@ function updateKeyboard(
 /* A keyboard may come in several steps, so each of them brings the field into sight again, once the
    frame has its new height. */
 function followSize(): void {
+  if (typedSheet) followField(typedSheet.field);
+  followViewport();
   readViewport({ again: true });
   showFollowedField();
 }
@@ -311,10 +432,16 @@ function readNowAndLater(): void {
   readViewport({ again: true });
 }
 
+function followOffset(): void {
+  followViewport();
+  readNowAndLater();
+}
+
 /* Follows the window, the visible viewport and the focus from here on, and first works out where
    the page stands. */
 export function followKeyboard(): void {
   document.addEventListener("focusin", ({ relatedTarget }) => {
+    typeInSheet(document.activeElement);
     readViewport();
     /* The focus given back after a copy is no move of the user's. */
     if (
@@ -332,8 +459,10 @@ export function followKeyboard(): void {
   });
   /* A press on the field that has the focus can open the keyboard again without a focusin. */
   document.addEventListener("pointerdown", ({ target }) => {
-    if (target instanceof Element && target === document.activeElement)
+    if (target instanceof Element && target === document.activeElement) {
+      typeInSheet(target);
       followField(target);
+    }
   });
   const byReader = { capture: true, passive: true };
   document.addEventListener("touchmove", leaveField, byReader);
@@ -341,7 +470,11 @@ export function followKeyboard(): void {
   finePointer.addEventListener("change", () => readViewport());
   window.addEventListener("resize", followSize);
   window.visualViewport?.addEventListener("resize", followSize);
-  window.visualViewport?.addEventListener("scroll", readNowAndLater);
+  window.visualViewport?.addEventListener("scroll", followOffset);
+  /* Only the document's own scroll comes here. */
+  window.addEventListener("scroll", () => {
+    if (typedSheet) readViewport();
+  });
   window.addEventListener("pageshow", readNowAndLater);
   window.addEventListener("orientationchange", readNowAndLater);
   document.addEventListener("visibilitychange", () => {

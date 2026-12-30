@@ -50,6 +50,8 @@ const {
   frameInUse,
   framePlace,
   compactPlace,
+  viewportTop,
+  scrollToField,
   sheetPlace,
   squeezed,
   SQUEEZED_HEIGHT,
@@ -1793,6 +1795,80 @@ test("a sheet over an open keyboard ends where the visible area does, wherever t
     place(PANE, WINDOW_FRAME),
     { box: { top: 120, left: 0, width: 390, height: 544 }, lowerEdge: 664 },
     "a page that does not stand on the visible area yet",
+  );
+});
+
+test("a sheet stands the same whether boxes are measured from the window or from a visible area that was moved down", function () {
+  const viewport = { top: 260, height: 407, scale: 1 };
+  /* As in a DOMRect, none of the values is the object's own. */
+  const measured = (box: typeof PANE): typeof PANE => Object.create(box);
+  const place = (measuredFrom: number) =>
+    sheetPlace({
+      arrangement: "phone",
+      pane: measured({
+        top: 312 - measuredFrom,
+        left: 0,
+        width: 375,
+        height: 355,
+      }),
+      frame: measured({
+        top: 260 - measuredFrom,
+        left: 0,
+        width: 375,
+        height: 407,
+      }),
+      frameTop: 260,
+      placesRoom: 0,
+      inUse: true,
+      viewport,
+    });
+  for (const measuredFrom of [0, viewport.top])
+    assert.deepStrictEqual(place(measuredFrom), {
+      box: { top: 312, left: 0, width: 375, height: 355 },
+      lowerEdge: 667,
+    });
+});
+
+test("the visible area begins where the document says, and never reaches past the window", function () {
+  const top = (offsets: Partial<Parameters<typeof viewportTop>[0]>) =>
+    viewportTop({
+      offsetTop: 0,
+      pageTop: 0,
+      scrollY: 0,
+      height: 407,
+      windowHeight: 667,
+      ...offsets,
+    });
+  assert.strictEqual(top({}), 0);
+  assert.strictEqual(top({ offsetTop: 260, pageTop: 260 }), 260);
+  assert.strictEqual(top({ offsetTop: 24, pageTop: 260 }), 260, "behind");
+  assert.strictEqual(top({ pageTop: 300, scrollY: 200 }), 100, "scrolled");
+  assert.strictEqual(top({ offsetTop: 90, pageTop: NaN }), 90, "unknown");
+  assert.strictEqual(
+    top({ offsetTop: 24, pageTop: 24, height: 667 }),
+    0,
+    "left over from a keyboard that has closed",
+  );
+});
+
+test("a pane scrolls only for a field that is not in sight whole, together with its label", function () {
+  const pane = { top: 100, bottom: 300 };
+  const label = { top: 80, bottom: 96 };
+  assert.strictEqual(
+    scrollToField(pane, { top: 256, bottom: 300 }, null),
+    0,
+    "in sight",
+  );
+  assert.strictEqual(scrollToField(pane, { top: 380, bottom: 420 }, null), 200);
+  assert.strictEqual(
+    scrollToField(pane, { top: 100, bottom: 144 }, label),
+    -88,
+    "for the label",
+  );
+  assert.strictEqual(
+    scrollToField({ top: 100, bottom: 150 }, { top: 100, bottom: 144 }, label),
+    0,
+    "too low for both",
   );
 });
 
