@@ -77,9 +77,9 @@ See [Notifications and push](notifications.md). A value other than those named s
 
 See [Usage and this PC](usage.md).
 
-| Setting                             | Default | What it says                                                                                                                                                                            |
-| ----------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGENT_BOARD_USAGE`                 | Off     | `1`, `true` or `yes` turns reading the usage on; `0`, `false`, `no` or no value leaves it off; any other value stops the server.                                                        |
-| `AGENT_BOARD_USAGE_COMMAND`         | `cswap` | The program that reports the usage: an absolute path, or a name looked up on the server's `PATH`.                                                                                       |
-| `AGENT_BOARD_USAGE_REFRESH_MINUTES` | `5`     | The minutes from one reading to the next, a whole number, at least 4. A number under 4 is taken as 4 and anything else that is not a whole number as 5; with usage on, the log says so. |
-| `AGENT_BOARD_USAGE_WARN_PERCENT`    | `80`    | From which used share the page shows a subscription as [nearly used up](usage.md#nearly-used-up-and-used-up): 1 to 100, without `%`. Any other value stops the server.                  |
+| Setting                             | Default | What it says                                                                                                                                                                                                     |
+| ----------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENT_BOARD_USAGE`                 | Off     | `1`, `true` or `yes` turns reading the usage on; `0`, `false`, `no` or no value leaves it off; any other value stops the server.                                                                                 |
+| `AGENT_BOARD_USAGE_COMMAND`         | `cswap` | The program that reports the usage: an absolute path, or a name looked up on the server's `PATH`.                                                                                                                |
+| `AGENT_BOARD_USAGE_REFRESH_MINUTES` | `5`     | The minutes from one reading to the next, a whole number, at least 4. A number under 4 is taken as 4 and anything else that is not a whole number as 5; with usage on, the log says so.                          |
+| `AGENT_BOARD_USAGE_WARN_PERCENT`    | `80`    | From which used share the page shows a subscription as [nearly used up](usage.md#nearly-used-up-and-used-up): a whole number from 1 to 100, without `%`. Any other value stops the server, with usage on or off. |
