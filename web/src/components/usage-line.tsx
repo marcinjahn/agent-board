@@ -14,6 +14,7 @@ import {
   isUsageMissing,
   shortForm,
   usagePart,
+  usageReadWords,
 } from "../rules/usage-accounts.ts";
 import type { AccountView, WindowView } from "../rules/usage-accounts.ts";
 import {
@@ -34,6 +35,11 @@ const line = createRef<HTMLButtonElement>();
 
 const isHostAway = computed(() =>
   saysNotReached(usage.value, machine.value, BoardStore.offline.value),
+);
+
+/* The row of the machine stands and has nothing to tell of it, as while the host is away. */
+const isMachineRowFree = computed(
+  () => !isMachineMissing(machine.value) && !machineView(machine.value),
 );
 
 export function usageLineHasFocus(): boolean {
@@ -74,17 +80,25 @@ function Rows({ timeLabels }: { timeLabels: number }) {
   return (
     <>
       <FirstAccount timeLabels={timeLabels} />
-      <Machine />
+      <Machine timeLabels={timeLabels} />
     </>
   );
+}
+
+const usageNow = () =>
+  usagePart(usage.value, Date.now(), isUsageFromBeforeAbsence.value);
+
+/* The age of a current reading that is from before an absence of the host, which the free row of the
+   machine tells, for the count of the other accounts to stay. */
+function agoForMachineRow({ isOld, ago }: AccountView): string | null {
+  return isMachineRowFree.value && !isOld ? ago : null;
 }
 
 /* Holds its row while the answer is awaited. Says its times anew whenever `timeLabels` is
    another. */
 function FirstAccount(_: { timeLabels: number }) {
-  const held = usage.value;
-  if (isUsageMissing(held)) return null;
-  const part = usagePart(held, Date.now(), isUsageFromBeforeAbsence.value);
+  if (isUsageMissing(usage.value)) return null;
+  const part = usageNow();
   if (part.kind === "nothing") return <span class="usage-row" />;
   if (part.kind === "quiet")
     return (
@@ -99,7 +113,12 @@ function FirstAccount(_: { timeLabels: number }) {
   return (
     <span class="usage-row">
       {shown.map((account) => (
-        <Account key={account.label} account={account} more={more} />
+        <Account
+          key={account.label}
+          account={account}
+          ago={agoForMachineRow(account) ? null : account.ago}
+          more={more}
+        />
       ))}
     </span>
   );
@@ -127,8 +146,16 @@ function Rest({ ago, more }: { ago: string | null; more: number }) {
 
 /* Not `AccountName`, whose two boxes would be two cells of the row: here the name is a cell of its
    own, and its mark stands with what follows it. */
-function Account({ account, more }: { account: AccountView; more: number }) {
-  const { label, activity, line, fiveHour, sevenDay, ago } = account;
+function Account({
+  account,
+  ago,
+  more,
+}: {
+  account: AccountView;
+  ago: string | null;
+  more: number;
+}) {
+  const { label, activity, line, fiveHour, sevenDay } = account;
   return (
     <>
       <Said words={accountSpoken(account)} />
@@ -163,11 +190,28 @@ function Window({ name, window }: { name: string; window: WindowView }) {
   );
 }
 
-function Machine() {
+/* Already spoken with the account. Says its time anew whenever `timeLabels` is another. */
+function UsageRead(_: { timeLabels: number }) {
+  const part = usageNow();
+  if (part.kind !== "accounts") return null;
+  const ago = agoForMachineRow(part.accounts[0]!);
+  return ago ? (
+    <span class="usage-age" aria-hidden="true">
+      {usageReadWords(ago)}
+    </span>
+  ) : null;
+}
+
+function Machine({ timeLabels }: { timeLabels: number }) {
   const held = machine.value;
   if (isMachineMissing(held)) return null;
   const view = machineView(held);
-  if (!view) return <span class="usage-row" />;
+  if (!view)
+    return (
+      <span class="usage-row">
+        <UsageRead timeLabels={timeLabels} />
+      </span>
+    );
   const { cpu, memory } = view;
   return (
     <span class="usage-row">

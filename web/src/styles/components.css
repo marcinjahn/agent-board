@@ -5172,10 +5172,37 @@
   /* With the strip's gap, each side of the line has at least twice the room of any gap within an
      account, and more the wider the strip is. */
   .usage-strip > .usage-rule {
+    --rule-room: clamp(var(--usage-gap), 2.5cqw - 18px, 26px);
     width: 1px;
     height: 32px;
-    margin-inline: clamp(var(--usage-gap), 2.5cqw - 18px, 26px);
-    background: var(--line);
+    margin-inline: var(--rule-room);
+  }
+
+  .usage-strip > .usage-rule::before {
+    display: block;
+    width: 1px;
+    height: 100%;
+    background: var(--ink-3);
+    content: "";
+  }
+
+  /* The line after the last account, or after "+N", takes the room up to the machine's figures, and is
+     drawn only where that leaves them close behind it. */
+  .usage-strip > .usage-rule:not(:has(~ :is(.usage-name, .usage-more))) {
+    container: usage-rule / inline-size;
+    flex: 1 0 calc(1px + var(--rule-room));
+    margin-right: 0;
+  }
+
+  @container usage-rule (width > 80px) {
+    .usage-strip > .usage-rule::before {
+      content: none;
+    }
+  }
+
+  /* The word "active" takes what is free before the line after the last account does. */
+  .usage-strip > .usage-active {
+    flex-grow: 1000000;
   }
 
   /* No line ends the strip. */
@@ -5380,7 +5407,7 @@
     white-space: nowrap;
   }
 
-  .usage-row > .usage-words {
+  .usage-row > :is(.usage-words, .usage-age) {
     grid-column: 1 / -1;
     contain: inline-size;
   }

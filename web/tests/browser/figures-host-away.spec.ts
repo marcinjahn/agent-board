@@ -255,28 +255,18 @@ for (const where of ["the list", "a session"] as const)
           : null,
       head: isMobile ? null : await stateLineUnderTitle(page),
     });
-    /* On a phone the age takes the place of the count of the other accounts and is wider, which
-       narrows the column of the names: within the account's row, and only there, `left`, `right`
-       and `width` may differ. */
-    const comparedWhileAway = ({
-      account,
-      ...others
-    }: Awaited<ReturnType<typeof standing>>) => ({
-      ...others,
-      account: isMobile
-        ? account?.map(({ top, bottom, height }) => ({ top, bottom, height }))
-        : account,
-    });
     const before = await standing();
     if (isMobile && onList) await expectSideBySideWithin(accountRow);
 
     host.stop();
     await poll(page);
     await expect.poll(() => inSight(page, OLD)).toEqual([]);
-    expect(comparedWhileAway(await standing()), "the host is away").toEqual(
-      comparedWhileAway(before),
-    );
-    if (isMobile && onList) await expectSideBySideWithin(accountRow);
+    expect(await standing(), "the host is away").toEqual(before);
+    if (isMobile && onList) {
+      await expectSideBySideWithin(accountRow);
+      await expect(accountRow.locator(".usage-rest")).toHaveText("+2 more");
+      await expect(rows.nth(1)).toHaveText(/^Usage read just\snow$/);
+    }
     if (onList) await expect(part).not.toContainText(NOT_REACHED);
     const asked = { ...resources.asked };
     await page.clock.runFor(30 * SECOND);
@@ -305,11 +295,12 @@ async function openForAges(
   const part = partOf(page, isMobile);
   await expect(part).toContainText("62%");
   await page.clock.pauseAt(Date.now() + 60_000);
-  /* The phone's line has the age in the place of the count of the other accounts. Not the whole
-     part, whose unseen words tell that the use rose just now. */
+  /* The phone's line has the age in the row of the machine, or in the place of the count of the other
+     accounts once the machine's figures are back before the usage. Not the whole part, whose unseen
+     words tell that the use rose just now. */
   const age = /just\snow|\sago/;
   const onPart = part
-    .locator(isMobile ? ".usage-rest" : ".usage-age")
+    .locator(isMobile ? ".usage-rest, .usage-age" : ".usage-age")
     .filter({ hasText: age });
   const inView = page
     .locator("#usage-details .usage-age")

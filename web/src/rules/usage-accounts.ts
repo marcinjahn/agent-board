@@ -180,13 +180,18 @@ export function usageFoot(
     read:
       readSecondsAgo === undefined
         ? null
-        : "Usage read " +
-          agoAfter(readSecondsAgo * 1000 + sinceAnswer(held.at, now)),
+        : usageReadWords(
+            agoAfter(readSecondsAgo * 1000 + sinceAnswer(held.at, now)),
+          ),
     active:
       within === undefined
         ? null
         : `Active: use rose in a reading of the last ${within} min. It follows the readings, so it can lag.`,
   };
+}
+
+export function usageReadWords(ago: string): string {
+  return "Usage read " + ago;
 }
 
 function sinceAnswer(at: number, now: number): number {

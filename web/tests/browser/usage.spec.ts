@@ -52,6 +52,8 @@ const NARROWER_THAN_ANY = { width: 240, height: 640 };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const SETTLED_MS = 1000;
+/* The most room after which the strip still draws the line after its last account. */
+const CLOSE_BEHIND = 81;
 
 const plainSpaces = (text: string) => text.replace(/\s/g, " ");
 
@@ -152,8 +154,17 @@ function shrunkBesideRoom(part: Locator, fullBar = 0): Promise<string[]> {
           active.querySelector(".usage-dot")!.getBoundingClientRect().right,
       );
       const pushed = row.querySelector(".usage-rest, .usage-meter");
-      if (pushed) blank.push(parseFloat(getComputedStyle(pushed).marginLeft));
-      else {
+      if (pushed) {
+        blank.push(parseFloat(getComputedStyle(pushed).marginLeft));
+        /* On the strip the line after the last account takes the room before the meters. */
+        for (const rule of row.querySelectorAll(":scope > .usage-rule")) {
+          const { flexGrow, marginLeft } = getComputedStyle(rule);
+          if (Number(flexGrow) > 0)
+            blank.push(
+              rule.getBoundingClientRect().width - 1 - parseFloat(marginLeft),
+            );
+        }
+      } else {
         const tail = row.querySelector(".usage-values") ?? row;
         blank.push(
           tail.getBoundingClientRect().right -
@@ -381,26 +392,44 @@ function partings(strip: Locator) {
           );
       }
     }
+    /* The line stands at the start of its part, which after the last account reaches up to what
+       follows. */
+    const isDrawn = (part: Element) =>
+      isSeen(part) && getComputedStyle(part, "::before").content !== "none";
     return {
       inner: Math.max(...inner),
-      lines: parts.flatMap((part, index) =>
-        isLine(part) && isSeen(part)
-          ? [
-              {
-                before: between(parts[index - 1]!, part),
-                after: between(part, parts[index + 1]!),
-                height: box(part).height,
-              },
-            ]
+      /* From the start of the line after the last account to what follows it. */
+      roomAtEnd: parts.flatMap((part, index) =>
+        isLine(part) &&
+        isSeen(part) &&
+        !parts[index + 1]!.matches(".usage-name, .usage-more")
+          ? [box(parts[index + 1]!).left - box(part).left]
           : [],
-      ),
+      )[0],
+      lines: parts.flatMap((part, index) => {
+        if (!isLine(part) || !isDrawn(part)) return [];
+        const { left } = box(part);
+        const drawn = getComputedStyle(part, "::before");
+        const next = parts[index + 1]!;
+        return [
+          {
+            before: left - box(parts[index - 1]!).right,
+            after: box(next).left - (left + parseFloat(drawn.width)),
+            height: parseFloat(drawn.height),
+          },
+        ];
+      }),
     };
   });
 }
 
-async function expectParted(strip: Locator, lines: number, where: string) {
+/* `between` lines stand before an account or "+N"; one more ends the last of them where the machine's
+   figures follow close behind it. */
+async function expectParted(strip: Locator, between: number, where: string) {
   const parted = await partings(strip);
-  expect(parted.lines, where).toHaveLength(lines);
+  const endsClose =
+    parted.roomAtEnd !== undefined && parted.roomAtEnd <= CLOSE_BEHIND;
+  expect(parted.lines, where).toHaveLength(between + (endsClose ? 1 : 0));
   for (const { before, after, height } of parted.lines) {
     expect.soft(before, where).toBeGreaterThanOrEqual(2 * parted.inner);
     expect.soft(after, where).toBeGreaterThanOrEqual(2 * parted.inner);
@@ -531,8 +560,17 @@ test.describe("the usage strip", () => {
           const where = `${listed.length} accounts at ${size.width} px in ${font}`;
           /* The minutes run through at once may have left the host looking away for a moment. */
           await expect(strip.locator(".usage-figure").first()).toBeVisible();
-          /* One after each account that stands, and one after "+1". */
-          await expectParted(strip, listed.length, where);
+          /* One before each further account that stands, and one before "+1". */
+          await expectParted(strip, listed.length - 1, where);
+          const ending = strip.locator(".usage-rule").last();
+          const drawn = () =>
+            ending.evaluate(
+              (rule) => getComputedStyle(rule, "::before").content !== "none",
+            );
+          if (size === WIDE) expect(await drawn(), where).toBe(false);
+          if (size === NARROWEST) expect(await drawn(), where).toBe(true);
+          if (size === DESK && listed === three)
+            expect(await drawn(), where).toBe(true);
           expect(await crowding(strip), where).toEqual([]);
           expect((await rectangleOf(strip)).height, where).toBe(56);
         }
@@ -600,7 +638,7 @@ hostTest(
       await page.setViewportSize(size);
       const where = `${size.width} px`;
       /* The machine's figures are let go with the host: nothing follows the last account. */
-      await expectParted(strip, 1, where);
+      await expectParted(strip, listed.length - 1, where);
       await expect(strip.locator(".usage-rule").last()).toBeHidden();
       for (const age of await ages.all()) {
         const outside = await age.evaluate((element) => {
