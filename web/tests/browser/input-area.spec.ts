@@ -373,7 +373,10 @@ testOnKeptSession(
     for (const colorScheme of ["light", "dark"] as const)
       await testOnKeptSession.step(colorScheme, async () => {
         await page.emulateMedia({ colorScheme });
-        await expectFills({ picture: "var(--fill)", field: "var(--fill)" });
+        await expectFills({
+          picture: "var(--message-fill)",
+          field: "var(--message-fill)",
+        });
         if (!isMobile) return;
 
         await openKeyboard(page, keyboard, 400);

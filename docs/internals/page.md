@@ -533,13 +533,18 @@ What browsers do, as read on 2026-12-30:
 - The closed box stays on the page, transparent and with its controls inert, so that a screen reader
   still tells what becomes of the messages. It grows out of the button and goes back into it
   (`--reveal-x`, `--reveal-y`), with `--motion-reveal-in`, `--motion-reveal-out` and
-  `--motion-reveal-ease` of `tokens.css`. The bar and the button fade each by itself in half that
-  time: an opacity on their row would take their blur away. Only `opacity` and `transform` move, so
-  the state is there at once. Nothing moves with reduced motion or on the keyboard.
+  `--motion-reveal-ease` of `tokens.css`. What goes fades out in the first sixth of that time, and
+  only then does what comes fade in: the bar and the button on one side, what is in the box on the
+  other, so that the controls of the two are never read at once. The box's ground is there after the
+  first sixth of the opening and stays until the box's controls have gone. The bar and the button
+  fade each by itself: an opacity on their row would take their blur away. Only `opacity` and
+  `transform` move, so the state is there at once. Nothing moves with reduced motion or on the
+  keyboard.
+- The bar and the button are translucent. The open box is not, as it is read and written in.
 - The box's controls are told by their fills. The field's border is transparent, not gone: forced
   colours draw it, and with `prefers-contrast: more` it takes `--edge`. In the `desk` arrangement's
   `.overview-foot` the box is on another ground, so its field and picture button are filled with
-  `--bg`; in the phone's, which has the ground of the bar, they and the close button keep `--fill`.
+  `--bg`; on a phone and in Control they and the close button have `--message-fill`.
 - `components/key-row.tsx` draws the keys under the Control view's box. A key is a `button.key` with
   a `span.key-face` in it. The button is what is pressed, and the buttons stand edge to edge, so that
   no press falls between two keys. The face is what is seen, narrower by `--key-inset` at each side,

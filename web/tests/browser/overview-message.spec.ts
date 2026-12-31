@@ -1050,7 +1050,10 @@ test("a phone's row looks as in the Control view, evenly inside its box and with
   for (const colorScheme of ["light", "dark"] as const)
     await test.step(colorScheme, async () => {
       await page.emulateMedia({ colorScheme });
-      await expectFills({ button: "var(--fill)", field: "var(--fill)" });
+      await expectFills({
+        button: "var(--message-fill)",
+        field: "var(--message-fill)",
+      });
 
       await row.field.tap();
       await keyboard.leaves({ height: 400, top: 0 });

@@ -1,7 +1,7 @@
 /* The message button beside the bar of the places, the row the two make, and the box that opens from
    the button. The sessions and the delivery of messages are stand-ins. */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import { deployEntry, DeployQueue, pullUrl } from "./deploy-queue";
@@ -425,6 +425,57 @@ test.describe("on a phone", () => {
       "Tab goes from Send to the messages sent",
     ).toBe(true);
   });
+
+  test("a long message sent is told on two lines, and the box grows upward for it", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ items: shelves() });
+    await StandInDelivery.to(page, sid);
+    await page.goto(`/#${sid}`);
+    await openMessageBox(page);
+    const alone = await rectangleOf(field(page));
+    const box = await rectangleOf(overviewFoot(page));
+
+    await field(page).fill("Count the returns of the week. ".repeat(10));
+    await sendButton(page).tap();
+    await expect(sentLines(page)).toContainText("Sending.");
+    const text = sentLines(page).locator(".sent-message-text");
+    const leading = await text.evaluate((element) =>
+      parseFloat(getComputedStyle(element).lineHeight),
+    );
+    expect((await rectangleOf(text)).height).toBeCloseTo(2 * leading, 0);
+
+    await expect.poll(() => rectangleOf(field(page))).toEqual(alone);
+    const grown = await rectangleOf(overviewFoot(page));
+    expect(grown.bottom).toBeCloseTo(box.bottom, 0);
+    expect(grown.top).toBeLessThanOrEqual(box.top - 2 * leading);
+  });
+
+  for (const scheme of ["light", "dark"] as const)
+    test(`nothing of the list shows through the open box in the ${scheme} scheme`, async ({
+      page,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({ items: shelves() });
+      await StandInDelivery.to(page, sid);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(`/#${sid}`);
+      await openMessageBox(page);
+      const alphaOf = (part: Locator) =>
+        part.evaluate((element) => {
+          const { backgroundColor } = getComputedStyle(element);
+          return Number(backgroundColor.match(/[\d.]+/g)![3] ?? 1);
+        });
+
+      expect(await alphaOf(overviewFoot(page)), "the box").toBe(1);
+      await field(page).fill("Count them.");
+      await sendButton(page).tap();
+      await expect(sentLines(page)).toContainText("Count them.");
+      expect(await alphaOf(overviewFoot(page)), "with a message sent").toBe(1);
+      for (const part of [bar(page), messageButton(page)])
+        expect(await alphaOf(part), "the row").toBeLessThan(1);
+    });
 
   test("Tab reaches the row while the box is closed, and the box alone while it is open", async ({
     page,
@@ -914,6 +965,42 @@ test.describe("on a phone", () => {
         );
       });
 
+    test.describe("on a wide phone", () => {
+      test.use({ viewport: PHONES[1] });
+
+      test("the reason stands beside the close button, and the way to Control ends the box", async ({
+        page,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add({ items: shelves() });
+        const delivery = await StandInDelivery.to(page, sid);
+        await page.clock.install();
+        await page.goto(`/#${sid}`);
+        await expect(messageButton(page)).toBeVisible();
+        await delivery.stopsTaking();
+        await expect(messageButton(page)).toHaveAttribute("data-dimmed");
+        await openMessageBox(page);
+
+        const line = overviewFoot(page).locator(".overview-foot-line");
+        await expect(line).toContainText(LINE);
+        const reasonLeft = await line.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element.firstChild!);
+          return range.getBoundingClientRect().left;
+        });
+        const close = await rectangleOf(closeBoxButton(page));
+        const whole = await rectangleOf(overviewFoot(page));
+        const toControl = await rectangleOf(
+          line.getByRole("button", { name: "Open Control" }),
+        );
+        expect(reasonLeft - close.right).toBeCloseTo(8, 0);
+        expect(whole.right - toControl.right).toBeCloseTo(
+          close.left - whole.left,
+          0,
+        );
+      });
+    });
+
     test("a message that did not arrive marks the button", async ({
       page,
       sessions,
@@ -962,7 +1049,7 @@ test.describe("on a phone", () => {
                   {
                     id,
                     property: transition.transitionProperty,
-                    duration: effect.getTiming().duration,
+                    end: Number(effect.getComputedTiming().endTime),
                     easing: effect.getTiming().easing,
                   },
                 ]
@@ -970,7 +1057,69 @@ test.describe("on a phone", () => {
           });
       }, button);
 
-    test("fades and grows the box, and fades the row, in the tokens' times", async ({
+    /** Presses a button, and tells at each time of the motion how strongly each part is drawn. */
+    const drawnAt = (page: Page, button: string, times: number[]) =>
+      page.evaluate(
+        ([button, times]) => {
+          document.querySelector<HTMLElement>(button)!.click();
+          const transitions = document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition);
+          for (const transition of transitions) transition.pause();
+          const strongest = (selector: string) =>
+            Math.max(
+              ...[...document.querySelectorAll(selector)].map((element) =>
+                Number(getComputedStyle(element).opacity),
+              ),
+            );
+          const drawn = times.map((time) => {
+            for (const transition of transitions) transition.currentTime = time;
+            const box = strongest("#message-foot");
+            return {
+              time,
+              box,
+              boxControls:
+                box * strongest(".message-close, .overview-foot .message-box"),
+              row: strongest("#places-bar, #message-button"),
+            };
+          });
+          for (const transition of transitions) transition.finish();
+          return drawn;
+        },
+        [button, times] as const,
+      );
+
+    test("never draws the controls of the box and those of the row at once", async ({
+      page,
+    }) => {
+      const times = Array.from({ length: 51 }, (_, step) => 5 * step);
+      for (const [button, atEnd] of [
+        ["#message-button", { box: 1, boxControls: 1, row: 0 }],
+        [".message-close", { box: 0, boxControls: 0, row: 1 }],
+      ] as const) {
+        const drawn = await drawnAt(page, button, times);
+        expect
+          .soft(
+            drawn.filter(
+              ({ boxControls, row }) => Math.min(boxControls, row) > 0.1,
+            ),
+            `after a press of ${button}`,
+          )
+          .toEqual([]);
+        expect(drawn.at(-1)).toMatchObject(atEnd);
+        await atRest(overviewFoot(page));
+        await atRest(page.locator("#places-row"));
+      }
+    });
+
+    test("hides the list behind the box from the first quarter of the opening on", async ({
+      page,
+    }) => {
+      const [{ box }] = await drawnAt(page, "#message-button", [60]);
+      expect(box).toBe(1);
+    });
+
+    test("fades and grows the box, and fades the row, within the tokens' times", async ({
       page,
     }) => {
       const tokens = await page.evaluate(() => {
@@ -983,9 +1132,9 @@ test.describe("on a phone", () => {
         };
       });
 
-      for (const [button, box, row] of [
-        ["#message-button", tokens.in, tokens.in / 2],
-        [".message-close", tokens.out, tokens.out / 2],
+      for (const [button, whole] of [
+        ["#message-button", tokens.in],
+        [".message-close", tokens.out],
       ] as const) {
         const transitions = await transitionsOfPress(page, button);
         expect(
@@ -996,8 +1145,9 @@ test.describe("on a phone", () => {
           "message-foot transform",
           "places-bar opacity",
         ]);
-        for (const { id, duration, easing } of transitions) {
-          expect(duration, id).toBe(id === "message-foot" ? box : row);
+        for (const { id, property, end, easing } of transitions) {
+          if (property === "transform") expect(end, id).toBe(whole);
+          else expect(end, id).toBeLessThan(whole);
           expect(easing, id).toBe(tokens.easing);
         }
         await expect(bar(page)).toHaveCSS("transform", "none");
@@ -1023,23 +1173,26 @@ test.describe("on a phone", () => {
     test("turns back from where it is when the box is closed while it opens", async ({
       page,
     }) => {
-      const opacities = await page.evaluate(async () => {
+      const sizes = await page.evaluate(async () => {
         const box = document.getElementById("message-foot")!;
+        const size = () => new DOMMatrix(getComputedStyle(box).transform).a;
         const frame = () => new Promise(requestAnimationFrame);
+        const seen = [size()];
         document.getElementById("message-button")!.click();
         await frame();
         await frame();
         document.querySelector<HTMLElement>(".message-close")!.click();
-        const seen: number[] = [];
         do {
-          seen.push(Number(getComputedStyle(box).opacity));
+          seen.push(size());
           await frame();
         } while (box.getAnimations().length > 0);
-        seen.push(Number(getComputedStyle(box).opacity));
+        seen.push(size());
         return seen;
       });
-      expect(Math.max(...opacities)).toBeLessThan(1);
-      expect(opacities.at(-1)).toBe(0);
+      expect(Math.max(...sizes)).toBeLessThan(1);
+      expect(Math.max(...sizes)).toBeGreaterThan(sizes[0]);
+      expect(sizes.at(-1)).toBe(sizes[0]);
+      await expect(overviewFoot(page)).toHaveCSS("opacity", "0");
     });
 
     test("does not run where less of it is asked for", async ({ page }) => {

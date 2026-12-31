@@ -95,6 +95,7 @@ function sheetOpen(): boolean {
   return (
     LayoutStore.menuOpen.value ||
     LayoutStore.settingsOpen.value ||
+    LayoutStore.usageOpen.value ||
     LayoutStore.shortcutsOpen.value ||
     OpenedStore.opened.value !== null ||
     DeploysStore.opened.value !== null ||

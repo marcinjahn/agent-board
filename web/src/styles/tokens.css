@@ -15,10 +15,11 @@
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, the inside of a field; --bg, a surface;
    --bg-raised, what lies over the page; --bg-head, the tinted head of a surface. --fill is a track
-   or a row's mark, --bg-track-selected the selected part of a switch or a track, --bg-hover and
-   --page-hover what is under the pointer. --shadow-1 lifts a surface off the ground, --shadow-2
-   what lies over the page, --shadow-key a control that can be pressed. --dim covers the page while
-   what lies over it keeps the rest from being used.
+   or a row's mark, --message-fill the message field and the round buttons beside it, --primary-off a
+   main button that cannot be pressed, --bg-track-selected the selected part of a switch or a track,
+   --bg-hover and --page-hover what is under the pointer. --shadow-1 lifts a surface off the ground,
+   --shadow-2 what lies over the page, --shadow-key a control that can be pressed. --dim covers the
+   page while what lies over it keeps the rest from being used.
 
    --needs and --needs-ink are the fill and the text of what waits for the user, and nothing else is
    filled with that colour: a count of reports to read alone is quiet. --mark-warn is a warning that
@@ -125,6 +126,8 @@
     --bg-head: #f4f5f8;
     --bg-sunken: #f4f5f8;
     --fill: #e2e5eb;
+    --message-fill: var(--fill);
+    --primary-off: #b1b8c4;
     --bg-track-selected: #ffffff;
     --well: rgb(23 26 31 / 0.05);
     --bg-hover: #e6e9ef;
@@ -215,6 +218,8 @@
       --bg-head: #232831;
       --bg-sunken: #14171c;
       --fill: #2a2f38;
+      --message-fill: #2e343f;
+      --primary-off: var(--line-strong);
       --bg-track-selected: #3b424e;
       --well: rgb(0 0 0 / 0.28);
       --bg-hover: #262b34;
@@ -304,6 +309,8 @@
     --bg-head: #232831;
     --bg-sunken: #14171c;
     --fill: #2a2f38;
+    --message-fill: #2e343f;
+    --primary-off: var(--line-strong);
     --bg-track-selected: #3b424e;
     --well: rgb(0 0 0 / 0.28);
     --bg-hover: #262b34;

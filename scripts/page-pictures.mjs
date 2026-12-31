@@ -3642,7 +3642,10 @@ const typeMessage = (text) => ({
   text,
 });
 const SEND_MESSAGE = [
-  typeMessage("Count the returns of the week before you close the list"),
+  typeMessage(
+    "Count the returns of the week before you close the list, and write down " +
+      "which branch still has books of ours that nobody has asked for",
+  ),
   { click: `${OVERVIEW_BOX} .message-send` },
 ];
 

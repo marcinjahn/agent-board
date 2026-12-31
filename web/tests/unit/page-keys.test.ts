@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 /* The module on a page that has read its board, with sessions `a`, `b` and `c`, of which `b` is
-   selected. `taken` are the keys that the Overview takes, and `messageBoxOpen` tells of the box that
+   selected. `taken` are the keys that the Inbox takes, and `messageBoxOpen` tells of the box that
    the message button opens on a phone. */
 async function loaded({ taken = [] as string[], messageBoxOpen = false } = {}) {
   const log: string[] = [];

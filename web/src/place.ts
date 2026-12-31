@@ -100,7 +100,7 @@ function overviewScroller(): Element {
 }
 
 /* What stands over the lower end of what scrolls the lists: the row of the places on a phone, the
-   message box opened there, which may be higher, or the foot of the Overview. The room below the
+   message box opened there, which may be higher, or the foot of the Inbox. The room below the
    lists, --covered-below of the style sheet, does not follow the opened box. */
 export function lowerEdgeRoom(): number {
   return Math.max(placesBarRoom(), overviewFootRoom());

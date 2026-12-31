@@ -108,7 +108,7 @@ export function overviewFoot(page: Page): Locator {
 }
 
 /**
- * The lower edge of what the lists are seen in: the desk's foot of the Overview and a phone's row of
+ * The lower edge of what the lists are seen in: the desk's foot of the Inbox and a phone's row of
  * the places lie over their end.
  */
 export async function endOfLists(page: Page, project: string): Promise<number> {

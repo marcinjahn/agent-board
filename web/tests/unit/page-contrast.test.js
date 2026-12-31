@@ -85,9 +85,16 @@ const STATE_MARKS = [
   "mark-turn",
 ];
 
-/* The rule of what floats over the page of a phone. */
-const FLOATING =
-  ".places-bar, .message-button, .wrap:not([data-keyboard]) .overview-foot[data-floating]";
+/* The rule of what floats over the page of a phone and lets it through. */
+const TRANSLUCENT = ".places-bar, .message-button";
+
+const PRIMARY_OFF = '.btn.primary:disabled, .btn.primary[aria-disabled="true"]';
+
+/* What the message field and the round buttons beside it are filled in. */
+const MESSAGE_CONTROLS = [
+  ".message-box .field",
+  ":where(.message-box) .image-add, .message-close",
+];
 
 /* A face of the key row, with the label of a live key on it. `off` is that of a key that cannot be
    pressed, which only a face at rest has. */
@@ -277,8 +284,8 @@ const GROUNDS = [
     text: ["accent-ink"],
   },
   {
-    token: "line-strong",
-    rule: '.btn.primary:disabled, .btn.primary[aria-disabled="true"]',
+    token: "primary-off",
+    rule: PRIMARY_OFF,
     text: ["ink-2"],
   },
   {
@@ -298,7 +305,7 @@ const GROUNDS = [
   ...["ink", "needs", "bg", "page"].map((over) => ({
     token: "places-body",
     over,
-    rule: FLOATING,
+    rule: TRANSLUCENT,
     text: ["ink", "ink-2"],
     marks: ["ink-3", "accent", "mark-warn", "mark-bad"],
   })),
@@ -326,14 +333,14 @@ const GROUNDS = [
   { token: "keyboard-ground", rule: KEYBOARD_LOOK, text: ["ink", "ink-2"] },
   /* The message box, whose placeholder and whose icon while it is off are in --ink-3. */
   {
-    token: "fill",
-    rule: ".message-box .field",
+    token: "message-fill",
+    rule: MESSAGE_CONTROLS[0],
     text: ["ink", "ink-3"],
     marks: ["edge"],
   },
   {
-    token: "fill",
-    rule: ":where(.message-box) .image-add, .message-close",
+    token: "message-fill",
+    rule: MESSAGE_CONTROLS[1],
     text: ["ink", "ink-2", "ink-3"],
   },
   {
@@ -400,6 +407,7 @@ const PALER_WITHOUT_TEXT = [
   '.overview-foot[data-floating="closed"]',
   '.pending-image[data-state="sending"] img',
   ".places-row[data-message-open] > *",
+  '.wrap:not([data-keyboard]) .overview-foot[data-floating="closed"] :is(.message-close, .overview-foot-line, .delivery-box > *)',
 ];
 
 const RULES = ["base.css", "layout.css", "components.css"].flatMap((file) =>
@@ -546,6 +554,27 @@ test("every field has its edge but those named here, which have it where more co
 
   for (const selector of edgeless)
     assertSets(selector, "edge", (rule) => coloursSet(rule, ["border-color"]));
+});
+
+test("the message field and the round buttons beside it stand apart from the box they are in", () => {
+  for (const selector of MESSAGE_CONTROLS)
+    assertSets(selector, "message-fill", groundsSet);
+  for (const [name, theme] of Object.entries(THEMES)) {
+    const figure = contrast(theme, "message-fill", { token: "bg-raised" });
+    assert.ok(figure >= 1.15, `${name}: the fill on the box is ${figure}`);
+  }
+});
+
+test("a main button that cannot be pressed stands apart from what it lies on, and is weaker than a live one", () => {
+  for (const [name, theme] of Object.entries(THEMES))
+    for (const token of ["bg", "bg-raised", "keyboard-ground"]) {
+      const off = contrast(theme, "primary-off", { token });
+      const live = contrast(theme, "accent", { token });
+      assert.ok(
+        off >= 1.3 && off <= 0.5 * live,
+        `${name}: on --${token} the button that is off is ${off}, the live one ${live}`,
+      );
+    }
 });
 
 test("what tells a paused or a silenced row is plain on each ground of a row", () => {

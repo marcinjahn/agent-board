@@ -1940,7 +1940,8 @@
 
   .btn.primary:disabled,
   .btn.primary[aria-disabled="true"] {
-    background: var(--line-strong);
+    border-color: var(--primary-off);
+    background: var(--primary-off);
     color: var(--ink-2);
   }
 
@@ -3912,7 +3913,7 @@
     padding: calc((var(--control) - var(--leading) - 2px) / 2) var(--space-3);
     border-color: transparent;
     border-radius: var(--r-pill);
-    background: var(--fill);
+    background: var(--message-fill);
     box-shadow: none;
     resize: none;
   }
@@ -3937,7 +3938,7 @@
   /* Weaker than the fills of a button that is hovered or pressed. */
   :where(.message-box) .image-add,
   .message-close {
-    background: var(--fill);
+    background: var(--message-fill);
   }
 
   /* The page's ground is under the foot that does not float. */
@@ -4033,8 +4034,8 @@
       calc(var(--space-2) - var(--around));
   }
 
-  /* What lies under the box shows through it and would make these colours too faint, so they get a
-     ground of their own. */
+  /* The ground of an on-screen keyboard, on which the box may stand, would make these colours too
+     faint, so they bring a ground of their own. */
   .overview-foot[data-floating] .hint:is(.warn, .bad) {
     padding: 0 var(--space-1);
     border-radius: var(--r-s);
@@ -4051,6 +4052,20 @@
   /* A list that scrolls can be reached with the Tab key. */
   .overview-foot[data-floating="closed"] .sent-messages > ul {
     overflow: hidden;
+  }
+
+  .overview-foot[data-floating] .sent-message-text {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* The sentence begins beside the close button, and the way to Control ends the box. */
+  .overview-foot[data-floating] .overview-foot-line {
+    justify-content: space-between;
   }
 
   /* As the controls of the row, it stands in the rounded end of the box. */
@@ -5365,8 +5380,17 @@
   .message-button,
   .wrap:not([data-keyboard]) .overview-foot[data-floating] {
     border-radius: var(--places-radius);
-    background: var(--places-body);
     box-shadow: var(--shadow-2);
+  }
+
+  /* The box is written in and read, so nothing of the page shows through it. */
+  .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+    background: var(--bg-raised);
+  }
+
+  .places-bar,
+  .message-button {
+    background: var(--places-body);
     -webkit-backdrop-filter: var(--places-blur);
     backdrop-filter: var(--places-blur);
   }
@@ -5374,16 +5398,14 @@
   /* Without the blur, what lies under them would be read through them. */
   @supports not ((backdrop-filter: none) or (-webkit-backdrop-filter: none)) {
     .places-bar,
-    .message-button,
-    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+    .message-button {
       background: var(--bg-raised);
     }
   }
 
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
     .places-bar,
-    .message-button,
-    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+    .message-button {
       background: var(--bg-raised);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
@@ -5419,26 +5441,47 @@
   }
 
   /* The box grows out of the message button and goes back into it. The state is there at once; only
-     what is drawn follows. */
+     what is drawn follows. In the first sixth of the time what goes fades out, and only then does
+     what comes fade in, so that the controls of the two are never read at once. The ground of the box
+     hides the list from that first sixth on, until its controls are gone. */
   @media (prefers-reduced-motion: no-preference) {
     .wrap:not([data-keyboard]) .overview-foot[data-floating] {
       transform-origin: var(--reveal-x) var(--reveal-y);
       transition:
-        opacity var(--motion-reveal-in) var(--motion-reveal-ease),
+        opacity calc(var(--motion-reveal-in) / 6) var(--motion-reveal-ease),
         transform var(--motion-reveal-in) var(--motion-reveal-ease);
     }
 
     .wrap:not([data-keyboard]) .overview-foot[data-floating="closed"] {
       transform: scale(0.92);
-      transition-duration: var(--motion-reveal-out);
+      transition:
+        opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease)
+          calc(var(--motion-reveal-out) / 6),
+        transform var(--motion-reveal-out) var(--motion-reveal-ease);
+    }
+
+    /* The delivery box has no box of its own there, so an opacity on it would do nothing. */
+    .wrap:not([data-keyboard])
+      .overview-foot[data-floating]
+      :is(.message-close, .overview-foot-line, .delivery-box > *) {
+      transition: opacity calc(var(--motion-reveal-in) / 2) var(--motion-reveal-ease)
+        calc(var(--motion-reveal-in) / 6);
+    }
+
+    .wrap:not([data-keyboard])
+      .overview-foot[data-floating="closed"]
+      :is(.message-close, .overview-foot-line, .delivery-box > *) {
+      opacity: 0;
+      transition: opacity calc(var(--motion-reveal-out) / 6) var(--motion-reveal-ease);
     }
 
     .places-row > * {
-      transition: opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease);
+      transition: opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease)
+        calc(var(--motion-reveal-out) / 6);
     }
 
     .places-row[data-message-open] > * {
-      transition-duration: calc(var(--motion-reveal-in) / 2);
+      transition: opacity calc(var(--motion-reveal-in) / 6) var(--motion-reveal-ease);
     }
   }
 
