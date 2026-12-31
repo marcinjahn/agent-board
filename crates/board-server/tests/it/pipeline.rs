@@ -3,8 +3,11 @@
 use crate::common::{self, Harness, PORT, capture_logs, logged};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
-use board_core::listen::ListenAddresses;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use board_core::listen::{HttpsAddress, ListenAddresses};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// The lines of the log that mention `text`. The log holds what every test of this process logged.
 fn logged_lines_with(text: &str) -> Vec<String> {
@@ -277,6 +280,98 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
     ] {
         assert_eq!(status(host).await, StatusCode::FORBIDDEN, "{host}");
     }
+}
+
+#[tokio::test]
+async fn the_host_guard_accepts_the_authority_of_the_https_address() {
+    let board = Harness::with_config(|config| {
+        config.listen = ListenAddresses::default()
+            .with_https_address(Some(HttpsAddress::new("desk.example.test".to_owned(), None)));
+    });
+
+    for host in [
+        "desk.example.test",
+        "DESK.example.test",
+        "desk.example.test:443",
+    ] {
+        assert_eq!(
+            health_under(&board, host).await.status,
+            StatusCode::OK,
+            "{host}"
+        );
+    }
+    for host in ["desk.example.test:8443", "other.example.test"] {
+        assert_eq!(
+            health_under(&board, host).await.status,
+            StatusCode::FORBIDDEN,
+            "{host}"
+        );
+    }
+}
+
+/// The policy of a reply, which must also forbid every frame around it.
+fn security_policy(reply: &common::Reply) -> &str {
+    assert_eq!(reply.headers[header::X_FRAME_OPTIONS], "DENY");
+    reply.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("a policy of text")
+}
+
+#[tokio::test]
+async fn every_reply_says_what_a_browser_may_do_with_it() {
+    let board = Harness::new();
+
+    let page = board.get("/").await;
+    let answer = board.get("/health").await;
+    let refusal = health_under(&board, "evil.example").await;
+
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(refusal.status, StatusCode::FORBIDDEN);
+    let policy = security_policy(&page);
+    assert_eq!(security_policy(&answer), policy);
+    assert_eq!(security_policy(&refusal), policy);
+    let directives: Vec<&str> = policy.split("; ").collect();
+    for directive in [
+        "default-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' blob:",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ] {
+        assert!(directives.contains(&directive), "{directive}: {policy}");
+    }
+    assert_eq!(directives.len(), 11, "{policy}");
+    assert_eq!(policy.matches("'unsafe-inline'").count(), 1, "{policy}");
+}
+
+#[tokio::test]
+async fn the_policy_has_the_hash_of_each_inline_script_of_the_page() {
+    let board = Harness::new();
+    let page = board.get("/").await;
+    let scripts: Vec<&str> = page
+        .text()
+        .split("<script>")
+        .skip(1)
+        .map(|rest| rest.split_once("</script>").expect("a closed script").0)
+        .collect();
+    assert!(!scripts.is_empty());
+
+    let expected: Vec<String> = scripts
+        .iter()
+        .map(|script| format!("'sha256-{}'", STANDARD.encode(Sha256::digest(script))))
+        .collect();
+
+    let script_sources = security_policy(&page)
+        .split("; ")
+        .find_map(|directive| directive.strip_prefix("script-src 'self' "))
+        .expect("the sources of scripts");
+    assert_eq!(script_sources, expected.join(" "));
 }
 
 #[tokio::test]

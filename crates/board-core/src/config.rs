@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::listen::ListenAddresses;
+use crate::listen::{HttpsAddress, ListenAddresses};
 use crate::local_name::LocalName;
 use crate::settings::{Setting, Settings};
 use crate::start_location::{CageMode, StartLocation, UnknownCageMode};
@@ -43,6 +43,8 @@ pub(crate) const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
 const LISTEN_ADDRESSES: &str = "AGENT_BOARD_LISTEN_ADDRESSES";
 /// The variable that lists the host names the board is served under.
 pub const HOST_NAMES_VARIABLE: &str = "AGENT_BOARD_HOST_NAMES";
+/// The setting of the https address phones open the board at, `https://<host>[:port]/`.
+pub const HTTPS_ADDRESS_VARIABLE: &str = "AGENT_BOARD_HTTPS_ADDRESS";
 const ALLOW_PUBLIC_ADDRESSES: &str = "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES";
 const START_WINDOW: &str = "AGENT_BOARD_START_WINDOW";
 const TERMINAL: &str = "AGENT_BOARD_TERMINAL";
@@ -86,6 +88,8 @@ pub enum ConfigError {
     InvalidListenAddress { variable: String, value: String },
     #[error("{variable} must list host names, got {value:?}")]
     InvalidHostName { variable: String, value: String },
+    #[error("{variable} must be https://<host>[:port]/, got {value:?}")]
+    InvalidHttpsAddress { variable: String, value: String },
     #[error("{variable} must be 1, true or yes to switch it on, or 0, false or no, got {value:?}")]
     InvalidSwitch { variable: String, value: String },
     #[error("{variable} must be umbriel or plain, got {value:?}")]
@@ -606,7 +610,13 @@ impl Config {
                     .get(HOST_NAMES_VARIABLE)
                     .map_or_else(|| Ok(Vec::new()), |list| parse_host_names(&list))?,
             )
-            .allow_public_addresses(allow_public_addresses),
+            .allow_public_addresses(allow_public_addresses)
+            .with_https_address(
+                settings
+                    .get(HTTPS_ADDRESS_VARIABLE)
+                    .map(|address| parse_https_address(&address))
+                    .transpose()?,
+            ),
             search_path: settings.value(SEARCH_PATH).map(OsString::from),
             control_sockets: read_control_socket_directory(settings),
             start: StartSettings::read(settings, home)?,
@@ -918,6 +928,38 @@ fn parse_host_names(list: &Setting<String>) -> Result<Vec<String>, ConfigError> 
     Ok(names)
 }
 
+/// Reads `https://<host>[:port]/`, the host being a name, an IPv4 address or an IPv6 address in
+/// brackets.
+fn parse_https_address(address: &Setting<String>) -> Result<HttpsAddress, ConfigError> {
+    https_address_in(&address.value).ok_or_else(|| ConfigError::InvalidHttpsAddress {
+        variable: address.variable.clone(),
+        value: address.value.clone(),
+    })
+}
+
+fn https_address_in(value: &str) -> Option<HttpsAddress> {
+    let authority = value.strip_prefix("https://")?.strip_suffix('/')?;
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, Some(port_in(port)?)),
+        _ => (authority, None),
+    };
+    let host = match host.strip_prefix('[') {
+        Some(bracketed) => {
+            let address: Ipv6Addr = bracketed.strip_suffix(']')?.parse().ok()?;
+            format!("[{address}]")
+        }
+        None => Some(host.to_ascii_lowercase()).filter(|host| is_host_name(host))?,
+    };
+    Some(HttpsAddress::new(host, port))
+}
+
+/// A port written in digits alone, as a browser writes it in a `Host` header.
+fn port_in(text: &str) -> Option<u16> {
+    text.parse()
+        .ok()
+        .filter(|&port: &u16| port != 0 && port.to_string() == text)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1034,6 +1076,61 @@ mod tests {
     }
 
     #[test]
+    fn the_https_address_is_read_as_its_host_and_port() {
+        for (value, url) in [
+            (
+                "https://desk.example-tailnet.ts.net/",
+                "https://desk.example-tailnet.ts.net/",
+            ),
+            ("https://Desk.Example/", "https://desk.example/"),
+            ("https://desk.example:8443/", "https://desk.example:8443/"),
+            ("https://desk.example:443/", "https://desk.example/"),
+            ("https://192.0.2.7/", "https://192.0.2.7/"),
+            ("https://[2001:DB8::7]:8443/", "https://[2001:db8::7]:8443/"),
+            ("https://[2001:db8::7]/", "https://[2001:db8::7]/"),
+        ] {
+            let config = load(&[(HTTPS_ADDRESS_VARIABLE, value)]).expect(value);
+            let address = config.listen.https_address().expect(value);
+            assert_eq!(address.url(), url, "{value}");
+        }
+        let unset = load(&[]).expect("defaults are valid");
+        assert_eq!(unset.listen.https_address(), None);
+    }
+
+    #[test]
+    fn anything_but_a_bare_https_address_is_refused() {
+        for value in [
+            "desk.example",
+            "http://desk.example/",
+            "https://desk.example",
+            "https:///",
+            "https://desk.example/board/",
+            "https://desk.example//",
+            "https://desk.example/?a=1",
+            "https://desk.example/#pair",
+            "https://user@desk.example/",
+            "https://desk.example:/",
+            "https://desk.example:0/",
+            "https://desk.example:65536/",
+            "https://desk.example:+443/",
+            "https://desk_example/",
+            "https://2001:db8::7/",
+            "https://[desk.example]/",
+            "https://[2001:db8::7/",
+        ] {
+            let error = load(&[(HTTPS_ADDRESS_VARIABLE, value)]).expect_err(value);
+            assert!(
+                matches!(
+                    &error,
+                    ConfigError::InvalidHttpsAddress { variable, value: told }
+                        if variable == HTTPS_ADDRESS_VARIABLE && told == value
+                ),
+                "{value}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_variables_count_as_unset() {
         let config = load(&[
             (STATE, ""),
@@ -1042,6 +1139,7 @@ mod tests {
             (DEPLOY_OWNERS, ""),
             (LISTEN_ADDRESSES, ""),
             (HOST_NAMES_VARIABLE, ""),
+            (HTTPS_ADDRESS_VARIABLE, ""),
             (ALLOW_PUBLIC_ADDRESSES, ""),
             (TERMINAL, ""),
             (WINDOW_MANAGER, ""),
@@ -2038,6 +2136,7 @@ mod tests {
             ("AGENT_BOARD_DEPLOY_OWNERS", "acme"),
             ("AGENT_BOARD_LISTEN_ADDRESSES", "10.0.0.2"),
             ("AGENT_BOARD_HOST_NAMES", "board.lan"),
+            ("AGENT_BOARD_HTTPS_ADDRESS", "https://desk.example/"),
             ("AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES", "yes"),
             ("AGENT_BOARD_START_WINDOW", "0"),
             ("AGENT_BOARD_TERMINAL", "foot"),
@@ -2057,7 +2156,8 @@ mod tests {
                 projects_dir: PathBuf::from("/srv/projects"),
                 deploy_owners: owners(&["acme"]),
                 listen: ListenAddresses::new(vec![ip("10.0.0.2")], vec!["board.lan".to_owned()])
-                    .allow_public_addresses(true),
+                    .allow_public_addresses(true)
+                    .with_https_address(Some(HttpsAddress::new("desk.example".to_owned(), None))),
                 control_sockets: Some(PathBuf::from("/tmp/board/agent-board")),
                 search_path: None,
                 start: StartSettings {
@@ -2089,6 +2189,11 @@ mod tests {
                 "must list IP addresses",
             ),
             ("AGENT_BOARD_HOST_NAMES", "a_b", "must list host names"),
+            (
+                "AGENT_BOARD_HTTPS_ADDRESS",
+                "desk.example",
+                "must be https://",
+            ),
             (
                 "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES",
                 "maybe",

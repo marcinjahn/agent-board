@@ -14,6 +14,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Method, StatusCode};
+use board_core::listen::{HttpsAddress, ListenAddresses};
 use board_server::test_support::PairingClockByHand;
 use board_session_host::Size;
 use board_session_host::protocol::{
@@ -21,6 +22,8 @@ use board_session_host::protocol::{
 };
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::SinkExt;
+use qrcode::QrCode;
+use qrcode::render::svg;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
@@ -123,6 +126,42 @@ async fn make_code(board: &Harness, sender: Sender<'_>, name: Option<&str>) -> S
     let code = told(&reply, "code");
     assert_eq!(reply.json()["expiresInSeconds"], 600);
     code
+}
+
+#[tokio::test]
+async fn without_an_https_address_a_pairing_link_names_loopback_and_has_no_qr_code() {
+    let private = TempDir::new().expect("a directory");
+    let board = board_with_private(private.path());
+
+    let reply = post(&board, OWNER, CODES, &json!({})).await;
+
+    let code = told(&reply, "code");
+    let link = told(&reply, "link");
+    assert!(link == format!("http://{OWN_HOST}/#pair={code}"));
+    assert!(reply.json().get("qrCode").is_none());
+}
+
+#[tokio::test]
+async fn with_an_https_address_a_pairing_link_and_its_qr_code_name_it() {
+    let private = TempDir::new().expect("a directory");
+    let board = Harness::with_config(|config| {
+        config.push.private_directory = Some(private.path().to_owned());
+        config.listen = ListenAddresses::default()
+            .with_https_address(Some(HttpsAddress::new("desk.example.test".to_owned(), None)));
+    });
+
+    let reply = post(&board, OWNER, CODES, &json!({})).await;
+
+    let code = told(&reply, "code");
+    let link = told(&reply, "link");
+    assert!(link == format!("https://desk.example.test/#pair={code}"));
+    let drawn = told(&reply, "qrCode");
+    let expected = QrCode::new(link)
+        .expect("a QR code")
+        .render::<svg::Color>()
+        .build();
+    assert!(drawn.contains("<svg"));
+    assert!(drawn == expected);
 }
 
 async fn redeem(board: &Harness, code: &str) -> Reply {

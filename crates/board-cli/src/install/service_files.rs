@@ -28,6 +28,10 @@ const DEFAULT_ENV_FILE: &str = "\
 # full MagicDNS name of this machine. <host name>.local and the bare host name are accepted
 # without being listed.
 #AGENT_BOARD_HOST_NAMES=
+# The https address phones open, as a proxy such as `tailscale serve` provides it, for example
+# https://desk.example-tailnet.ts.net/. Pairing links and QR codes then name it, and its host
+# needs no entry in the host names.
+#AGENT_BOARD_HTTPS_ADDRESS=
 # WARNING: setting this to 1 lifts the refusal of public addresses and may put the board, with no
 # authentication, on the internet. Leave it unset unless you mean to do that.
 #AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=

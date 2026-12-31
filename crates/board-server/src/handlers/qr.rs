@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use qrcode::QrCode;
 use qrcode::render::svg;
+use qrcode::types::QrError;
 
 use crate::error::Error;
 use crate::handlers::addresses::phone_links;
@@ -16,11 +17,17 @@ pub(crate) fn svg(app: &AppState, address: Option<&str>) -> Result<String, Error
         .ok_or_else(|| {
             Error::rejected(StatusCode::NOT_FOUND, format!("no QR code for {address}"))
         })?;
-    let code = QrCode::new(link.url.as_bytes()).map_err(|error| {
+    drawn(&link.url).map_err(|error| {
         Error::rejected(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("the QR code of {address} could not be drawn: {error}"),
         )
-    })?;
-    Ok(code.render::<svg::Color<'_>>().build())
+    })
+}
+
+/// The QR code of `text` as an SVG document.
+pub(crate) fn drawn(text: &str) -> Result<String, QrError> {
+    Ok(QrCode::new(text.as_bytes())?
+        .render::<svg::Color<'_>>()
+        .build())
 }

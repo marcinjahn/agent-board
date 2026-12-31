@@ -973,6 +973,24 @@ export type PushCheckReply =
       reports?: boolean;
     };
 
+/* Of paired devices. */
+
+/** `POST /api/pairing-codes`. */
+export type PairingCodeReply = {
+  code: string;
+  expiresInSeconds: number;
+  /** Opens the board with the code filled in. It names loopback without an https address. */
+  link: string;
+  /** The SVG text of the QR code of `link`, only with an https address. */
+  qrCode?: string;
+};
+
+/** `POST /api/pairing-codes/redeem`. */
+export type RedeemReply = { token: string; name: string };
+
+/** `POST /api/terminal-tickets`. */
+export type TerminalTicketReply = { ticket: string; expiresInSeconds: number };
+
 /** Any answer that is not a success. */
 export type Refusal = {
   error: string;

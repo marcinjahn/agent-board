@@ -259,6 +259,7 @@ dependencies = [
  "futures-util",
  "insta",
  "jiff",
+ "qrcode",
  "rustix",
  "serde",
  "serde_json",

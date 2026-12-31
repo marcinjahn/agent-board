@@ -106,12 +106,55 @@ impl PublicAddressRefusal {
     }
 }
 
+/// The https address phones open the board at, which a proxy in front of the server serves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpsAddress {
+    host: String,
+    /// `None` for 443, which a browser leaves out.
+    port: Option<u16>,
+}
+
+impl HttpsAddress {
+    /// Wraps an already validated `host`, in lower case and with an IPv6 address in brackets.
+    #[must_use]
+    pub fn new(host: String, port: Option<u16>) -> Self {
+        Self {
+            host,
+            port: port.filter(|&port| port != 443),
+        }
+    }
+
+    /// `https://<host>[:port]/`.
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("https://{}/", self.authority())
+    }
+
+    fn authority(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
+    /// Whether `host`, the value of a `Host` header, is this address's authority. A proxy may
+    /// write the default port out.
+    fn is_named_by(&self, host: &str) -> bool {
+        host.eq_ignore_ascii_case(&self.authority())
+            || (self.port.is_none()
+                && host
+                    .strip_suffix(":443")
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&self.host)))
+    }
+}
+
 /// The extra addresses to listen on and the extra host names to answer to, beyond loopback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListenAddresses {
     addresses: Vec<IpAddr>,
     host_names: Vec<String>,
     local_name: Option<LocalName>,
+    https_address: Option<HttpsAddress>,
     refusal: PublicAddressRefusal,
 }
 
@@ -124,6 +167,7 @@ impl ListenAddresses {
             addresses,
             host_names,
             local_name: None,
+            https_address: None,
             refusal: PublicAddressRefusal::default(),
         }
     }
@@ -133,6 +177,22 @@ impl ListenAddresses {
     #[must_use]
     pub fn with_local_name(self, local_name: Option<LocalName>) -> Self {
         Self { local_name, ..self }
+    }
+
+    /// Sets the https address phones open, whose authority is then accepted as a `Host` value and
+    /// as that of an `https` origin.
+    #[must_use]
+    pub fn with_https_address(self, https_address: Option<HttpsAddress>) -> Self {
+        Self {
+            https_address,
+            ..self
+        }
+    }
+
+    /// The https address phones open, if one is configured.
+    #[must_use]
+    pub fn https_address(&self) -> Option<&HttpsAddress> {
+        self.https_address.as_ref()
     }
 
     /// Lifts the public-address refusal when `allowed`, or keeps it.
@@ -239,12 +299,19 @@ impl ListenAddresses {
     /// case; addresses and the port match exactly. A value without the port is accepted only for a
     /// configured host name that is neither an IP address nor `localhost`, as a proxy on the
     /// default port of its scheme passes it on. Unspecified addresses (`0.0.0.0`, `::`) are bind
-    /// targets, never host names.
+    /// targets, never host names. The authority of the https address is accepted whatever its port.
     #[must_use]
     pub fn accepts_host(&self, host: &[u8], port: u16) -> bool {
         let Ok(host) = std::str::from_utf8(host) else {
             return false;
         };
+        if self
+            .https_address
+            .as_ref()
+            .is_some_and(|address| address.is_named_by(host))
+        {
+            return true;
+        }
         let Some((name, host_port)) = host.rsplit_once(':') else {
             return self.is_configured_name(host);
         };
@@ -276,8 +343,8 @@ impl ListenAddresses {
     /// [`accepts_host`](Self::accepts_host), so both guards accept the same names.
     ///
     /// The server itself speaks plain HTTP, so an `https` origin is that of a proxy in front of
-    /// it: the authority must be a configured host name that is neither an IP address nor
-    /// `localhost`, with `port` or without a port.
+    /// it: the authority must be that of the https address, or a configured host name that is
+    /// neither an IP address nor `localhost`, with `port` or without a port.
     #[must_use]
     pub fn accepts_origin(&self, origin: &[u8], port: u16) -> bool {
         if let Some(authority) = authority_of(origin, b"http://") {
@@ -288,8 +355,8 @@ impl ListenAddresses {
     }
 
     /// Whether `origin` is that of a proxy in front of this server on `port`: an `https` origin at
-    /// a configured host name, as [`accepts_origin`](Self::accepts_origin) takes it. Loopback, an
-    /// address and the local name never are.
+    /// the https address or a configured host name, as [`accepts_origin`](Self::accepts_origin)
+    /// takes it. Loopback, an address and the local name are so only as the https address.
     #[must_use]
     pub fn accepts_https_origin(&self, origin: &[u8], port: u16) -> bool {
         authority_of(origin, b"https://")
@@ -308,6 +375,13 @@ impl ListenAddresses {
     }
 
     fn accepts_https_authority(&self, authority: &str, port: u16) -> bool {
+        if self
+            .https_address
+            .as_ref()
+            .is_some_and(|address| address.authority().eq_ignore_ascii_case(authority))
+        {
+            return true;
+        }
         match authority.rsplit_once(':') {
             // A browser leaves the default port out, so a written `443` is not from one.
             Some((name, origin_port)) => {
@@ -407,6 +481,30 @@ mod tests {
             addresses.iter().map(|address| ip(address)).collect(),
             host_names.iter().map(|name| (*name).to_owned()).collect(),
         )
+    }
+
+    #[test]
+    fn the_authority_of_the_https_address_is_accepted() {
+        let at = |port| {
+            ListenAddresses::default()
+                .with_https_address(Some(HttpsAddress::new("desk.example".to_owned(), port)))
+        };
+
+        for host in [&b"desk.example"[..], b"Desk.Example", b"desk.example:443"] {
+            assert!(at(None).accepts_host(host, 7433), "{host:?}");
+        }
+        for host in [&b"desk.example:8443"[..], b"other.example", b""] {
+            assert!(!at(None).accepts_host(host, 7433), "{host:?}");
+        }
+        assert!(at(Some(8443)).accepts_host(b"desk.example:8443", 7433));
+        for host in [&b"desk.example"[..], b"desk.example:443", b"desk.example:8444"] {
+            assert!(!at(Some(8443)).accepts_host(host, 7433), "{host:?}");
+        }
+        assert!(at(None).accepts_origin(b"https://desk.example", 7433));
+        assert!(!at(None).accepts_origin(b"https://desk.example:8443", 7433));
+        assert!(at(Some(8443)).accepts_origin(b"https://desk.example:8443", 7433));
+        assert!(!at(Some(8443)).accepts_origin(b"https://desk.example", 7433));
+        assert!(!ListenAddresses::default().accepts_host(b"desk.example", 7433));
     }
 
     #[test]

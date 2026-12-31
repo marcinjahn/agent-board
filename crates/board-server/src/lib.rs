@@ -39,6 +39,7 @@ mod report_wishes;
 mod repository_reads;
 mod resumed_starts;
 mod routes;
+mod security_headers;
 mod session_hosts;
 mod session_keys;
 mod session_messages;
@@ -64,7 +65,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::HeaderValue;
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, X_FRAME_OPTIONS};
 use board_core::config::Config;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -190,6 +191,15 @@ impl App {
             .layer(SetResponseHeaderLayer::if_not_present(
                 CACHE_CONTROL,
                 HeaderValue::from_static("no-store"),
+            ))
+            // Outermost, so that no reply goes without them.
+            .layer(SetResponseHeaderLayer::overriding(
+                CONTENT_SECURITY_POLICY,
+                security_headers::content_security_policy(),
+            ))
+            .layer(SetResponseHeaderLayer::overriding(
+                X_FRAME_OPTIONS,
+                security_headers::FRAME_OPTIONS,
             ));
         Self {
             router,

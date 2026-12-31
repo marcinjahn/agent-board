@@ -11,6 +11,7 @@ mod board;
 mod deploys;
 mod initiative;
 mod machine;
+mod pairing;
 mod pausing;
 mod push;
 mod sessions;

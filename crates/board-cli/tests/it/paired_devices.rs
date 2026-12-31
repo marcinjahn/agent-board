@@ -9,6 +9,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use qrcode::QrCode;
+use qrcode::render::unicode::Dense1x2;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -38,7 +40,18 @@ fn failed(message: &str) -> Output {
     }
 }
 
-/// The code that `agent-board pair` prints with `args` behind it.
+/// What `agent-board pair` prints behind the link to the board at `address`, whose code is `code`.
+fn link_and_qr_code(address: &str, code: &str) -> String {
+    let link = format!("{address}#pair={code}");
+    let drawing = QrCode::new(link.as_bytes())
+        .expect("a link that fits a QR code")
+        .render::<Dense1x2>()
+        .build();
+    format!("pairing link: {link}\n{drawing}\n")
+}
+
+/// The code that `agent-board pair` prints with `args` behind it, on a board without an https
+/// address.
 fn pairing_code(board: &Board, args: &[&str]) -> String {
     let mut line = vec!["pair"];
     line.extend_from_slice(args);
@@ -49,7 +62,14 @@ fn pairing_code(board: &Board, args: &[&str]) -> String {
         .strip_prefix("pairing code: ")
         .and_then(|text| text.split_once('\n'))
         .expect("a line with the code");
-    assert_eq!(rest, "it pairs one device, within 10 minutes\n");
+    let address = format!("http://127.0.0.1:{}/", board.port);
+    let expected = format!(
+        "it pairs one device, within 10 minutes\n{}a phone cannot open this link: set \
+         AGENT_BOARD_HTTPS_ADDRESS to the board's https address\n",
+        link_and_qr_code(&address, code)
+    );
+    // Compared without `assert_eq!`, which would print the code.
+    assert!(rest == expected, "not the life, the link, its QR code and what is missing");
     code.to_owned()
 }
 
@@ -201,6 +221,26 @@ fn a_paired_device_is_paired_used_listed_and_revoked() {
         board.sb(&["devices", "revoke", "Phone"]),
         failed("no paired device has this name")
     );
+}
+
+#[test]
+fn a_pairing_link_names_the_https_address_and_nothing_is_missing() {
+    let address = "https://desk.example-tailnet.ts.net/";
+    let board = Board::serving_with(&[("AGENT_BOARD_HTTPS_ADDRESS", address)]);
+
+    let output = board.sb(&["pair"]);
+
+    assert_eq!((output.code, output.stderr.as_str()), (Some(0), ""));
+    let (code, rest) = output
+        .stdout
+        .strip_prefix("pairing code: ")
+        .and_then(|text| text.split_once('\n'))
+        .expect("a line with the code");
+    let expected = format!(
+        "it pairs one device, within 10 minutes\n{}",
+        link_and_qr_code(address, code)
+    );
+    assert!(rest == expected, "not the life, the link and its QR code alone");
 }
 
 #[test]

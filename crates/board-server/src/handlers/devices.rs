@@ -2,10 +2,12 @@
 //! token and a ticket are secrets: each is told once, in the reply that makes it, and no error,
 //! event or log holds one.
 
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use board_core::board::Fields;
+use board_core::listen::{HttpsAddress, ListenAddresses};
 use board_core::time::format_seconds;
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -14,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::caller::Credential;
 use crate::error::Error;
+use crate::handlers::qr;
 use crate::paired_devices::{CODE_LIFE, Maker, PairingError, TICKET_LIFE};
 use crate::routes::{starting_terminal, terminal_session};
 use crate::state::AppState;
@@ -50,11 +53,30 @@ pub(crate) fn make_code(
         Credential::DeviceToken(token) => Maker::Device(token),
         Credential::SessionKey(_) | Credential::NotRecognised | Credential::None => Maker::Owner,
     };
-    let code = app.paired_devices.make_code(name.as_deref(), maker)?;
-    Ok(json!({
-        "code": code.expose(),
+    let code = app.paired_devices.make_code(name.as_deref(), maker)?.expose();
+    let https_address = app.config.listen.https_address();
+    let board = https_address.map_or_else(
+        || ListenAddresses::url(Ipv4Addr::LOCALHOST.into(), app.config.port),
+        HttpsAddress::url,
+    );
+    // In the fragment, which a browser does not send.
+    let link = format!("{board}#pair={code}");
+    let mut answer = json!({
+        "code": code,
         "expiresInSeconds": CODE_LIFE.as_secs(),
-    }))
+        "link": link,
+    });
+    // A phone cannot open a loopback link, so only the https address is worth scanning.
+    if https_address.is_some() {
+        let qr_code = qr::drawn(&link).map_err(|error| {
+            Error::rejected(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the QR code of the pairing link could not be drawn: {error}"),
+            )
+        })?;
+        answer["qrCode"] = qr_code.into();
+    }
+    Ok(answer)
 }
 
 pub(crate) async fn redeem(app: Arc<AppState>, input: Fields) -> Result<Value, Error> {

@@ -8,6 +8,8 @@ Usage: agent-board pair [--name <NAME>]
 
   --name <NAME>  what to call the device; without it the device can name itself
 
-Prints the code and how long it is good for. It works once, and a code made
+Prints the code and how long it is good for, then a pairing link and the link
+as a QR code. The link is at the https address of AGENT_BOARD_HTTPS_ADDRESS;
+without one it names this machine alone. A code works once, and a code made
 before stays good. Give it only to the device you want to pair.
 This command never starts the board server.
