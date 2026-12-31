@@ -412,6 +412,7 @@ async fn a_request_neither_waits_for_a_run_nor_starts_one() {
             "state": "no_reading_yet",
             "intervalMinutes": 60,
             "activeWithinMinutes": 180,
+            "warnAtPercent": 80,
         })
     );
     manager.release();
@@ -446,6 +447,7 @@ async fn a_request_tells_ages_by_the_clock_of_the_readings() {
             "state": "ok",
             "intervalMinutes": 5,
             "activeWithinMinutes": 20,
+            "warnAtPercent": 80,
             "readSecondsAgo": 600,
             "accounts": [{
                 "label": "example-one",

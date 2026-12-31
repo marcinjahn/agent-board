@@ -11,13 +11,17 @@ export function Said({ words }: { words: string }) {
 }
 
 export function AccountName({
-  account: { label, activity },
+  account: { label, activity, level },
 }: {
   account: AccountView;
 }) {
   return (
     <>
-      <span class="usage-name" aria-hidden="true">
+      <span
+        class="usage-name"
+        data-level={level ?? undefined}
+        aria-hidden="true"
+      >
         {label}
       </span>
       {activity?.state === "active" && (
@@ -50,11 +54,14 @@ export function WindowParts({
             {window.share !== null && (
               <span
                 class="usage-amount"
+                data-level={window.level ?? undefined}
                 style={{ width: window.share * 100 + "%" }}
               />
             )}
           </span>
-          <span class="usage-percent">{window.percent}</span>
+          <span class="usage-percent">
+            <span data-level={window.level ?? undefined}>{window.percent}</span>
+          </span>
         </>
       )}
     </>

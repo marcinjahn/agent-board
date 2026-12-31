@@ -306,6 +306,9 @@ and shells first.
 - `AGENT_BOARD_USAGE_REFRESH_MINUTES`: the minutes from one reading to the next, a whole number, 5
   by default and at least 4. A wrong value does not stop the server: a number under 4 is taken as 4,
   anything that is not a whole number as 5, and with usage on the log says so.
+- `AGENT_BOARD_USAGE_WARN_PERCENT`: from which used share the page shows a subscription as [nearly
+  used up](#nearly-used-up-and-used-up), a whole number from 1 to 100 without a `%` sign, 80 by
+  default. Any other value stops the server with a configuration error, with usage on or off.
 - `AGENT_BOARD_TASK_ACTIVITY`: `full`, the default, keeps the paths of edited files and the command
   text for the timeline of an initiative's task; `off` drops both as they arrive, keeps no timeline
   file and removes those there are. `off` also switches [the changes of tasks and
@@ -322,7 +325,7 @@ and shells first.
   configuration error.
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
-out, the three settings of usage, the first two of the three of push notifications,
+out, the four settings of usage, the first two of the three of push notifications,
 `AGENT_BOARD_TASK_ACTIVITY` and `AGENT_BOARD_CHANGES_DENY`.
 
 #### Pairing and callers
@@ -3884,6 +3887,19 @@ or a status the board does not know. Where there is no current usage but an earl
 shown as not current. A limit whose reset time has passed since the reading has no percentage. When
 nothing newer has been read for three intervals, the whole reading is stale, and the board says why.
 After the computer slept, a reading can be stale until the next run.
+
+### Nearly used up and used up
+
+The page tints what is running out: orange from `AGENT_BOARD_USAGE_WARN_PERCENT`, 80 by default, and
+red at 100. Each of the two limits of each account is judged by itself, on the percentage as the page
+shows it, so 99.9, shown as "99%", is not red. A limit that is over is marked on its bar and its
+percentage, and the account's name takes the colour of the worse of its two limits. The usage line of
+a phone shows one account: its "+N more" takes the colour of the worst of those it leaves out. An
+earlier usage is judged like a current one, and a limit without a percentage is not judged. A screen
+reader is told "nearly used up" or "used up". With 100 nothing turns orange; red cannot be moved.
+
+`GET /api/usage` holds the setting as `warnAtPercent`, absent when usage is off. The widget on the
+Noctalia bar is not tinted by it.
 
 The board also tells which accounts are **active**: the used share of the 5-hour or of the weekly
 limit of such an account rose in a reading within the last 20 minutes, or three refresh intervals if

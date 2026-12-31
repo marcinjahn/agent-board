@@ -18,6 +18,7 @@ import type {
 import {
   isUsageMissing,
   leftOutWords,
+  LEVEL_WORDS,
   usageFoot,
   usagePart,
 } from "../rules/usage-accounts.ts";
@@ -62,7 +63,9 @@ function Subscriptions(_: { timeLabels: number }) {
   return (
     <section class="usage-section">
       <h3>Subscriptions</h3>
-      <Accounts part={usagePart(held, Date.now(), isUsageFromBeforeAbsence.value)} />
+      <Accounts
+        part={usagePart(held, Date.now(), isUsageFromBeforeAbsence.value)}
+      />
     </section>
   );
 }
@@ -88,7 +91,8 @@ function Accounts({ part }: { part: UsagePart }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { label, isOld, activity, line, age, fiveHour, sevenDay } = account;
+  const { label, isOld, activity, line, age, fiveHour, sevenDay, level } =
+    account;
   /* A current reading tells its age only where it is from before an absence of the host. It then
      stands where the first time left stood, for the head to take no further line and nothing below to
      move. */
@@ -96,7 +100,7 @@ function Account({ account }: { account: AccountView }) {
   return (
     <div class="usage-account">
       <div class="usage-account-head">
-        <h4>{label}</h4>
+        <h4 data-level={level ?? undefined}>{label}</h4>
         {activity && (
           <span class="usage-activity">
             {activity.state === "active" && <span class="usage-dot" />}
@@ -140,6 +144,9 @@ function Window({
   return (
     <div class="usage-limit">
       <WindowParts name={name} window={window} />
+      {window.kind === "current" && window.level && (
+        <span class="visually-hidden">{LEVEL_WORDS[window.level]}</span>
+      )}
       {timed && window.kind === "current" && window.timeLeft && (
         <span class="usage-left">{window.timeLeft.long}</span>
       )}

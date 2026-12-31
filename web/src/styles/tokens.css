@@ -24,7 +24,9 @@
    --needs and --needs-ink are the fill and the text of what waits for the user, and nothing else is
    filled with that colour: a count of reports to read alone is quiet. --mark-warn is a warning that
    asks nothing of the user, so it is kept apart from them. --tint-* are the quiet fills of the other
-   states. --tag-* are the session tags the user gives, which stand for no state: they are kept apart
+   states. --usage-warn* mark a subscription that is nearly used up: its words, the amount of its
+   bar and the ground behind its words. Orange in every theme, also where that is the hue of
+   --needs. --tag-* are the session tags the user gives, which stand for no state: they are kept apart
    from each other, also for eyes that see fewer colours, and from the colours of the states.
 
    --key-* are the colours of the key row: the faces of its two kinds of keys and of a pressed one,
@@ -164,6 +166,9 @@
     --tint-bad: #fbe1de;
     --tint-turn: #ebe3fc;
     --tint-accent: #dfe7fb;
+    --usage-warn: #b34f00;
+    --usage-warn-fill: #d26100;
+    --usage-warn-tint: #fff0dd;
     --shade-ring: rgb(23 26 31 / 0.05);
     --shade-near: rgb(23 26 31 / 0.1);
     --shade-far: rgb(23 26 31 / 0.14);
@@ -257,6 +262,9 @@
       --tint-bad: #401d1b;
       --tint-turn: #2c2450;
       --tint-accent: #223057;
+      --usage-warn: #f0a020;
+      --usage-warn-fill: #f0a020;
+      --usage-warn-tint: #3d2a10;
       --shade-ring: rgb(0 0 0 / 0.5);
       --shade-near: rgb(0 0 0 / 0.5);
       --shade-far: rgb(0 0 0 / 0.6);
@@ -348,6 +356,9 @@
     --tint-bad: #401d1b;
     --tint-turn: #2c2450;
     --tint-accent: #223057;
+    --usage-warn: #f0a020;
+    --usage-warn-fill: #f0a020;
+    --usage-warn-tint: #3d2a10;
     --shade-ring: rgb(0 0 0 / 0.5);
     --shade-near: rgb(0 0 0 / 0.5);
     --shade-far: rgb(0 0 0 / 0.6);

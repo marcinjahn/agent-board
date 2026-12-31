@@ -80,5 +80,6 @@ export default {
   "enabled": true,
   "intervalMinutes": 5,
   "readSecondsAgo": 0,
-  "state": "ok"
+  "state": "ok",
+  "warnAtPercent": 80
 } satisfies UsageReply;

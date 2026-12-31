@@ -78,6 +78,9 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_USAGE_COMMAND=cswap
 # Minutes between two readings. At least 4 are used: cswap answers from its own cache for 3 minutes.
 #AGENT_BOARD_USAGE_REFRESH_MINUTES=5
+# From how many percent of its 5 hours or its week a subscription is shown in orange, 1 to 100; from
+# 100 percent used it is red.
+#AGENT_BOARD_USAGE_WARN_PERCENT=80
 # The paths of edited files and the command text are kept for the timeline of an initiative's task.
 # off drops both as they arrive and keeps no timeline file; full is the default.
 #AGENT_BOARD_TASK_ACTIVITY=full
@@ -374,6 +377,7 @@ WantedBy=default.target
             "#AGENT_BOARD_USAGE=1",
             "#AGENT_BOARD_USAGE_COMMAND=cswap",
             "#AGENT_BOARD_USAGE_REFRESH_MINUTES=5",
+            "#AGENT_BOARD_USAGE_WARN_PERCENT=80",
         ] {
             assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
         }

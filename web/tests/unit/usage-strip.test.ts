@@ -37,6 +37,7 @@ const current = (percent: string | null, left: string | null): WindowView => ({
   percent,
   share: null,
   timeLeft: left === null ? null : { short: left, long: "resets in " + left },
+  level: null,
 });
 
 const account = (fields: Partial<AccountView>): AccountView => ({
@@ -48,6 +49,7 @@ const account = (fields: Partial<AccountView>): AccountView => ({
   age: null,
   ago: null,
   activity: null,
+  level: null,
   ...fields,
 });
 
@@ -137,6 +139,21 @@ test("an old reading is said with its age in place of the times left", () => {
   );
 });
 
+test("an account is said with which window is running out", () => {
+  const nearly = { ...current("85%", "2 h"), level: "nearly_used_up" as const };
+  const used = { ...current("100%", "3 d"), level: "used_up" as const };
+  assert.strictEqual(
+    accountSpoken(account({ fiveHour: nearly, sevenDay: used })),
+    "north: 5 hours 85%, nearly used up, resets in 2 h, week 100%, used up, resets in 3 d",
+  );
+  assert.strictEqual(
+    accountSpoken(
+      account({ isOld: true, sevenDay: nearly, age: "read 26 min ago" }),
+    ),
+    "north: week 85%, nearly used up, read 26 min ago",
+  );
+});
+
 test("an account without windows is said with its line", () => {
   assert.strictEqual(
     accountSpoken(account({ line: "could not be read" })),
@@ -156,4 +173,12 @@ test("a meter is said with its figure, or what stands in its place", () => {
 test("the accounts that do not stand are counted", () => {
   assert.strictEqual(moreAccountsSpoken(1), "1 more account");
   assert.strictEqual(moreAccountsSpoken(3), "3 more accounts");
+  assert.strictEqual(
+    moreAccountsSpoken(1, "nearly_used_up"),
+    "1 more account, nearly used up",
+  );
+  assert.strictEqual(
+    moreAccountsSpoken(3, "used_up"),
+    "3 more accounts, at least one used up",
+  );
 });

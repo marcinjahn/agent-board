@@ -5354,8 +5354,11 @@
     margin-left: 0;
   }
 
+  /* As wide as its words, for a ground behind them to end where they do. */
   .usage-row > .usage-name {
+    justify-self: start;
     min-width: 0;
+    max-width: 100%;
   }
 
   /* The page's own words, unlike an account's name, are never cut: their column is never narrower. */
@@ -5426,6 +5429,45 @@
   .usage-percent {
     min-width: 34px;
     text-align: end;
+  }
+
+  /* A subscription nearly used up or used up is marked at its name, the window that makes it so at
+     its bar and percentage, and the count of the accounts that a phone's line leaves out by the
+     worst of them. The ground behind the words is drawn without taking room, so that nothing moves
+     as it comes or goes, and is kept inside the line's height, so that the grounds of two windows
+     stay apart. A percentage is marked on an element as wide as its figure, not on its column. */
+  :is(.usage-name, .usage-percent > span, .usage-account h4, .usage-rest)[data-level] {
+    border-radius: var(--r-x);
+    clip-path: inset(1px -2px round var(--r-x));
+  }
+
+  :is(
+    .usage-name,
+    .usage-percent > span,
+    .usage-account h4,
+    .usage-rest
+  )[data-level="nearly_used_up"] {
+    background: var(--usage-warn-tint);
+    box-shadow: 0 0 0 2px var(--usage-warn-tint);
+    color: var(--usage-warn);
+  }
+
+  :is(.usage-name, .usage-percent > span, .usage-account h4, .usage-rest)[data-level="used_up"] {
+    background: var(--tint-bad);
+    box-shadow: 0 0 0 2px var(--tint-bad);
+    color: var(--mark-bad);
+  }
+
+  .usage-percent > span {
+    display: inline-block;
+  }
+
+  .usage-amount[data-level="nearly_used_up"] {
+    background: var(--usage-warn-fill);
+  }
+
+  .usage-amount[data-level="used_up"] {
+    background: var(--mark-bad);
   }
 
   .usage-graph {
@@ -5649,10 +5691,12 @@
   }
 
   /* A bar only draws its percentage, so it narrows first. The grid tells the row both widths of the
-     bar, which is an empty box. */
+     bar, which is an empty box. The percentage has room for "100%" in the usual font where the row
+     has it to spare, so that nothing moves as a window is used up, and asks for none where it is
+     full. */
   .usage-values > .usage-window:has(> .usage-bar) {
     display: grid;
-    grid-template-columns: max-content minmax(12px, 30px) max-content;
+    grid-template-columns: max-content minmax(12px, 30px) minmax(max-content, 32px);
     flex-shrink: 1000000;
     min-width: auto;
   }

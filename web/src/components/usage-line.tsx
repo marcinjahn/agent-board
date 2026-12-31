@@ -16,7 +16,11 @@ import {
   usagePart,
   usageReadWords,
 } from "../rules/usage-accounts.ts";
-import type { AccountView, WindowView } from "../rules/usage-accounts.ts";
+import type {
+  AccountView,
+  UseLevel,
+  WindowView,
+} from "../rules/usage-accounts.ts";
 import {
   accountSpoken,
   meterSpoken,
@@ -109,7 +113,7 @@ function FirstAccount(_: { timeLabels: number }) {
         <Said words={part.words} />
       </span>
     );
-  const { shown, more } = shortForm(part.accounts, 1);
+  const { shown, more, moreLevel } = shortForm(part.accounts, 1);
   return (
     <span class="usage-row">
       {shown.map((account) => (
@@ -118,6 +122,7 @@ function FirstAccount(_: { timeLabels: number }) {
           account={account}
           ago={agoForMachineRow(account) ? null : account.ago}
           more={more}
+          moreLevel={moreLevel}
         />
       ))}
     </span>
@@ -126,12 +131,24 @@ function FirstAccount(_: { timeLabels: number }) {
 
 /* The end of the row. An old reading's age takes the place of the count of the other accounts; it
    is already spoken with the account. The word of the count stands apart, for a narrow row to leave
-   it out. */
-function Rest({ ago, more }: { ago: string | null; more: number }) {
+   it out. The count is marked, not the age, which is that of the account shown. */
+function Rest({
+  ago,
+  more,
+  moreLevel,
+}: {
+  ago: string | null;
+  more: number;
+  moreLevel: UseLevel | null;
+}) {
   return (
     <>
       {(ago || more > 0) && (
-        <span class="usage-rest" aria-hidden="true">
+        <span
+          class="usage-rest"
+          data-level={ago === null ? (moreLevel ?? undefined) : undefined}
+          aria-hidden="true"
+        >
           {ago ?? (
             <>
               <span>+{more}</span> <span class="usage-rest-word">more</span>
@@ -139,7 +156,7 @@ function Rest({ ago, more }: { ago: string | null; more: number }) {
           )}
         </span>
       )}
-      {more > 0 && <Said words={moreAccountsSpoken(more)} />}
+      {more > 0 && <Said words={moreAccountsSpoken(more, moreLevel)} />}
     </>
   );
 }
@@ -150,16 +167,22 @@ function Account({
   account,
   ago,
   more,
+  moreLevel,
 }: {
   account: AccountView;
   ago: string | null;
   more: number;
+  moreLevel: UseLevel | null;
 }) {
-  const { label, activity, line, fiveHour, sevenDay } = account;
+  const { label, activity, line, fiveHour, sevenDay, level } = account;
   return (
     <>
       <Said words={accountSpoken(account)} />
-      <span class="usage-name" aria-hidden="true">
+      <span
+        class="usage-name"
+        data-level={level ?? undefined}
+        aria-hidden="true"
+      >
         {label}
       </span>
       <span class="usage-values">
@@ -176,7 +199,7 @@ function Account({
         )}
         {fiveHour && <Window name="5 h" window={fiveHour} />}
         {sevenDay && <Window name="Week" window={sevenDay} />}
-        <Rest ago={ago} more={more} />
+        <Rest ago={ago} more={more} moreLevel={moreLevel} />
       </span>
     </>
   );

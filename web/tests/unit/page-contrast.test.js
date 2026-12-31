@@ -19,6 +19,12 @@ const KEYBOARD_LOOK =
   ".wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating])";
 const KEYBOARD_BUTTON = `${KEYBOARD_LOOK} :is(.image-add, .message-close)`;
 
+/* The words that a subscription running out marks, as the two rules that colour them are read. */
+const MARKED_WORDS =
+  ".usage-name, .usage-percent > span, .usage-account h4, .usage-rest";
+const NEARLY_USED_UP_WORDS = `:is( ${MARKED_WORDS} )[data-level="nearly_used_up"]`;
+const USED_UP_WORDS = `:is(${MARKED_WORDS})[data-level="used_up"]`;
+
 /* A rule that writes or draws in each ink. */
 const INKS = {
   ink: "body",
@@ -37,6 +43,7 @@ const INKS = {
   "mark-warn": ".hint.warn",
   "mark-bad": ".hint.bad",
   "mark-turn": ".chip.merged, .chip.turn",
+  "usage-warn": NEARLY_USED_UP_WORDS,
   "key-ink": ".key",
   "key-ink-off": '.key:is(:disabled, [aria-disabled="true"])',
   "keyboard-ink": `${KEYBOARD_LOOK} .field`,
@@ -328,6 +335,11 @@ const GROUNDS = [
     text: ["mark-bad"],
   },
   {
+    token: "usage-warn-tint",
+    rule: NEARLY_USED_UP_WORDS,
+    text: ["usage-warn"],
+  },
+  {
     token: "mark-warn",
     rule: '.message-mark[data-mark="warn"]',
     text: ["accent-ink"],
@@ -401,6 +413,7 @@ const WITHOUT_TEXT = {
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
+  "usage-warn-fill": "the amount of a usage bar that is nearly full",
   "figure-edge": "the edge of what a row's bar leaves unfilled",
   "mark-idle": "the mark on a tab of a silenced session",
   ...Object.fromEntries(TAGS.map((tag) => [tag, "a tag edge or its square"])),
@@ -646,6 +659,63 @@ test("what the usage strip and the usage line draw is plain on its ground", () =
       }
   }
 });
+
+test("what marks a subscription that is running out is plain in the strip, the line and the view", () => {
+  /* What a bar's track lies on. */
+  const surfaces = ["page", "bg", "bg-hover", "bg-raised", "bg-selected"];
+  for (const [words, level, ground, ink, fill] of [
+    [
+      NEARLY_USED_UP_WORDS,
+      "nearly_used_up",
+      "usage-warn-tint",
+      "usage-warn",
+      "usage-warn-fill",
+    ],
+    [USED_UP_WORDS, "used_up", "tint-bad", "mark-bad", "mark-bad"],
+  ]) {
+    const amount = `.usage-amount[data-level="${level}"]`;
+    assertSets(words, ground, groundsSet);
+    assertSets(words, ink, inksSet);
+    assertSets(amount, fill, groundsSet);
+    for (const [name, theme] of Object.entries(THEMES)) {
+      const written = contrast(theme, ink, { token: ground });
+      assert.ok(
+        written >= LEAST_FOR_TEXT,
+        `${name}: --${ink} on --${ground} is ${written}`,
+      );
+      for (const surface of surfaces) {
+        const filled = contrast(theme, fill, { token: surface });
+        assert.ok(
+          filled >= LEAST_FOR_MARKS,
+          `${name}: --${fill} on --${surface} is ${filled}`,
+        );
+      }
+    }
+  }
+});
+
+test("a subscription nearly used up is orange, and apart from one used up", () => {
+  for (const [name, theme] of Object.entries(THEMES))
+    for (const token of ["usage-warn", "usage-warn-fill"]) {
+      const hue = hueOf(colourOf(theme, token));
+      assert.ok(hue >= 20 && hue <= 40, `${name}: --${token} has hue ${hue}`);
+      const apart = hue - hueOf(colourOf(theme, "mark-bad"));
+      assert.ok(apart >= 20, `${name}: --${token} is ${apart} from red`);
+    }
+});
+
+/* In degrees, of a colour that is not grey; red is 0. */
+function hueOf([red, green, blue]) {
+  const most = Math.max(red, green, blue);
+  const range = most - Math.min(red, green, blue);
+  const sixths =
+    most === red
+      ? (green - blue) / range
+      : most === green
+        ? 2 + (blue - red) / range
+        : 4 + (red - green) / range;
+  return (sixths * 60 + 360) % 360;
+}
 
 test("the words and figures of the usage parts are plain on their grounds", () => {
   for (const [rule, ink, grounds] of [

@@ -348,6 +348,24 @@ test("a short form of one place shows the account in use and counts the others",
   );
 });
 
+test("a short form tells the worst level among the accounts it leaves out", () => {
+  const worstLeftOut = (...others: number[]) =>
+    shortForm(
+      accountsOf({
+        warnAtPercent: 80,
+        accounts: [
+          used("north", 100, inUse(30)),
+          ...others.map((percent, index) => used("other-" + index, percent)),
+        ],
+      }),
+      1,
+    ).moreLevel;
+  assert.strictEqual(worstLeftOut(), null);
+  assert.strictEqual(worstLeftOut(79, 10), null);
+  assert.strictEqual(worstLeftOut(10, 82), "nearly_used_up");
+  assert.strictEqual(worstLeftOut(82, 100, 10), "used_up");
+});
+
 test("a short form shows its places and counts the other accounts the server sent", () => {
   const form = (count: number, places: number) => {
     const accounts = Array.from({ length: count }, (_, index) =>
@@ -392,6 +410,99 @@ test("a window says its percentage, but 100 only when it is reached", () => {
   }
 });
 
+/* The levels of an account and of each of its windows, from a share of 80 unless another is told. */
+function levelsOf(
+  more: Partial<UsageAccount>,
+  reply: Partial<UsageTold> = { warnAtPercent: 80 },
+) {
+  const account = accountsOf({ ...reply, accounts: [row("north", more)] })[0]!;
+  const ofWindow = (window: typeof account.fiveHour) =>
+    window?.kind === "current" ? window.level : null;
+  return [
+    account.level,
+    ofWindow(account.fiveHour),
+    ofWindow(account.sevenDay),
+  ];
+}
+
+test("each window is judged by the number it shows, against the share that is told", () => {
+  const nearly = "nearly_used_up";
+  const expected: [percent: number, warnAt: number, level: string | null][] = [
+    [79, 80, null],
+    [79.4, 80, null],
+    [79.5, 80, nearly],
+    [80, 80, nearly],
+    [81, 80, nearly],
+    [99.9, 80, nearly],
+    [100, 80, "used_up"],
+    [130, 80, "used_up"],
+    [49, 50, null],
+    [50, 50, nearly],
+    [1, 1, nearly],
+    [99.9, 100, null],
+    [100, 100, "used_up"],
+  ];
+  for (const [percent, warnAtPercent, level] of expected)
+    for (const [window, levels] of [
+      ["fiveHour", [level, level, null]],
+      ["sevenDay", [level, null, level]],
+    ] as const)
+      assert.deepStrictEqual(
+        levelsOf({ [window]: { percent } }, { warnAtPercent }),
+        levels,
+        `${window} at ${percent}, told ${warnAtPercent}`,
+      );
+});
+
+test("a subscription is at the worse of its two windows", () => {
+  const both = (five: number, week: number) =>
+    levelsOf({ fiveHour: { percent: five }, sevenDay: { percent: week } });
+  const nearly = "nearly_used_up";
+  assert.deepStrictEqual(both(10, 20), [null, null, null]);
+  assert.deepStrictEqual(both(90, 85), [nearly, nearly, nearly]);
+  assert.deepStrictEqual(both(100, 85), ["used_up", "used_up", nearly]);
+  assert.deepStrictEqual(both(85, 100), ["used_up", nearly, "used_up"]);
+});
+
+test("a window without a number is judged nothing, and so is an account without limits", () => {
+  const none = [null, null, null];
+  assert.deepStrictEqual(levelsOf({ fiveHour: {}, sevenDay: {} }), none);
+  const ended = { percent: 100, resetsAt: inMinutes(0) };
+  assert.deepStrictEqual(
+    levelsOf({ fiveHour: ended, sevenDay: { ended: true } }),
+    none,
+  );
+  for (const status of ["api_key", "sign_in_needed", "error"])
+    assert.deepStrictEqual(
+      levelsOf({ status, fiveHour: { percent: 100 } }),
+      none,
+      status,
+    );
+});
+
+test("an old reading is judged like a current one", () => {
+  const fiveHour = { percent: 90 };
+  const nearly = ["nearly_used_up", "nearly_used_up", null];
+  assert.deepStrictEqual(levelsOf({ status: "stale", fiveHour }), nearly);
+  assert.deepStrictEqual(
+    levelsOf({ fiveHour }, { state: "stale", warnAtPercent: 80 }),
+    nearly,
+  );
+});
+
+test("where the answer tells no share to warn from, only a limit that is reached is said", () => {
+  assert.deepStrictEqual(levelsOf({ fiveHour: { percent: 99 } }, {}), [
+    null,
+    null,
+    null,
+  ]);
+  assert.deepStrictEqual(levelsOf({ fiveHour: { percent: 100 } }, {}), [
+    "used_up",
+    "used_up",
+    null,
+  ]);
+});
+
 test("a window without a percentage or a reset has no figure, bar or time", () => {
   const { fiveHour, sevenDay } = only(row("north", { fiveHour: {} }));
   assert.deepStrictEqual(fiveHour, {
@@ -399,6 +510,7 @@ test("a window without a percentage or a reset has no figure, bar or time", () =
     percent: null,
     share: null,
     timeLeft: null,
+    level: null,
   });
   assert.strictEqual(sevenDay, null);
 });
@@ -448,6 +560,7 @@ test("an account whose limits cannot be shown has one line and nothing of an old
       age: null,
       ago: null,
       activity: null,
+      level: null,
     });
   }
 });
@@ -560,10 +673,7 @@ test("a current reading from before an absence of the host tells its age, which 
       accountsAfter(reply, minutes, isFromBeforeAbsence).map(({ age }) => age),
     );
   assert.deepStrictEqual(ages(30, false), [null, null]);
-  assert.deepStrictEqual(ages(0, true), [
-    "read just now",
-    "read just now",
-  ]);
+  assert.deepStrictEqual(ages(0, true), ["read just now", "read just now"]);
   assert.deepStrictEqual(ages(30, true), [
     "read 30 min ago",
     "read 30 min ago",

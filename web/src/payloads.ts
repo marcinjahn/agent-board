@@ -649,6 +649,7 @@ export type UsageTold = {
   reason?: string;
   intervalMinutes: number;
   activeWithinMinutes?: number;
+  warnAtPercent?: number;
   readSecondsAgo?: number;
   accounts?: UsageAccount[];
   accountsLeftOut?: number;

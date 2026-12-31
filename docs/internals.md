@@ -847,7 +847,9 @@ of the program (`run.rs`), the parser of its output (`reading.rs`), which accoun
 draws (`widget.rs`). The last two share `facts.rs`, which decides the state, whether an account's
 activity may be told, the age of its figures and why it has none, and `has_ended` of `activity.rs`,
 which decides whether a window has reset. The `usage` command
-(`crates/board-cli/src/commands/usage.rs`) only asks the server.
+(`crates/board-cli/src/commands/usage.rs`) only asks the server. The server judges no share against
+`AGENT_BOARD_USAGE_WARN_PERCENT`: the answer hands the setting to the page as `warnAtPercent`, and
+the page judges the percentage it shows.
 
 - Only the timer starts a run, never a page load, a request or a command.
 - The board never ends a run, on shutdown or when it stops waiting: a run may be refreshing a login,

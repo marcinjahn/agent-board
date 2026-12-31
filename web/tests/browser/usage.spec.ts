@@ -654,6 +654,179 @@ hostTest(
   },
 );
 
+/* Which words of a part have a ground of one of the two tints behind them. */
+function tinted(part: Locator): Promise<string[]> {
+  return part
+    .locator(".usage-name, .usage-percent > span, h4, .usage-rest")
+    .evaluateAll((elements) => {
+      const colourOf = (token: string) => {
+        const probe = document.createElement("span");
+        probe.style.background = `var(${token})`;
+        document.body.append(probe);
+        const colour = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return colour;
+      };
+      const tints = new Map([
+        [colourOf("--usage-warn-tint"), "orange"],
+        [colourOf("--tint-bad"), "red"],
+      ]);
+      return elements.flatMap((element) => {
+        const tint = tints.get(getComputedStyle(element).backgroundColor);
+        return tint ? [`${element.textContent} ${tint}`] : [];
+      });
+    });
+}
+
+/* The tinted percentages whose ground is not as wide as their figure, and so has unequal sides. */
+function unevenGrounds(part: Locator): Promise<string[]> {
+  return part.locator(".usage-percent > [data-level]").evaluateAll((marks) =>
+    marks.flatMap((mark) => {
+      const range = document.createRange();
+      range.selectNodeContents(mark);
+      const figure = range.getBoundingClientRect();
+      const ground = mark.getBoundingClientRect();
+      const left = figure.left - ground.left;
+      const right = ground.right - figure.right;
+      return Math.abs(left - right) > 0.5
+        ? [`${mark.textContent}: ${left} and ${right}`]
+        : [];
+    }),
+  );
+}
+
+/* Where each thing that shows usage stands, and how large it is. */
+function boxes(part: Locator): Promise<string[]> {
+  return part.evaluate((element) =>
+    [
+      element,
+      ...element.querySelectorAll(
+        ".usage-row, .usage-account, h4, .usage-activity, .usage-name, .usage-window, .usage-limit, .usage-label, .usage-bar, .usage-percent, .usage-left, .usage-more, .usage-rule, .usage-figure",
+      ),
+    ].map((each) => {
+      const { x, y, width, height } = each.getBoundingClientRect();
+      return `${each.className || each.tagName}: ${x} ${y} ${width} ${height}`;
+    }),
+  );
+}
+
+/* The same boxes with the marks of the tint taken off and put back at once. */
+async function unmarkedBoxes(part: Locator): Promise<string[]> {
+  const marks = await part.evaluateHandle((element) =>
+    [...element.querySelectorAll("[data-level]")].map((each) => {
+      const level = each.getAttribute("data-level") ?? "";
+      each.removeAttribute("data-level");
+      return { each, level };
+    }),
+  );
+  const unmarked = await boxes(part);
+  await marks.evaluate((taken) => {
+    for (const { each, level } of taken) each.setAttribute("data-level", level);
+  });
+  return unmarked;
+}
+
+test("tints what is running out on the strip, the line and the view, says it, and moves nothing", async ({
+  page,
+  isMobile,
+}) => {
+  /* Times left that stand for the minutes that the case lets pass. */
+  const left = 71 * HOUR + 30 * MINUTE;
+  const used = (label: string, five: number, week: number) =>
+    account(label, {
+      fiveHour: windowOf(five, left),
+      sevenDay: windowOf(week, left),
+    });
+  const plain = { warnAtPercent: 100 };
+  const warned = { warnAtPercent: 80 };
+  const resources = await open(page, "/", {
+    usage: usageReply([used("north", 99, 85)], plain),
+  });
+  const part = page.locator(isMobile ? "#usage-line" : "#usage-strip");
+  const details = page.locator("#usage-details");
+  const answer = async (listed: UsageAccount[], fields: typeof plain) => {
+    resources.usage = usageReply(listed, fields);
+    await page.clock.runFor(MINUTE);
+  };
+
+  await expect(part).toContainText("99%");
+  expect(await tinted(part)).toEqual([]);
+  await expect(part).not.toContainText("used up");
+  const before = await boxes(part);
+
+  await answer([used("north", 99, 85)], warned);
+  await expect
+    .poll(() => tinted(part))
+    .toEqual(["north orange", "99% orange", "85% orange"]);
+  expect(await boxes(part)).toEqual(before);
+
+  await answer([used("north", 100, 85)], warned);
+  await expect(part).toContainText("100%");
+  expect(await tinted(part)).toEqual(["north red", "100% red", "85% orange"]);
+  await expect(part).toContainText(
+    /north: 5 hours 100%, used up, .*week 85%, nearly used up, /,
+  );
+  /* Where "100%" fits the 32 px that the line has for a percentage, nothing moves as it comes. A
+     wider font makes its column wider, as any font does in the strip, whose columns are as wide as
+     their figures. */
+  const fitsTheLine = await part
+    .locator(".usage-percent > span")
+    .first()
+    .evaluate((figure) => figure.getBoundingClientRect().width <= 32);
+  expect(await boxes(part)).toEqual(
+    isMobile && fitsTheLine ? before : await unmarkedBoxes(part),
+  );
+  expect(await unevenGrounds(part)).toEqual([]);
+
+  await answer([used("north", 100, 40), used("south", 82, 30)], warned);
+  await expect(part).toContainText("40%");
+  /* The line of a phone has one account only, and marks its count of the others. */
+  expect(await tinted(part)).toEqual([
+    "north red",
+    "100% red",
+    ...(isMobile ? ["+1 more orange"] : ["south orange", "82% orange"]),
+  ]);
+  expect(await boxes(part)).toEqual(await unmarkedBoxes(part));
+  if (isMobile)
+    await expect(part).toContainText("1 more account, nearly used up.");
+
+  if (isMobile) {
+    /* The count is marked by the worst of those left out. */
+    const third = used("harbour", 85, 10);
+    await answer(
+      [used("north", 100, 40), used("south", 30, 100), third],
+      warned,
+    );
+    await expect(part).toContainText("2 more accounts, at least one used up.");
+    expect(await tinted(part)).toContain("+2 more red");
+    expect(await boxes(part)).toEqual(await unmarkedBoxes(part));
+    await answer([used("north", 100, 40), used("south", 82, 30)], warned);
+    await expect(part).toContainText("1 more account, nearly used up.");
+  }
+
+  await part.click();
+  await expect(details.locator("h4").first()).toHaveText("north");
+  expect(await tinted(details)).toEqual([
+    "north red",
+    "100% red",
+    "south orange",
+    "82% orange",
+  ]);
+  await expect(details.locator(".usage-limit .visually-hidden")).toHaveText([
+    "used up",
+    "nearly used up",
+  ]);
+  const south = details.locator(".usage-account").nth(1);
+  const shownTinted = await boxes(south);
+  expect(shownTinted).toEqual(await unmarkedBoxes(south));
+  await answer([used("north", 100, 40), used("south", 82, 30)], plain);
+  await expect(details.locator(".usage-limit .visually-hidden")).toHaveText([
+    "used up",
+  ]);
+  expect(await tinted(details)).toEqual(["north red", "100% red"]);
+  expect(await boxes(south)).toEqual(shownTinted);
+});
+
 test("puts the account in use first on the strip and in the view of all usage", async ({
   page,
   isMobile,

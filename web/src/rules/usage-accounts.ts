@@ -40,6 +40,8 @@ export type AccountView = {
   /** The age without its "read", for where only little room is. */
   ago: string | null;
   activity: Activity | null;
+  /** The worse of the two windows' levels. */
+  level: UseLevel | null;
 };
 
 /* What is said below all of the usage. */
@@ -58,7 +60,15 @@ export type WindowView =
       /** Of a bar, from 0 to 1. */
       share: number | null;
       timeLeft: { short: string; long: string } | null;
+      level: UseLevel | null;
     };
+
+export type UseLevel = "nearly_used_up" | "used_up";
+
+export const LEVEL_WORDS: Record<UseLevel, string> = {
+  nearly_used_up: "nearly used up",
+  used_up: "used up",
+};
 
 export type Activity = {
   state: "active" | "not_active" | "not_known";
@@ -154,13 +164,19 @@ export function usagePart(
   };
 }
 
-/* The accounts that stand in a form with `places` places, and how many of those sent do not. */
+/* The accounts that stand in a form with `places` places, how many of those sent do not, and the
+   worst level among those. */
 export function shortForm(
   accounts: AccountView[],
   places: number,
-): { shown: AccountView[]; more: number } {
+): { shown: AccountView[]; more: number; moreLevel: UseLevel | null } {
   const shown = accounts.slice(0, places);
-  return { shown, more: accounts.length - shown.length };
+  const hidden = accounts.slice(places);
+  return {
+    shown,
+    more: hidden.length,
+    moreLevel: worstOf(hidden.map(({ level }) => level)),
+  };
 }
 
 export function leftOutWords(leftOut: number): string | null {
@@ -286,21 +302,25 @@ function accountView(
       age: null,
       ago: null,
       activity: null,
+      level: null,
     };
   const ageSeconds = account.ageSeconds ?? reply.readSecondsAgo;
   const ago =
     (isOld || isFromBeforeAbsence) && ageSeconds !== undefined
       ? agoAfter(ageSeconds * 1000 + since)
       : null;
+  const fiveHour = windowView(account.fiveHour, now, reply.warnAtPercent);
+  const sevenDay = windowView(account.sevenDay, now, reply.warnAtPercent);
   return {
     label,
     isOld,
-    fiveHour: windowView(account.fiveHour, now),
-    sevenDay: windowView(account.sevenDay, now),
+    fiveHour,
+    sevenDay,
     line: null,
     age: ago === null ? null : "read " + ago,
     ago,
     activity: activity(account, reply.activeWithinMinutes, since),
+    level: worseLevel(fiveHour, sevenDay),
   };
 }
 
@@ -313,6 +333,7 @@ function hasEnded(window: UsageWindow, now: number): boolean {
 function windowView(
   window: UsageWindow | undefined,
   now: number,
+  warnAtPercent: number | undefined,
 ): WindowView | null {
   if (!window) return null;
   if (window.ended || hasEnded(window, now))
@@ -320,22 +341,46 @@ function windowView(
   const { percent } = window;
   const resets = instant(window.resetsAt);
   const left = resets === null ? null : timeLeft(resets - now);
+  const shown = percent === undefined ? null : shownPercent(percent);
   return {
     kind: "current",
-    percent: percent === undefined ? null : percentText(percent),
+    percent: shown === null ? null : shown + "%",
     share:
       percent === undefined ? null : Math.min(1, Math.max(0, percent / 100)),
     timeLeft:
       left === null
         ? null
         : { short: left, long: unbroken("resets in ") + left },
+    level: shown === null ? null : useLevel(shown, warnAtPercent),
   };
 }
 
 /* 100 is only said of a limit that is reached. */
-function percentText(percent: number): string {
+function shownPercent(percent: number): number {
   const whole = Math.round(percent);
-  return (percent < 100 ? Math.min(whole, 99) : whole) + "%";
+  return percent < 100 ? Math.min(whole, 99) : whole;
+}
+
+/* Judged on the number that is shown, so that the two never disagree. */
+function useLevel(
+  shown: number,
+  warnAtPercent: number | undefined,
+): UseLevel | null {
+  if (shown >= 100) return "used_up";
+  return warnAtPercent !== undefined && shown >= warnAtPercent
+    ? "nearly_used_up"
+    : null;
+}
+
+function worseLevel(...windows: (WindowView | null)[]): UseLevel | null {
+  return worstOf(
+    windows.map((window) => (window?.kind === "current" ? window.level : null)),
+  );
+}
+
+function worstOf(levels: (UseLevel | null)[]): UseLevel | null {
+  if (levels.includes("used_up")) return "used_up";
+  return levels.includes("nearly_used_up") ? "nearly_used_up" : null;
 }
 
 /* How long ago the use rose, `since` milliseconds after the answer. */

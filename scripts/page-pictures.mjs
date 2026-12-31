@@ -31,6 +31,7 @@ import {
   OLD_READING,
   ONE_ACTIVE,
   SIGN_IN_NEEDED,
+  TINTED,
   TWO_ACCOUNTS,
   TWO_ACTIVE,
 } from "./lib/usage-answers.mjs";
@@ -4772,7 +4773,17 @@ const subscriptionScenes = (count, usage) =>
     ];
   });
 
+const tintedScenes = Object.entries(TINTED).flatMap(([kind, usage]) => [
+  usageScene(`usage-strip-tinted-${kind}`, usage, { arrangements: ["desk"] }),
+  usageScene(`usage-line-tinted-${kind}`, usage, {
+    arrangements: ["phone"],
+    steps: [TO_THE_LIST],
+  }),
+  usageDetailsScene(`usage-details-tinted-${kind}`, usage),
+]);
+
 const USAGE_SCENES = [
+  ...tintedScenes,
   ...subscriptionScenes("two", TWO_ACCOUNTS),
   ...subscriptionScenes("three", ONE_ACTIVE),
   ...[3, 5].map((count) =>

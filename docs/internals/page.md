@@ -143,10 +143,12 @@
     from a host that is reached. The times left and the ages are said anew with `timeLabels`. What these
     parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
     `rules/usage-strip.ts`. The order of the accounts, by their use and then by their shares, is
-    `usagePart()`'s. Where the account on the usage line has an age to tell, it stands in the place
-    of "+N more". A current reading tells its age from when the host is lost until a usage answer
-    that came after is held (`isUsageFromBeforeAbsence`), in the place of the times left on the strip and
-    in the view of all usage. On the usage line it stands in the free row of the machine instead, as
+    `usagePart()`'s, as is how near a limit is to its end, which the parts draw as `data-level`; an
+    answer without `warnAtPercent` gives no orange. Where the account on the usage line has an age to
+    tell, it stands in the place of "+N more". A current reading tells its age from when the host is
+    lost until a usage answer that came after is held (`isUsageFromBeforeAbsence`), in the place of
+    the times left on the strip and in the view of all usage. On the usage line it stands in the free
+    row of the machine instead, as
     "Usage read ...", and "+N more" stays; it takes the place of "+N more" only where that row is not
     free. Nothing else of the account changes. The place Deploys is no session, so a phone's bar has
     no figure over it.

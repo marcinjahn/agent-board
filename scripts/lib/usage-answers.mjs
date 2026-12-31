@@ -30,10 +30,37 @@ export function usageOf(accounts) {
     state: "ok",
     intervalMinutes: 5,
     activeWithinMinutes: 20,
+    warnAtPercent: 80,
     readSecondsAgo: 40,
     accounts,
   };
 }
+
+/** Subscriptions nearly used up or used up, by the window that makes them so. */
+export const TINTED = {
+  "five-hours": usageOf([
+    account("north", 86, 38, inUse(30)),
+    account("south", 12, 44),
+  ]),
+  week: usageOf([
+    account("north", 30, 83, inUse(30)),
+    account("south", 12, 44),
+  ]),
+  "used-up": usageOf([
+    account("north", 100, 61, inUse(30)),
+    account("south", 12, 44),
+  ]),
+  mixed: usageOf([
+    account("north", 100, 85, inUse(30)),
+    account("south", 82, 40),
+  ]),
+  /* The account that is used up is one the phone line only counts. */
+  "left-out": usageOf([
+    account("north", 30, 40, inUse(30)),
+    account("south", 100, 44),
+    account("harbour", 12, 8),
+  ]),
+};
 
 export const ONE_ACTIVE = usageOf([
   account("north", 100, 86, inUse(30)),

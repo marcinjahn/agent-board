@@ -37,6 +37,7 @@ const AWAY_AFTER_SECONDS: &str = "AGENT_BOARD_AWAY_AFTER_SECONDS";
 const USAGE: &str = "AGENT_BOARD_USAGE";
 const USAGE_COMMAND: &str = "AGENT_BOARD_USAGE_COMMAND";
 const USAGE_REFRESH_MINUTES: &str = "AGENT_BOARD_USAGE_REFRESH_MINUTES";
+const USAGE_WARN_PERCENT: &str = "AGENT_BOARD_USAGE_WARN_PERCENT";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
@@ -74,6 +75,7 @@ const DEFAULT_USAGE_COMMAND: &str = "cswap";
 const DEFAULT_USAGE_REFRESH_MINUTES: u32 = 5;
 /// `cswap` answers from its own cache for 3 minutes, so reading more often brings nothing new.
 const LEAST_USAGE_REFRESH_MINUTES: u32 = 4;
+const DEFAULT_USAGE_WARN_PERCENT: u8 = 80;
 /// The directories under the home directory where a cage runs a session without mounting its
 /// directory; the cage's own list.
 const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issues", "tmp"];
@@ -104,6 +106,8 @@ pub enum ConfigError {
         max = LONGEST_AWAY_AFTER.as_secs()
     )]
     InvalidAwayAfter { variable: String, value: String },
+    #[error("{variable} must be a whole number of percent from 1 to 100, got {value:?}")]
+    InvalidUsageWarnPercent { variable: String, value: String },
     #[error("{variable} must be an absolute directory, got {value:?}")]
     InvalidPrivateDirectory { variable: String, value: String },
     #[error("{variable} must be an absolute directory, got {value:?}")]
@@ -341,6 +345,8 @@ pub struct UsageSettings {
     pub refresh: Duration,
     /// Why `refresh` differs from what was set, if it does.
     pub adjustment: Option<RefreshAdjustment>,
+    /// From how many percent of a window a subscription counts as nearly used up.
+    pub warn_at_percent: u8,
 }
 
 impl UsageSettings {
@@ -352,6 +358,7 @@ impl UsageSettings {
             command: DEFAULT_USAGE_COMMAND.to_owned(),
             refresh: minutes(DEFAULT_USAGE_REFRESH_MINUTES),
             adjustment: None,
+            warn_at_percent: DEFAULT_USAGE_WARN_PERCENT,
         }
     }
 
@@ -366,6 +373,10 @@ impl UsageSettings {
             command: read_trimmed(settings, USAGE_COMMAND).unwrap_or(defaults.command),
             refresh,
             adjustment,
+            warn_at_percent: settings
+                .get(USAGE_WARN_PERCENT)
+                .filter(|setting| !setting.value.trim().is_empty())
+                .map_or(Ok(defaults.warn_at_percent), parse_usage_warn_percent)?,
         })
     }
 }
@@ -701,6 +712,17 @@ fn parse_away_after(Setting { variable, value }: Setting<String>) -> Result<Dura
         .map(Duration::from_secs)
         .filter(|away| !away.is_zero() && *away <= LONGEST_AWAY_AFTER)
         .ok_or(ConfigError::InvalidAwayAfter { variable, value })
+}
+
+fn parse_usage_warn_percent(
+    Setting { variable, value }: Setting<String>,
+) -> Result<u8, ConfigError> {
+    value
+        .trim()
+        .parse()
+        .ok()
+        .filter(|percent| (1..=100).contains(percent))
+        .ok_or(ConfigError::InvalidUsageWarnPercent { variable, value })
 }
 
 fn minutes(count: u32) -> Duration {
@@ -1046,6 +1068,7 @@ mod tests {
             (USAGE, ""),
             (USAGE_COMMAND, ""),
             (USAGE_REFRESH_MINUTES, ""),
+            (USAGE_WARN_PERCENT, ""),
             (TASK_ACTIVITY, ""),
             (CHANGES_DENY, ""),
             (TAG_EDGE, ""),
@@ -1982,6 +2005,41 @@ mod tests {
             RefreshAdjustment::NotWholeMinutes.reason(),
             "the setting is not a whole number of minutes"
         );
+    }
+
+    #[test]
+    fn a_subscription_is_warned_of_from_80_percent_unless_another_share_is_set() {
+        assert_eq!(usage(&[]).warn_at_percent, 80);
+        for (text, percent) in [
+            ("", 80),
+            ("  ", 80),
+            ("1", 1),
+            ("80", 80),
+            (" 65 ", 65),
+            ("100", 100),
+        ] {
+            let settings = usage(&[(USAGE_WARN_PERCENT, text)]);
+            assert_eq!(settings.warn_at_percent, percent, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_share_to_warn_from_that_is_none_is_refused_with_usage_on_or_off() {
+        for text in ["0", "101", "256", "-1", "80.5", "80%", "eighty"] {
+            for switch in ["1", "0"] {
+                let error =
+                    load(&[(USAGE, switch), (USAGE_WARN_PERCENT, text)]).expect_err("not a share");
+                assert!(
+                    matches!(
+                        &error,
+                        ConfigError::InvalidUsageWarnPercent { variable, value }
+                            if variable == USAGE_WARN_PERCENT && value == text
+                    ),
+                    "{text:?}: {error}"
+                );
+                assert!(error.to_string().contains(USAGE_WARN_PERCENT), "{error}");
+            }
+        }
     }
 
     fn home_with_an_old_install() -> tempfile::TempDir {

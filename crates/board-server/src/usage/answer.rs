@@ -20,6 +20,7 @@ struct UsageAnswer {
     reason: Option<String>,
     interval_minutes: u64,
     active_within_minutes: u64,
+    warn_at_percent: u8,
     #[serde(flatten)]
     reading: Option<ReadingAnswer>,
 }
@@ -91,6 +92,7 @@ pub(crate) fn build(snapshot: &UsageSnapshot, settings: &UsageSettings, now: Tim
         reason: facts.reason,
         interval_minutes: settings.refresh.as_secs() / 60,
         active_within_minutes: facts.active_within.as_secs() / 60,
+        warn_at_percent: settings.warn_at_percent,
         reading,
     };
     json!(answer)
@@ -184,6 +186,18 @@ mod tests {
     }
 
     #[test]
+    fn the_share_to_warn_from_is_the_one_that_was_set() {
+        let settings = UsageSettings {
+            warn_at_percent: 65,
+            ..on()
+        };
+
+        let answer = build(&UsageSnapshot::default(), &settings, later(0));
+
+        assert_eq!(answer["warnAtPercent"], 65);
+    }
+
+    #[test]
     fn a_reading_is_answered_with_its_age_and_accounts() {
         let rows = json!([healthy(1), {"number": 2, "usageStatus": "relogin_required"}]);
 
@@ -196,6 +210,7 @@ mod tests {
                 "state": "ok",
                 "intervalMinutes": 5,
                 "activeWithinMinutes": 20,
+                "warnAtPercent": 80,
                 "readSecondsAgo": 42,
                 "accounts": [
                     {
@@ -226,6 +241,7 @@ mod tests {
                 "state": "no_reading_yet",
                 "intervalMinutes": 5,
                 "activeWithinMinutes": 20,
+                "warnAtPercent": 80,
             })
         );
 
@@ -237,6 +253,7 @@ mod tests {
                 "reason": "tool_error",
                 "intervalMinutes": 5,
                 "activeWithinMinutes": 20,
+                "warnAtPercent": 80,
             })
         );
     }
