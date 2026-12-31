@@ -2,6 +2,7 @@
 
 import { rowElement } from "./components/tracked-row.ts";
 import { drawnAs, writeFootHeight, writtenFootHeight } from "./frame.ts";
+import { atRest } from "./movement.ts";
 import { outlineOf } from "./overview-lists.ts";
 import type { ListsSnapshot } from "./overview-lists.ts";
 import {
@@ -70,18 +71,20 @@ export function settleAfter(change: () => void, keep: Keep): void {
     change();
     return;
   }
-  const place: Place = {
-    lists: DrawingStore.lists.value,
-    seen: keep ? whatIsSeen(keep === true ? null : keep) : null,
-    redrawn: false,
-  };
-  keeping = place;
-  try {
-    change();
-  } finally {
-    keeping = null;
-  }
-  settlePlace(place);
+  atRest(() => {
+    const place: Place = {
+      lists: DrawingStore.lists.value,
+      seen: keep ? whatIsSeen(keep === true ? null : keep) : null,
+      redrawn: false,
+    };
+    keeping = place;
+    try {
+      change();
+    } finally {
+      keeping = null;
+    }
+    settlePlace(place);
+  });
 }
 
 /* Says that the change under way is a redraw. */

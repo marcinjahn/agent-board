@@ -101,6 +101,9 @@
     --motion-bar: 240ms;
     /* A mark or a changed value comes or goes. */
     --motion-mark: 400ms;
+    --motion-mark-from: 0.3;
+    /* How far a count that grew swells. */
+    --motion-grow: 1.15;
     /* One breath of the mark of a working session. */
     --motion-pulse: 2.4s;
     --motion-pulse-low: 0.55;

@@ -1101,6 +1101,21 @@ with the script and the stylesheet it names.
   header moves down where folding leaves the page too short to be scrolled as far as before.
   `startAtTop()` goes to the top when another session comes on screen; lists that were off the page
   meanwhile go back to where `leave()` found them.
+- What a redraw brings arrives softly, through `inMotion()` of `movement.ts`: it reads what is drawn,
+  lets the redraw run, reads again and plays the difference. What is new is told by the pure
+  `rules/arrivals.ts` from the two readings, never by a CSS entry animation, which would run again
+  each time an element comes back on screen. A part of the page counts only where it was drawn before
+  with the same choices of the reader: session, place, search, arrangement, widths, open folds. So
+  nothing is new at the first drawing, after the kept board, after a switch or a search, and nor is
+  the content of a custom view whose details have only just come (a plan says so by `aria-busy`). A
+  row is told by its id, and one that stands in another group than before has arrived there.
+- The layout is final at once and movements are transforms, opacity and colour, played with
+  `element.animate`, so that they stay apart from the reader's place, which is read from the layout.
+  `keepPlace()` runs under `atRest()`, which holds every running movement at its end while the change
+  and the correction are made. `inMotion()` reads what is pushed aside where it is seen, and then
+  starts its new glide from there. `data-arrived`, `data-changed`, `data-grew` and `data-gliding`
+  stand on an element only while its movement runs, for the style sheets. Where motion is to be
+  reduced nothing is read or played.
 
 ## xterm.js, the fonts and caching
 

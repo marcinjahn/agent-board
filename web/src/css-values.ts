@@ -5,6 +5,12 @@ export function cssValue(name: string): string {
     .trim();
 }
 
+/* A duration of the style sheets, which may be written in seconds or in milliseconds. */
+export function cssMilliseconds(name: string): number {
+  const value = cssValue(name);
+  return parseFloat(value) * (value.endsWith("ms") ? 1 : 1000);
+}
+
 /* A length for the whole document. Null gives the value back to the style sheets. */
 export function writeProperty(
   name: string,

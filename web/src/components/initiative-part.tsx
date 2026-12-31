@@ -68,6 +68,7 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
         class="plan"
         data-view={view.name}
         aria-labelledby={titleIdOf(key)}
+        aria-busy={loading && failure === null ? "true" : undefined}
       >
         <div class="plan-head">
           <PlanTitle frameKey={key} head={head} />

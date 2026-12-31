@@ -24,6 +24,7 @@ import { isInOverview, markCursor } from "./cursor.ts";
 import { drawEndControl } from "./end-session.ts";
 import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { inMotion } from "./movement.ts";
 import { nameWindow } from "./needs-you.ts";
 import { closeLostRow } from "./opened-row.ts";
 import { readLists, withItemAnew, withTakenBack } from "./overview-lists.ts";
@@ -74,11 +75,13 @@ import { askForDetails } from "./view-details.ts";
    Overview keeps its place, see keepPlace(). */
 export function redraw({ keep }: { keep: Keep } = { keep: true }): void {
   const top = listScroll();
-  settleAfter(() => {
-    noteRedraw();
-    drawAll();
-  }, keep);
-  settleSessionList(top);
+  inMotion(() => {
+    settleAfter(() => {
+      noteRedraw();
+      drawAll();
+    }, keep);
+    settleSessionList(top);
+  });
 }
 
 /* Draws the page again, at once or as soon as nothing holds a redraw back. */
@@ -222,22 +225,24 @@ export function redrawItem(of: ItemRef): void {
     return;
   const top = listScroll();
   const shown = LayoutStore.shown.value;
-  keepPlace(() => {
-    const focus = rememberFocus();
-    const anew = withItemAnew(lists, session, of);
-    DrawingStore.lists.value = anew;
-    const settleOpenedRow = closeLostRow(anew);
-    drawTogether(() => {
-      changeOverview({ header: readHeader(session), lists: anew });
-      drawPage({ arrangement: LayoutStore.arrangement.value, shown });
-      drawBar();
+  inMotion(() => {
+    keepPlace(() => {
+      const focus = rememberFocus();
+      const anew = withItemAnew(lists, session, of);
+      DrawingStore.lists.value = anew;
+      const settleOpenedRow = closeLostRow(anew);
+      drawTogether(() => {
+        changeOverview({ header: readHeader(session), lists: anew });
+        drawPage({ arrangement: LayoutStore.arrangement.value, shown });
+        drawBar();
+      });
+      followOpenedReport(anew);
+      markCursor();
+      restoreFocus(focus);
+      settleOpenedRow();
     });
-    followOpenedReport(anew);
-    markCursor();
-    restoreFocus(focus);
-    settleOpenedRow();
+    settleSessionList(top);
   });
-  settleSessionList(top);
 }
 
 /* While the redraw waits, draws anew only the items whose tick or answer the session has taken back:

@@ -1915,6 +1915,49 @@
       animation: landed-fade var(--motion-mark) linear;
     }
 
+    /* A card lets a row on its way be seen outside it. Its ends then round themselves. */
+    .grouped-rows:has(> [data-gliding]) {
+      overflow: visible;
+    }
+
+    .grouped-rows:has(> [data-gliding]) > li:first-child {
+      border-start-start-radius: var(--r);
+      border-start-end-radius: var(--r);
+    }
+
+    .grouped-rows:has(> [data-gliding]) > li:last-child {
+      border-end-start-radius: var(--r);
+      border-end-end-radius: var(--r);
+    }
+
+    .grouped-rows > li:is([data-gliding], [data-arrived]) {
+      position: relative;
+    }
+
+    /* Rows it passes must not show through it; a row that changes group passes over the others. */
+    :where(.grouped-rows > li[data-gliding]) {
+      background-color: inherit;
+    }
+
+    .grouped-rows > li[data-gliding] {
+      z-index: 1;
+    }
+
+    .grouped-rows > li[data-gliding="across"] {
+      z-index: 2;
+    }
+
+    /* The tint of a row that has just come, of which only the opacity moves. */
+    .grouped-rows > li[data-arrived]::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+    }
+
     @keyframes working-pulse {
       50% {
         opacity: var(--motion-pulse-low);
