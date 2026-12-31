@@ -705,6 +705,18 @@ async fn a_session_host_that_cannot_be_asked_for_has_a_limited_time_to_register(
 }
 
 #[tokio::test]
+async fn without_claude_cage_only_a_session_that_ran_in_a_cage_is_offered_one() {
+    let bench = Bench::with_ended("host");
+    bench.write_ended("caged", "cage");
+    bench.desk.remove_claude_cage();
+
+    let controls = bench.controls().await;
+
+    assert_eq!(controls[SID]["locations"], json!(["host"]));
+    assert_eq!(controls["caged"]["locations"], json!(["cage"]));
+}
+
+#[tokio::test]
 async fn the_session_controls_say_which_sessions_can_be_started_again() {
     let home = tempfile::tempdir().expect("a home directory");
     let home = fs::canonicalize(home.path()).expect("a canonical directory");

@@ -1101,7 +1101,9 @@ with the script and the stylesheet it names.
   has it at its root and the server sends it at `/symbols.ttf`. The `@font-face` in
   `web/src/styles/base.css` names it from the root (`url("/symbols.ttf")`), as "Symbols Nerd Font
   Mono" with a `unicode-range` of the Nerd Font code points, and `--terminal-font` in `tokens.css`
-  lists that family after `var(--font-mono)`. Never edit or reformat the font, keep `jj fix`
+  lists that family after `var(--font-mono)`. The licence texts of its glyph sets are at
+  `/symbols-licences.txt` (`web/public/symbols-licences.txt`, a link). Never edit or reformat the
+  font, keep `jj fix`
   away from it, and check the checksums in `vendor/nerd-fonts/README.md` after a commit. To update
   it, fetch the release asset with
   `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract

@@ -28,7 +28,7 @@ use crate::session_hosts;
 use crate::start::command::{Given, session_location};
 use crate::start::ending::{self, Learned};
 use crate::start::id::StartId;
-use crate::start::{ResumedStartRequest, StartRequest, Started};
+use crate::start::{ResumedStartRequest, StartRequest, Started, startable_locations};
 use crate::state::{AppState, Locked};
 use crate::typed_delivery;
 
@@ -370,6 +370,7 @@ pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error>
             .flat_map(|ended| ended.known.programs.iter().cloned())
             .collect();
         let running = running_of(&app, programs);
+        let startable = startable_locations(&app);
         let sessions: Map<String, Value> = offers
             .into_iter()
             .map(|offer| {
@@ -381,6 +382,7 @@ pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error>
                         &there,
                         &running,
                         has_conversation,
+                        startable,
                         &app.config.start,
                     ));
                 }
@@ -436,6 +438,7 @@ impl Ended {
         there: &HashSet<String>,
         running: &HashSet<KnownProgram>,
         has_conversation: bool,
+        startable: &[SessionLocation],
         settings: &StartSettings,
     ) -> Fields {
         let KnownOfEnded { record, programs } = self.known;
@@ -458,6 +461,12 @@ impl Ended {
             .iter()
             .flat_map(|record| {
                 offered_locations(record.location, Path::new(&record.link.cwd), settings)
+                    .iter()
+                    // A session that ran in a cage keeps its offer, so that the refusal says why
+                    // it cannot be resumed.
+                    .filter(|&location| {
+                        record.location == SessionLocation::Cage || startable.contains(location)
+                    })
             })
             .map(|location| location.to_string().into())
             .collect();

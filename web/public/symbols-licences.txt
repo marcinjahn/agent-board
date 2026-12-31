@@ -1,0 +1,1 @@
+../../vendor/nerd-fonts/LICENSES.txt

@@ -66,6 +66,12 @@ async fn the_addresses_that_never_change_are_served_with_their_types_and_caching
             NO_STORE,
         ),
         ("/symbols.ttf", "symbols.ttf", "font/ttf", NO_CACHE),
+        (
+            "/symbols-licences.txt",
+            "symbols-licences.txt",
+            "text/plain; charset=utf-8",
+            NO_STORE,
+        ),
         ("/symbols-v2.ttf", "symbols-v2.ttf", "font/ttf", NO_CACHE),
         (
             "/symbols-v2-licences.txt",

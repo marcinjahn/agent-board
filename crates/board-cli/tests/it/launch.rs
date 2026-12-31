@@ -300,6 +300,25 @@ fn launch_is_refused_inside_a_cage() {
 }
 
 #[test]
+fn a_cage_launch_without_claude_cage_is_refused_and_names_the_host_option() {
+    let sandbox = Sandbox::new();
+    // An empty `PATH`, as the system directories after the stand-ins may hold a `claude-cage`.
+    let without_programs = report_dir();
+
+    let output = sandbox
+        .command(["launch", "--name", "uncaged"])
+        .env("PATH", without_programs.path())
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch: a cage session needs claude-cage of agent-cage, which is not on PATH; --host \
+         starts Claude Code on the host",
+    );
+}
+
+#[test]
 fn launch_is_refused_without_a_runtime_directory() {
     let sandbox = Sandbox::new();
 
