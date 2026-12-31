@@ -677,7 +677,7 @@ hostTest(
 function tinted(part: Locator): Promise<string[]> {
   return part
     .locator(
-      ".usage-name, .usage-name > span, .usage-percent > span, h4, .usage-rest",
+      ".usage-name, .usage-name > span, .usage-percent > span, h4, .usage-rest, .usage-more",
     )
     .evaluateAll((elements) => {
       const colourOf = (token: string) => {
@@ -877,6 +877,57 @@ test("puts the account in use first on the strip and in the view of all usage", 
 test.describe("the usage strip on a tablet", () => {
   test.skip(({ isMobile }) => isMobile, "a phone has the usage line");
   test.use({ viewport: TABLET, hasTouch: true });
+
+  /* The strip of a tablet has room for two accounts, so those after them are only counted. North
+     and south are in use, which puts them first whatever their use. */
+  const cases = [
+    {
+      name: "leaves the count of plain accounts untinted beside a red one",
+      weeks: { north: 100, south: 40, harbour: 30 },
+      mark: null,
+      spoken: "1 more account.",
+    },
+    {
+      name: "tints the count orange for a hidden account nearly used up",
+      weeks: { north: 30, south: 40, harbour: 85 },
+      mark: "+1 orange",
+      spoken: "1 more account, nearly used up.",
+    },
+    {
+      name: "tints the count red for a hidden account used up, over an orange one",
+      weeks: { north: 30, south: 40, harbour: 85, "pier-two": 100 },
+      mark: "+2 red",
+      spoken: "2 more accounts, at least one used up.",
+    },
+  ];
+  for (const { name, weeks, mark, spoken } of cases)
+    test(name, async ({ page }) => {
+      const listed = Object.entries(weeks).map(([label, percent]) =>
+        account(label, {
+          sevenDay: windowOf(percent, 3 * HOUR),
+          ...(label === "north" || label === "south"
+            ? { active: true, roseSecondsAgo: 30 }
+            : {}),
+        }),
+      );
+      await open(page, "/", {
+        usage: usageReply(listed, { warnAtPercent: 80 }),
+      });
+      const strip = page.locator("#usage-strip");
+      const count = strip.locator(".usage-more");
+      await expect(count).toHaveText(`+${listed.length - 2}`);
+
+      expect(
+        (await tinted(strip)).filter((words) => words.startsWith("+")),
+      ).toEqual(mark ? [mark] : []);
+      await expect(
+        strip.locator(".visually-hidden", { hasText: "more account" }),
+      ).toHaveText(spoken);
+      /* Its ground is its own box, with nothing spread around it or clipped off it. */
+      await expect(count).toHaveCSS("box-shadow", "none");
+      await expect(count).toHaveCSS("clip-path", "none");
+      expect(await boxes(strip)).toEqual(await unmarkedBoxes(strip));
+    });
 
   test("goes while a keyboard is open and comes back, and moves neither the reader nor the terminal twice", async ({
     page,

@@ -115,9 +115,10 @@ The page tints what is running out: orange from `AGENT_BOARD_USAGE_WARN_PERCENT`
 red at 100. Each of the two limits of each account is judged by itself, on the percentage as the page
 shows it, so 99.9, shown as "99%", is not red. A tinted limit is marked on its bar and its
 percentage, and the account's name takes the colour of the worse of its two limits. The usage line of
-a phone shows one account: its "+N more" takes the colour of the worst of those it leaves out. An
-earlier usage is judged like a current one, and a limit without a percentage is not judged. A screen
-reader is told "nearly used up" or "used up". With 100 nothing turns orange; red cannot be moved.
+a phone shows one account: its "+N more" takes the colour of the worst of those it leaves out. The
+"+N" of the strip on a desktop or a tablet takes it in the same way. An earlier usage is judged like
+a current one, and a limit without a percentage is not judged. A screen reader is told "nearly used
+up" or "used up". With 100 nothing turns orange; red cannot be moved.
 
 `GET /api/usage` holds the setting as `warnAtPercent`, absent when usage is off. The widget on the
 Noctalia bar is not tinted by it.

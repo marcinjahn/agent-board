@@ -5433,11 +5433,12 @@
   }
 
   /* A subscription nearly used up or used up is marked at its name, the window that makes it so at
-     its bar and percentage, and the count of the accounts that a phone's line leaves out by the
-     worst of them. The ground behind the words is drawn without taking room, so that nothing moves
-     as it comes or goes, and is kept inside the line's height, so that the grounds of two windows
-     stay apart. A name and a percentage are marked on an element as wide as their words, not on
-     their box or column. */
+     its bar and percentage, and the count of the accounts that the strip or a phone's line leaves
+     out by the worst of them. The ground behind the words is drawn without taking room, so that
+     nothing moves as it comes or goes, and is kept inside the line's height, so that the grounds of
+     two windows stay apart. A name and a percentage are marked on an element as wide as their
+     words, not on their box or column. The strip's count has a ground of its own, which only
+     changes its colour. */
   :is(.usage-name > span, .usage-percent > span, .usage-account h4, .usage-rest)[data-level] {
     border-radius: var(--r-x);
     clip-path: inset(1px -2px round var(--r-x));
@@ -5447,7 +5448,8 @@
     .usage-name > span,
     .usage-percent > span,
     .usage-account h4,
-    .usage-rest
+    .usage-rest,
+    .usage-more
   )[data-level="nearly_used_up"] {
     background: var(--usage-warn-tint);
     box-shadow: 0 0 0 2px var(--usage-warn-tint);
@@ -5458,11 +5460,17 @@
     .usage-name > span,
     .usage-percent > span,
     .usage-account h4,
-    .usage-rest
+    .usage-rest,
+    .usage-more
   )[data-level="used_up"] {
     background: var(--tint-bad);
     box-shadow: 0 0 0 2px var(--tint-bad);
     color: var(--mark-bad);
+  }
+
+  /* No spread around the ground of the strip's count. */
+  .usage-strip > .usage-more[data-level] {
+    box-shadow: none;
   }
 
   .usage-percent > span {

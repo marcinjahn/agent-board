@@ -60,6 +60,18 @@ export const TINTED = {
     account("south", 100, 44),
     account("harbour", 12, 8),
   ]),
+  /* The account nearly used up, or used up, is one that the strip of a tablet only counts: two in
+     use stand before it. */
+  "hidden-orange": usageOf([
+    account("north", 30, 40, inUse(30)),
+    account("south", 12, 44, inUse(200)),
+    account("harbour", 85, 8),
+  ]),
+  "hidden-red": usageOf([
+    account("north", 30, 40, inUse(30)),
+    account("south", 12, 44, inUse(200)),
+    account("harbour", 100, 8),
+  ]),
 };
 
 export const ONE_ACTIVE = usageOf([

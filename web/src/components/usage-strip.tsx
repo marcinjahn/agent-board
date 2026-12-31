@@ -95,7 +95,11 @@ function HostAway() {
 /* Says its times anew whenever `timeLabels` is another. */
 function Accounts(_: { timeLabels: number }) {
   const places = useMedia(THREE_ACCOUNTS) ? 3 : 2;
-  const part = usagePart(usage.value, Date.now(), isUsageFromBeforeAbsence.value);
+  const part = usagePart(
+    usage.value,
+    Date.now(),
+    isUsageFromBeforeAbsence.value,
+  );
   if (part.kind === "nothing") return null;
   if (part.kind === "quiet")
     return (
@@ -106,7 +110,7 @@ function Accounts(_: { timeLabels: number }) {
         <Said words={part.words} />
       </>
     );
-  const { shown, more } = shortForm(part.accounts, places);
+  const { shown, more, moreLevel } = shortForm(part.accounts, places);
   return (
     <>
       {shown.map((account, index) => (
@@ -114,10 +118,14 @@ function Accounts(_: { timeLabels: number }) {
       ))}
       {more > 0 && (
         <>
-          <span class="usage-more" aria-hidden="true">
+          <span
+            class="usage-more"
+            data-level={moreLevel ?? undefined}
+            aria-hidden="true"
+          >
             +{more}
           </span>
-          <Said words={moreAccountsSpoken(more)} />
+          <Said words={moreAccountsSpoken(more, moreLevel)} />
           <Rule />
         </>
       )}
