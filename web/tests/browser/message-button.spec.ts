@@ -1057,7 +1057,10 @@ test.describe("on a phone", () => {
           });
       }, button);
 
-    /** Presses a button, and tells at each time of the motion how strongly each part is drawn. */
+    /** Times of the motion, close together, from its start to past its end. */
+    const TIMES = Array.from({ length: 51 }, (_, step) => 5 * step);
+
+    /** Presses a button, and tells at each time of the motion how each part is drawn. */
     const drawnAt = (page: Page, button: string, times: number[]) =>
       page.evaluate(
         ([button, times]) => {
@@ -1081,6 +1084,9 @@ test.describe("on a phone", () => {
               boxControls:
                 box * strongest(".message-close, .overview-foot .message-box"),
               row: strongest("#places-bar, #message-button"),
+              barTransform: getComputedStyle(
+                document.getElementById("places-bar")!,
+              ).transform,
             };
           });
           for (const transition of transitions) transition.finish();
@@ -1092,12 +1098,11 @@ test.describe("on a phone", () => {
     test("never draws the controls of the box and those of the row at once", async ({
       page,
     }) => {
-      const times = Array.from({ length: 51 }, (_, step) => 5 * step);
       for (const [button, atEnd] of [
         ["#message-button", { box: 1, boxControls: 1, row: 0 }],
         [".message-close", { box: 0, boxControls: 0, row: 1 }],
       ] as const) {
-        const drawn = await drawnAt(page, button, times);
+        const drawn = await drawnAt(page, button, TIMES);
         expect
           .soft(
             drawn.filter(
@@ -1156,42 +1161,47 @@ test.describe("on a phone", () => {
       }
     });
 
-    test("leaves the bar in its shape at every frame", async ({ page }) => {
-      const shapes = await page.evaluate(async () => {
-        const places = document.getElementById("places-bar")!;
-        document.getElementById("message-button")!.click();
-        const seen: string[] = [];
-        do {
-          seen.push(getComputedStyle(places).transform);
-          await new Promise(requestAnimationFrame);
-        } while (places.getAnimations().length > 0);
-        return [...new Set(seen)];
-      });
-      expect(shapes).toEqual(["none"]);
+    test("leaves the bar in its shape all the way", async ({ page }) => {
+      for (const button of ["#message-button", ".message-close"]) {
+        const drawn = await drawnAt(page, button, TIMES);
+        expect(
+          [...new Set(drawn.map(({ barTransform }) => barTransform))],
+          `after a press of ${button}`,
+        ).toEqual(["none"]);
+        await atRest(overviewFoot(page));
+        await atRest(page.locator("#places-row"));
+      }
     });
 
     test("turns back from where it is when the box is closed while it opens", async ({
       page,
     }) => {
-      const sizes = await page.evaluate(async () => {
+      const { closed, atPress, after } = await page.evaluate(async () => {
         const box = document.getElementById("message-foot")!;
         const size = () => new DOMMatrix(getComputedStyle(box).transform).a;
-        const frame = () => new Promise(requestAnimationFrame);
-        const seen = [size()];
+        const closed = size();
         document.getElementById("message-button")!.click();
-        await frame();
-        await frame();
+        /* Held, since a transition that has just begun may stand at its start for several frames. */
+        for (const transition of box.getAnimations()) {
+          transition.pause();
+          transition.currentTime = 60;
+        }
+        const atPress = size();
         document.querySelector<HTMLElement>(".message-close")!.click();
-        do {
-          seen.push(size());
-          await frame();
-        } while (box.getAnimations().length > 0);
-        seen.push(size());
-        return seen;
+        const after = [size()];
+        while (box.getAnimations().length > 0) {
+          await new Promise(requestAnimationFrame);
+          after.push(size());
+        }
+        return { closed, atPress, after };
       });
-      expect(Math.max(...sizes)).toBeLessThan(1);
-      expect(Math.max(...sizes)).toBeGreaterThan(sizes[0]);
-      expect(sizes.at(-1)).toBe(sizes[0]);
+      expect(atPress, "partly open at the press").toBeGreaterThan(closed);
+      expect(atPress, "partly open at the press").toBeLessThan(1);
+      expect(after[0], "right after the press").toBeCloseTo(atPress, 3);
+      expect(after, "only ever smaller").toEqual(
+        after.toSorted((one, other) => other - one),
+      );
+      expect(after.at(-1)).toBe(closed);
       await expect(overviewFoot(page)).toHaveCSS("opacity", "0");
     });
 
