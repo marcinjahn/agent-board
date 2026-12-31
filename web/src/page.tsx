@@ -63,6 +63,7 @@ import { closeEntry } from "./opened-deploy.ts";
 import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
 import { readOverviewMessage } from "./overview-message.ts";
 import { tellHistory } from "./page-history.ts";
+import { closePairing, openPairing } from "./pairing-screen.ts";
 import { leaveSettings } from "./page-keys.ts";
 import {
   scrollOverviewByWheel,
@@ -171,6 +172,7 @@ let drawn: PageProps = {
   onCloseOpenedRow: () => closeOpenedRow(),
   onOpenedRowEscape: () => leaveOpenedRow(),
   onShortcutsFromSettings: openShortcutsFromSettings,
+  onPairFromSettings: openPairingFromSettings,
   onOpenSettings: openSettings,
   onOpenUsage: openUsage,
   onCloseUsage: closeUsage,
@@ -518,6 +520,13 @@ function openShortcutsFromSettings(): void {
   openShortcuts();
 }
 
+/* As openShortcutsFromSettings(), for the pairing screen. */
+function openPairingFromSettings(): void {
+  hideSettings();
+  focusOwnSettingsButton({ preventScroll: true });
+  openPairing();
+}
+
 export function closeShortcuts(): void {
   if (!LayoutStore.shortcutsOpen.value) return;
   LayoutStore.shortcutsOpen.value = false;
@@ -562,6 +571,7 @@ export function closeSheets(): void {
   closeEntry();
   closeResumeSheet();
   closeDeployForm();
+  closePairing();
 }
 
 /* For a sheet that is about to open and never stands over another one. It takes over the history
@@ -581,6 +591,7 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
     closeUsage();
     closeResumeSheet();
     closeDeployForm();
+    closePairing();
   }
   if (overlays.includes("opened")) {
     closeOpenedRow();

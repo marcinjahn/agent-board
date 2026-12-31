@@ -1,13 +1,7 @@
 /* Holds the page's colours, light or dark, while the board stands hidden as an app of its own. */
 
 import { freeScheme, holdScheme } from "./appearance.ts";
-
-function standalone(): boolean {
-  return (
-    matchMedia("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true
-  );
-}
+import { standalone } from "./standalone.ts";
 
 export function followHiding(): void {
   document.addEventListener("visibilitychange", () => {

@@ -31,6 +31,20 @@ function initialPairing(): Pairing {
 
 export const pairing = signal<Pairing>(initialPairing());
 
+/* What the open pairing screen holds. */
+export type PairingScreen = {
+  /** As typed or pasted. */
+  code: string;
+  name: string;
+  underWay: boolean;
+  refusal: string | null;
+  /** This screen has paired the browser and has nothing left to ask. */
+  done: boolean;
+};
+
+/* Null while the screen is closed. */
+export const pairingScreen = signal<PairingScreen | null>(null);
+
 export function deviceToken(): string | null {
   return pairing.value.state === "paired" ? pairing.value.token : null;
 }

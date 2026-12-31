@@ -21,6 +21,7 @@ import {
   openShortcuts,
   showStartForm,
 } from "./page.tsx";
+import { closePairing } from "./pairing-screen.ts";
 import { scrollPaneByKey } from "./pane-scroll.ts";
 import { closeResumeSheet } from "./session-pausing.ts";
 import { endChord } from "./rules/page-layout.ts";
@@ -32,6 +33,7 @@ import * as BoardStore from "./stores/board.ts";
 import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
+import * as PairingStore from "./stores/pairing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
 import * as StartFormStore from "./stores/start-form.ts";
@@ -55,6 +57,10 @@ function offerKey(event: KeyboardEvent): void {
   }
   if (DeploysStore.asking.value) {
     if (escape) take(event, closeDeployForm);
+    return;
+  }
+  if (PairingStore.pairingScreen.value) {
+    if (escape) take(event, closePairing);
     return;
   }
   if (LayoutStore.settingsOpen.value) {

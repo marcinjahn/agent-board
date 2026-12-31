@@ -104,6 +104,7 @@ test("the browser's history is changed and gone back in by one module", () => {
     "addEntry",
     "replaceEntry",
     "markEntry",
+    "takePairingCode",
   ]);
   assertOnlyInside(/\bhistory\.pushState\(/g, HISTORY_SCRIPT, ["addEntry"]);
 });

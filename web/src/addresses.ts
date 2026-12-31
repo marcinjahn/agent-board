@@ -5,6 +5,7 @@ import { batch } from "@preact/signals";
 import type { Address, AddressesReply } from "./payloads.ts";
 import { request } from "./server.ts";
 import * as AddressStore from "./stores/addresses.ts";
+import * as PairingStore from "./stores/pairing.ts";
 
 export function readAddresses(): void {
   request("api/addresses")
@@ -18,7 +19,9 @@ export function readAddresses(): void {
 
 /* The entries that a phone can be given by a code. */
 export function phoneEntries(others: Address[]): Address[] {
-  return others.filter((entry) => typeof entry.qrCode === "string" && entry.qrCode !== "");
+  return others.filter(
+    (entry) => typeof entry.qrCode === "string" && entry.qrCode !== "",
+  );
 }
 
 export function phoneLinkEntry(others: Address[]): Address | undefined {
@@ -43,12 +46,13 @@ function takeReply(text: string): void {
 }
 
 /* Keeps the chosen link across reads while it can still go on a phone; the panel closes when no
-   link is left to offer. */
+   link is left to offer, unless a paired browser can make a pairing code in it. */
 function keepChosenLink(others: Address[]): void {
   const link = phoneLinkEntry(others);
   const chosen = AddressStore.phoneSelected.peek();
   if (!link) {
-    AddressStore.phoneOpen.value = false;
+    if (PairingStore.deviceToken() === null)
+      AddressStore.phoneOpen.value = false;
     AddressStore.phoneSelected.value = "";
   } else if (!phoneEntries(others).some((entry) => entry.address === chosen)) {
     AddressStore.phoneSelected.value = link.address;

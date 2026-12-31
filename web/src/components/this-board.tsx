@@ -1,31 +1,36 @@
 /* What belongs to this board: where it can be opened from other devices, with the panel that brings
-   one of those addresses to a phone, and the way to the keyboard shortcuts. The component draws
-   itself again whenever a store it reads changes. */
+   one of those addresses to a phone, the pairing of this browser and the way to the keyboard
+   shortcuts. The component draws itself again whenever a store it reads changes. */
 
-import { phoneLinkEntry } from "../addresses.ts";
 import type { Address } from "../payloads.ts";
 import * as AddressStore from "../stores/addresses.ts";
 import * as LayoutStore from "../stores/layout.ts";
+import * as PairingStore from "../stores/pairing.ts";
 import { ListGroup, ListRow, PlainRow } from "./grouped-list.tsx";
-import { OpenOnPhoneButton, PhonePanelBox } from "./open-on-phone.tsx";
+import {
+  offersPhone,
+  OpenOnPhoneButton,
+  PhonePanelBox,
+} from "./open-on-phone.tsx";
 
 /* `onShortcuts` is null while no shortcut does anything. */
 export function ThisBoard({
   onShortcuts,
+  onPair,
 }: {
   onShortcuts: (() => void) | null;
+  onPair: () => void;
 }) {
   const reading = AddressStore.addressReading.value;
   const others = reading?.others ?? [];
   const shortcuts = LayoutStore.fine.value ? onShortcuts : null;
-  if (!others.length && !shortcuts) return null;
   return (
     <>
       <ListGroup
         id="reach"
         label="This board"
         end={
-          phoneLinkEntry(others) && (
+          offersPhone(others) && (
             <OpenOnPhoneButton key={reading?.text} others={others} />
           )
         }
@@ -39,6 +44,7 @@ export function ThisBoard({
             publicAllowed={!!reading?.publicAddressesAllowed}
           />
         ))}
+        <PairingRow key="pairing" onPair={onPair} />
         {shortcuts && (
           <ListRow
             key="shortcuts"
@@ -51,6 +57,25 @@ export function ThisBoard({
       </ListGroup>
       <PhonePanelBox />
     </>
+  );
+}
+
+/* A browser that is not paired is offered it and never made to. */
+function PairingRow({ onPair }: { onPair: () => void }) {
+  const pairing = PairingStore.pairing.value;
+  if (pairing.state === "paired")
+    return <PlainRow name={"Paired as " + pairing.name} />;
+  return (
+    <ListRow
+      class="plain"
+      title="Pair this browser"
+      line={
+        pairing.state === "noLongerPaired" &&
+        "This browser is no longer paired."
+      }
+      chevron
+      onClick={onPair}
+    />
   );
 }
 

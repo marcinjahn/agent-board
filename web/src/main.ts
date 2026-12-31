@@ -31,8 +31,9 @@ import { followOutsideTaps } from "./outside-tap.ts";
 import { followKeys } from "./page-keys.ts";
 import { followReader } from "./notices.ts";
 import { followPageBuild } from "./page-build.ts";
-import { openHistory } from "./page-history.ts";
+import { openHistory, takePairingCode } from "./page-history.ts";
 import { mountPage } from "./page.tsx";
+import { openPairing } from "./pairing-screen.ts";
 import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
 import { followHolds, redraw, requestRedraw } from "./redraw.ts";
@@ -77,6 +78,9 @@ window.addEventListener("storage", function (e) {
   }
 });
 
+/* Taken before the address is read for a session. */
+const pairingCode = takePairingCode();
+
 followHolds();
 followCursor();
 followAddress();
@@ -110,6 +114,7 @@ redraw();
 updateLayout();
 /* Once the arrangement is known, and before the board chooses a session by the address. */
 openHistory();
+if (pairingCode !== null) openPairing(pairingCode);
 NotificationStore.readSwitchFacts();
 openPush();
 followPageBuild();

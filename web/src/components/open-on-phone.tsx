@@ -6,9 +6,12 @@ import { useLayoutEffect, useState } from "preact/hooks";
 
 import { phoneEntries, phoneLinkEntry } from "../addresses.ts";
 import type { Address } from "../payloads.ts";
-import { serverAddress } from "../server.ts";
+import { getBlob } from "../server.ts";
 import * as AddressStore from "../stores/addresses.ts";
+import * as PairingStore from "../stores/pairing.ts";
+import { BlobImage } from "./blob-image.tsx";
 import { useCopy } from "./copy-state.ts";
+import { PhonePairing } from "./phone-pairing.tsx";
 
 const openButton = createRef<HTMLButtonElement>();
 const chosenButton = createRef<HTMLButtonElement>();
@@ -22,6 +25,13 @@ export function closePhonePanel(): void {
   AddressStore.phoneOpen.value = false;
 }
 
+/* Whether there is something to bring to a phone: a link, or in a paired browser a pairing code. */
+export function offersPhone(others: Address[]): boolean {
+  return (
+    !!phoneLinkEntry(others) || PairingStore.pairing.value.state === "paired"
+  );
+}
+
 /* The address the open panel shows, undefined while it is closed. */
 function shownEntry(others: Address[]): Address | undefined {
   const selected = AddressStore.phoneSelected.value;
@@ -30,13 +40,17 @@ function shownEntry(others: Address[]): Address | undefined {
     : undefined;
 }
 
+function panelShown(others: Address[]): boolean {
+  return AddressStore.phoneOpen.value && offersPhone(others);
+}
+
 export function OpenOnPhoneButton({ others }: { others: Address[] }) {
   return (
     <button
       ref={openButton}
       type="button"
       class="btn quiet open-on-phone"
-      aria-expanded={shownEntry(others) ? "true" : "false"}
+      aria-expanded={panelShown(others) ? "true" : "false"}
       aria-controls="phone-panel"
       onClick={() => togglePhonePanel(others)}
     >
@@ -65,7 +79,7 @@ export function PhonePanelBox() {
   }
 
   return (
-    <div class="phone-panel" id="phone-panel" hidden={!entry}>
+    <div class="phone-panel" id="phone-panel" hidden={!panelShown(others)}>
       {reading && entry && (
         <Fragment key={choices + " " + reading.text}>
           <PhonePanel
@@ -76,6 +90,14 @@ export function PhonePanelBox() {
           />
         </Fragment>
       )}
+      {/* Keyed, and outside what a new reading makes anew, so that a code that was made stays. */}
+      {panelShown(others) && PairingStore.pairing.value.state === "paired" && (
+        <Fragment key="pairing">
+          {!entry && <h4>Open on phone</h4>}
+          <PhonePairing />
+          {!entry && <CloseButton />}
+        </Fragment>
+      )}
     </div>
   );
 }
@@ -83,7 +105,7 @@ export function PhonePanelBox() {
 function togglePhonePanel(others: Address[]): void {
   const link = phoneLinkEntry(others);
   const open = !AddressStore.phoneOpen.value;
-  if (open && link) AddressStore.phoneSelected.value = link.address;
+  if (open) AddressStore.phoneSelected.value = link?.address ?? "";
   AddressStore.phoneOpen.value = open;
 }
 
@@ -101,9 +123,10 @@ function PhonePanel({
   const url = entry.url ?? "";
   return (
     <>
-      <img
+      <BlobImage
+        of={entry.qrCode ?? ""}
+        read={() => getBlob(entry.qrCode ?? "")}
         class="phone-qr"
-        src={serverAddress(entry.qrCode ?? "")}
         alt={"QR code of " + url}
         width="200"
         height="200"
@@ -145,11 +168,17 @@ function PhonePanel({
           </p>
         )}
         <NameReason others={others} />
-        <button type="button" class="btn quiet" onClick={closePhonePanel}>
-          Close
-        </button>
+        <CloseButton />
       </div>
     </>
+  );
+}
+
+function CloseButton() {
+  return (
+    <button type="button" class="btn quiet" onClick={closePhonePanel}>
+      Close
+    </button>
   );
 }
 

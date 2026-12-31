@@ -133,6 +133,20 @@ function jsonPost(body: unknown, signal?: AbortSignal): RequestInit {
   };
 }
 
+/* What the server serves as a file, for an element that could not send the token itself. */
+export function getBlob(path: string): Promise<Blob> {
+  return request(path).then(function (response) {
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.blob();
+  });
+}
+
+/* Why something that was sent failed, in words for the user. A request that got no answer fails with
+   a TypeError in the browser's words. */
+export function failureWords(error: unknown): string {
+  return error instanceof TypeError ? NOT_REACHED : (error as Error).message;
+}
+
 /* The body of a reply that is JSON, or the reason it is not one that can be used. */
 export function getJson(path: string): Promise<unknown> {
   return request("api/" + path).then(usableBody);

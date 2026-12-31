@@ -8,14 +8,16 @@ import { ThisBoard } from "./this-board.tsx";
 /* `onShortcuts` is null while no shortcut does anything. */
 export function BoardSettings({
   onShortcuts,
+  onPair,
 }: {
   onShortcuts: (() => void) | null;
+  onPair: () => void;
 }) {
   return (
     <>
       <AppearanceSettings />
       <NotificationsControl />
-      <ThisBoard onShortcuts={onShortcuts} />
+      <ThisBoard onShortcuts={onShortcuts} onPair={onPair} />
     </>
   );
 }

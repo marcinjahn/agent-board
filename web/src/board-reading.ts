@@ -14,6 +14,7 @@ import {
   takeArrival,
   takeNewEntry,
   takeOverlaysLeft,
+  takePairingCode,
   tellHistory,
 } from "./page-history.ts";
 import {
@@ -24,6 +25,7 @@ import {
   hideStartForm,
   setNote,
 } from "./page.tsx";
+import { openPairing } from "./pairing-screen.ts";
 import type { UnreadableBoard } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
@@ -228,6 +230,8 @@ export function followAddress(): void {
 }
 
 function arrive(): void {
+  const code = takePairingCode();
+  if (code !== null) return showPairingLink(code);
   if (takeNewEntry()) return showNewAddress();
   closeWhatWasLeft();
   if (!isReturning()) showEntry();
@@ -236,6 +240,13 @@ function arrive(): void {
 function closeWhatWasLeft(): void {
   settleReturn();
   if (!isReturning()) closeOverlays(takeOverlaysLeft());
+}
+
+/* A pairing link given to the open page leaves what is on screen, under the pairing screen. */
+function showPairingLink(code: string): void {
+  takeNewEntry();
+  if (BoardStore.phase.value === "ready") addressWhatIsShown();
+  openPairing(code);
 }
 
 /* The session of a new address that the board is being read for, as the page does not know it. */

@@ -102,6 +102,7 @@ async function loaded(hash = "") {
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
     closeSheets: () => void log.push("sheets closed"),
     closeOverlays: () => {},
+    makeRoomForSheet: () => void log.push("room for a sheet"),
     drawControl: () => {},
     hideStartForm: () => {},
     drawTimeLabels: () => void log.push("times drawn"),
@@ -830,6 +831,22 @@ test("the item in the address is opened with the first board, and no later one o
   await page.requests[1]?.answer({ sessions: [session("a", { needsYou: 1 })] });
   await next;
   assert.strictEqual(openings(page.log).length, 1);
+});
+
+test("a pairing link given to the open page opens the pairing screen and leaves no code in the address", async () => {
+  const page = await loaded("#a");
+  vi.stubGlobal("navigator", { userAgent: "", maxTouchPoints: 0 });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const pairing = await import("../../src/stores/pairing.ts");
+  page.reading.followAddress();
+  const read = page.reading.refresh();
+  await page.requests[0]?.answer({ sessions: [session("a")] });
+  await read;
+
+  page.goTo("#pair=MADE-UP1");
+  assert.strictEqual(pairing.pairingScreen.value?.code, "MADE-UP1");
+  assert.strictEqual(page.location.hash, "#a");
+  assert.strictEqual(page.selection.sid.value, "a");
 });
 
 test("a new address of an open page closes the settings before its session shows", async () => {

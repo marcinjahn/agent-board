@@ -13,9 +13,11 @@ import {
   whileGoingBack,
 } from "./rules/page-history.ts";
 import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
+import { codeInFragment } from "./rules/pairing.ts";
 import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
+import * as PairingStore from "./stores/pairing.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
@@ -94,6 +96,17 @@ export function openHistory(): void {
   takeCurrent();
 }
 
+/* The code of a pairing link that is the page's address, else null. The address does not keep it, and
+   the entry stays as new or as known as it was. */
+export function takePairingCode(): string | null {
+  const code = codeInFragment(location.hash);
+  if (code === null) return null;
+  try {
+    history.replaceState(history.state, "", urlOf(null));
+  } catch (e) {}
+  return code;
+}
+
 /* What the address names, or is about to name while the page is going back. */
 export function addressMeant(): Address | null {
   return returning ? returning.address : readFragment(location.hash);
@@ -169,7 +182,10 @@ function overlaysOpen(): Overlay[] {
   const form =
     ControlsStore.resumeSheet.value !== null ||
     DeploysStore.asking.value !== null;
-  const view = LayoutStore.shortcutsOpen.value || LayoutStore.usageOpen.value;
+  const view =
+    LayoutStore.shortcutsOpen.value ||
+    LayoutStore.usageOpen.value ||
+    PairingStore.pairingScreen.value !== null;
   if (menu || form || view) open.push("sheet");
   return open;
 }

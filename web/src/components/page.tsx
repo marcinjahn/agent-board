@@ -26,6 +26,7 @@ import type { UsableShortcuts } from "./key-hints.tsx";
 import { EndNote, Note } from "./note.tsx";
 import { OpenedRow } from "./opened-row.tsx";
 import { OverviewFoot } from "./overview-foot.tsx";
+import { PairSheet } from "./pair-sheet.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PauseAll } from "./pause-all.tsx";
@@ -123,6 +124,8 @@ export type PageProps = {
   onOpenedRowEscape: () => void;
   /** Opens the shortcuts in place of the settings. */
   onShortcutsFromSettings: () => void;
+  /** Opens the pairing screen in place of the settings. */
+  onPairFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
   onOpenUsage: (opener: HTMLElement) => void;
   onCloseUsage: () => void;
@@ -216,6 +219,7 @@ export function Page(props: PageProps) {
       >
         <BoardSettings
           onShortcuts={shortcuts && props.onShortcutsFromSettings}
+          onPair={props.onPairFromSettings}
         />
       </Sheet>
       <Sheet
@@ -241,6 +245,7 @@ export function Page(props: PageProps) {
         <UsageDetails timeLabels={props.timeLabels} />
       </Sheet>
       <ResumeSheet />
+      <PairSheet />
       <OpenedRow
         sid={props.overview?.lists?.sid ?? ""}
         entry={opened}

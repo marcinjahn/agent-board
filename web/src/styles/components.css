@@ -2987,6 +2987,19 @@
     background: var(--qr-bg);
   }
 
+  /* A row of its own, below the link where there is one. */
+  .phone-panel > :is(h4, .phone-pairing) {
+    flex-basis: 100%;
+  }
+
+  .phone-pairing {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
   .phone-url {
     font-family: var(--font-mono);
     overflow-wrap: anywhere;
@@ -3777,16 +3790,20 @@
     border: 0;
   }
 
-  /* The sheet to resume a session, in the rows of the start form. */
-  .resume-form {
+  /* The sheets to resume a session and to pair the browser, in the rows of the start form. */
+  :is(.resume-form, .pair-form) {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
   }
 
-  .resume-form > :is(h3, p) {
+  :is(.resume-form, .pair-form) > :is(h3, p) {
     margin: 0;
+  }
+
+  .pair-form > p:empty {
+    display: none;
   }
 
   .resume-title {
@@ -3802,11 +3819,11 @@
     overflow-wrap: anywhere;
   }
 
-  .resume-form .start-field {
+  :is(.resume-form, .pair-form) .start-field {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .resume-form .start-label {
+  :is(.resume-form, .pair-form) .start-label {
     min-height: 0;
   }
 
