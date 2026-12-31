@@ -12,6 +12,8 @@ export const REPORT_NOTIFY_PREF_KEY = "agent-board.report-notifications";
 export const NOTIFIED_KEY = "agent-board.notified";
 /* The id the host gave this browser when a tap subscribed it to push notifications. */
 export const PUSH_DEVICE_KEY = "agent-board.push-device";
+/* The token and the name of this browser once it is paired with the board. */
+export const DEVICE_KEY = "agent-board.device";
 /* The page build this window reloaded for last. */
 export const RELOADED_FOR_KEY = "agent-board.reloaded-for";
 const VIEWS_KEY = "agent-board.views";

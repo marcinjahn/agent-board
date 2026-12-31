@@ -3,16 +3,170 @@ import { afterEach, test, vi } from "vitest";
 
 import { NOT_REACHED } from "../../src/host-reached.ts";
 import {
+  askPairingCode,
+  getJson,
   postJson,
+  redeemPairingCode,
   sendForReply,
+  terminalTicket,
   terminalUrl,
   writeUnderWay,
 } from "../../src/server.ts";
 import * as BoardStore from "../../src/stores/board.ts";
+import * as PairingStore from "../../src/stores/pairing.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   BoardStore.offline.value = false;
+  PairingStore.pairing.value = { state: "notPaired" };
+});
+
+const TOKEN = "a-made-up-token";
+
+function pair(): void {
+  PairingStore.keepDevice({ token: TOKEN, name: "Test browser" });
+}
+
+/* A server that answers with `replies` in turn. */
+function answering(...replies: Response[]) {
+  const fetched = vi.fn(async (_address: string, _options?: RequestInit) =>
+    replies.shift()!,
+  );
+  vi.stubGlobal("fetch", fetched);
+  return fetched;
+}
+
+function authorizationOf(options: RequestInit | undefined): string | null {
+  return new Headers(options?.headers).get("Authorization");
+}
+
+test("an unpaired browser sends a request as it was given", async () => {
+  const fetched = answering(new Response("{}"), new Response("{}"));
+
+  await getJson("addresses");
+  await postJson("pauses", {});
+
+  assert.strictEqual(fetched.mock.calls[0]![1], undefined);
+  assert.deepStrictEqual(fetched.mock.calls[1]![1]!.headers, {
+    "Content-Type": "application/json",
+  });
+});
+
+test("a paired browser sends its token with every request", async () => {
+  pair();
+  const fetched = answering(new Response("{}"), new Response("{}"));
+
+  await getJson("addresses");
+  await postJson("pauses", {});
+
+  for (const [, options] of fetched.mock.calls)
+    assert.strictEqual(authorizationOf(options), "Bearer " + TOKEN);
+  assert.strictEqual(
+    new Headers(fetched.mock.calls[1]![1]!.headers).get("Content-Type"),
+    "application/json",
+  );
+});
+
+test("a refused token is forgotten and the request sent once more without it", async () => {
+  pair();
+  const fetched = answering(
+    new Response("{}", { status: 401 }),
+    new Response('{"ok": true}'),
+  );
+
+  assert.deepStrictEqual(await getJson("addresses"), { ok: true });
+
+  assert.strictEqual(fetched.mock.calls.length, 2);
+  assert.strictEqual(authorizationOf(fetched.mock.calls[1]![1]), null);
+  assert.strictEqual(PairingStore.pairing.value.state, "noLongerPaired");
+});
+
+test("a 401 to a request without a token is the answer", async () => {
+  const fetched = answering(new Response("{}", { status: 401 }));
+
+  await assert.rejects(getJson("addresses"), { message: "HTTP 401" });
+  assert.strictEqual(fetched.mock.calls.length, 1);
+  assert.strictEqual(PairingStore.pairing.value.state, "notPaired");
+});
+
+test("redeeming a code sends no token and keeps the one it gets", async () => {
+  pair();
+  const fetched = answering(
+    new Response('{"token": "another-token", "name": "Phone"}'),
+  );
+
+  await redeemPairingCode("ABCD-EFGH", "Phone");
+
+  assert.strictEqual(authorizationOf(fetched.mock.calls[0]![1]), null);
+  assert.deepStrictEqual(PairingStore.pairing.value, {
+    state: "paired",
+    token: "another-token",
+    name: "Phone",
+  });
+});
+
+test("a refused code is told in the server's words and pairs nothing", async () => {
+  answering(new Response('{"error": "wrong code"}', { status: 403 }));
+
+  await assert.rejects(redeemPairingCode("ABCD-EFGH", "Phone"), {
+    message: "wrong code",
+  });
+  assert.strictEqual(PairingStore.pairing.value.state, "notPaired");
+});
+
+test("a code the page asks for carries no name", async () => {
+  const fetched = answering(
+    new Response('{"code": "ABCD-EFGH", "link": "l", "expiresInSeconds": 1}'),
+  );
+
+  assert.strictEqual((await askPairingCode()).code, "ABCD-EFGH");
+  assert.strictEqual(fetched.mock.calls[0]![0], "api/pairing-codes");
+  assert.strictEqual(fetched.mock.calls[0]![1]!.body, "{}");
+});
+
+test("a ticket is asked for the server's path of the terminal", async () => {
+  pair();
+  const fetched = answering(new Response('{"ticket": "t1"}'));
+
+  const ticket = await terminalTicket(
+    "starting:new one",
+    new AbortController().signal,
+  );
+
+  assert.strictEqual(ticket, "t1");
+  assert.strictEqual(fetched.mock.calls[0]![0], "api/terminal-tickets");
+  assert.strictEqual(
+    fetched.mock.calls[0]![1]!.body,
+    '{"terminal":"/api/start/new%20one/terminal"}',
+  );
+  assert.strictEqual(writeUnderWay(), false);
+});
+
+test("a ticket asked with a dead token gives none", async () => {
+  pair();
+  answering(
+    new Response("{}", { status: 401 }),
+    new Response("{}", { status: 401 }),
+  );
+
+  assert.strictEqual(
+    await terminalTicket("s1", new AbortController().signal),
+    null,
+  );
+  assert.strictEqual(PairingStore.pairing.value.state, "noLongerPaired");
+});
+
+test("a ticket is put in the terminal's address", () => {
+  vi.stubGlobal("location", {
+    protocol: "http:",
+    host: "pc.lan:8080",
+    pathname: "/",
+  });
+
+  assert.strictEqual(
+    terminalUrl("s1", "a+b"),
+    "ws://pc.lan:8080/api/sessions/s1/terminal?ticket=a%2Bb",
+  );
 });
 
 /* A server that answers each request when the test says so. */

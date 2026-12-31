@@ -21,6 +21,8 @@ export type OpenTerminal = {
   /** Whether the frame is lower than the terminal. */
   cut: boolean;
   socket: WebSocket | null;
+  /** Aborts the ask for the ticket that the next socket waits for. */
+  ticketAsk: AbortController | null;
   connected: boolean;
   responder: boolean;
   retries: number;

@@ -83,7 +83,7 @@ test("the server is asked from one function", () => {
 
 test("a socket is opened from one function", () => {
   assert.strictEqual(filesWith(/\bnew WebSocket\b/g).length, 1);
-  assertOnlyInside(/\bnew WebSocket\b/g, TERMINAL_SCRIPT, ["connectTerminal"]);
+  assertOnlyInside(/\bnew WebSocket\b/g, TERMINAL_SCRIPT, ["openSocket"]);
 });
 
 test("a socket's scheme is chosen in one function", () => {

@@ -22,7 +22,7 @@ import * as PageLayout from "./rules/page-layout.ts";
 import { TerminalQueue } from "./rules/terminal-queue.ts";
 import * as TerminalSize from "./rules/terminal-size.ts";
 import { startingSessionEnded } from "./selected-session.ts";
-import { startingName, terminalUrl } from "./server.ts";
+import { startingName, terminalTicket, terminalUrl } from "./server.ts";
 import {
   controlState,
   sessionOf,
@@ -31,6 +31,7 @@ import {
 } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as PairingStore from "./stores/pairing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 import type { OpenTerminal } from "./stores/terminal.ts";
@@ -73,6 +74,7 @@ export function openTerminal(sid: string): OpenTerminal {
     frameRoom: Infinity,
     cut: false,
     socket: null,
+    ticketAsk: null,
     connected: false,
     responder: false,
     retries: 0,
@@ -204,21 +206,54 @@ export function handOverTerminal(from: string, to: string): void {
 /* ---------- the connection ---------- */
 
 function connectTerminal(open: OpenTerminal): void {
+  if (open.ticketAsk) return;
   clearTimeout(open.retryTimer);
   open.retryTimer = 0;
+  if (!mayConnect(open)) return;
+  if (PairingStore.deviceToken() === null) openSocket(open, null);
+  else askForTicket(open);
+}
+
+/* Whether a socket can be opened now; where it cannot, the page says how things stand. */
+function mayConnect(open: OpenTerminal): boolean {
   const session = sessionOf(open.sid);
   if (!session || controlState(session) !== "live") {
     redraw();
-    return;
+    return false;
   }
   if (
     session.starting &&
     (startingOver(open.sid) || !startingListed(open.sid))
   ) {
     showState(open, terminalState(open));
-    return;
+    return false;
   }
-  const socket = new WebSocket(terminalUrl(open.sid));
+  return true;
+}
+
+/* A browser can put no token on a WebSocket, so a paired one asks for a ticket before each. An ask
+   that the terminal has dropped since opens nothing. */
+function askForTicket(open: OpenTerminal): void {
+  const ask = new AbortController();
+  open.ticketAsk = ask;
+  const limit = setTimeout(() => ask.abort(), SILENT_MS);
+  showState(open, terminalState(open));
+  terminalTicket(open.sid, ask.signal)
+    .then(
+      (ticket) => {
+        if (open.ticketAsk !== ask) return;
+        open.ticketAsk = null;
+        if (mayConnect(open)) openSocket(open, ticket);
+      },
+      () => {
+        if (open.ticketAsk === ask) retryTerminal(open);
+      },
+    )
+    .finally(() => clearTimeout(limit));
+}
+
+function openSocket(open: OpenTerminal, ticket: string | null): void {
+  const socket = new WebSocket(terminalUrl(open.sid, ticket));
   socket.binaryType = "arraybuffer";
   open.socket = socket;
   showState(open, terminalState(open));
@@ -239,6 +274,8 @@ function connectTerminal(open: OpenTerminal): void {
 
 function dropSocket(open: OpenTerminal): void {
   clearTimeout(open.silenceTimer);
+  open.ticketAsk?.abort();
+  open.ticketAsk = null;
   const socket = open.socket;
   open.socket = null;
   open.connected = false;
@@ -359,7 +396,7 @@ export function terminalConnection(id: string): "open" | "connecting" | "lost" {
   const open = TerminalStore.terminal.value;
   if (!open || open.sid !== id) return "lost";
   if (open.connected) return "open";
-  return open.retries < 2 && (open.socket || open.retryTimer)
+  return open.retries < 2 && (open.socket || open.ticketAsk || open.retryTimer)
     ? "connecting"
     : "lost";
 }
