@@ -480,8 +480,8 @@ mod tests {
         follow(&mut readings, &queue, &ended("in_progress", None), 5..=66);
         assert!(paces(&readings, &queue, 66).contains(&jobs));
         let whole = ended("completed", Some("success"));
-        follow(&mut readings, &queue, &whole, 67..=140);
-        assert_eq!(paces(&readings, &queue, 140), []);
+        follow(&mut readings, &queue, &whole, 67..=200);
+        assert_eq!(paces(&readings, &queue, 200), []);
     }
 
     #[test]

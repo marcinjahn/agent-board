@@ -321,6 +321,8 @@ fn take_found(reading: &mut EntryReading, found: Found, templates: &[RunTemplate
 
 #[cfg(test)]
 mod tests {
+    use std::ops::RangeInclusive;
+
     use super::test_support::{
         BUILD, DEPLOY, GitHub, ID, LATER, MERGE, OTHER_ID, OTHER_PULL, PULL, add, at, follow, job,
         pull, queue_of, run, set,
@@ -437,8 +439,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_run_another_run_started_is_found_by_the_template_and_its_answers() {
+    /// A pull request merged at second 310, in a repository whose last deployment was a build and the
+    /// deploy run that build started.
+    fn second_deployment() -> (DeployQueue, DeployReadings, GitHub, String) {
         let mut queue = queue_of(PULL);
         let mut readings = DeployReadings::default();
         let mut github = deployed();
@@ -465,28 +468,140 @@ mod tests {
             302,
         );
         github.pulls.push((43, pull(LATER, 310)));
-        github
-            .runs
-            .push(run(312, BUILD, "push", LATER, "completed", Some("success")));
-        // Another merge came between, so that the commit is not the merge commit.
-        let tip = "f".repeat(40);
-        github
-            .runs
-            .push(run(380, DEPLOY, "workflow_run", &tip, "in_progress", None));
-        github.contains.push((LATER.to_owned(), tip));
-        follow(&mut readings, &queue, &github, 303..=500);
-        let found: Vec<_> = readings.entries[&id]
+        // Another merge comes between, so that a deploy run can have a commit after the merge commit.
+        github.contains.push((LATER.to_owned(), tip()));
+        (queue, readings, github, id)
+    }
+
+    fn tip() -> String {
+        "f".repeat(40)
+    }
+
+    /// The build of the second deployment, from second 312.
+    fn build_until(end: Option<i64>) -> RunFacts {
+        let (status, conclusion) = match end {
+            Some(_) => ("completed", Some("success")),
+            None => ("in_progress", None),
+        };
+        RunFacts {
+            updated_at: end.map(at),
+            ..run(312, BUILD, "push", LATER, status, conclusion)
+        }
+    }
+
+    fn deploy_run(id: u64, commit: &str) -> RunFacts {
+        run(id, DEPLOY, "workflow_run", commit, "in_progress", None)
+    }
+
+    fn found_runs(readings: &DeployReadings, id: &str) -> Vec<(u64, Option<AttachedBy>)> {
+        readings.entries[id]
             .runs
             .iter()
             .map(|run| (run.key.id, run.attached_by))
-            .collect();
+            .collect()
+    }
+
+    /// Follows as [`follow`] does and returns the first second at which the entry was done.
+    fn done_at(
+        readings: &mut DeployReadings,
+        queue: &DeployQueue,
+        github: &GitHub,
+        id: &str,
+        mut seconds: RangeInclusive<i64>,
+    ) -> Option<i64> {
+        seconds.find(|&second| {
+            follow(readings, queue, github, second..=second);
+            kind(readings, id) == Some(StandingKind::Done)
+        })
+    }
+
+    #[test]
+    fn a_run_another_run_started_is_found_by_the_template_and_its_answers() {
+        let (queue, mut readings, mut github, id) = second_deployment();
+        github
+            .runs
+            .extend([build_until(Some(322)), deploy_run(380, &tip())]);
+        follow(&mut readings, &queue, &github, 303..=500);
         assert_eq!(
-            found,
+            found_runs(&readings, &id),
             [
                 (312, Some(AttachedBy::Commit)),
                 (380, Some(AttachedBy::Guess))
             ]
         );
+    }
+
+    /// Has a build of three minutes end at second 500, which the read of second 543 tells, and a
+    /// deploy run start at the second of its id.
+    fn assert_waits_for_the_deploy_run(deploy: u64, commit: &str) {
+        let (queue, mut readings, github, id) = second_deployment();
+        let start = i64::try_from(deploy).unwrap();
+        for (runs, seconds) in [
+            (vec![build_until(None)], 303..=499),
+            (vec![build_until(Some(500))], 500..=start - 1),
+            (
+                vec![build_until(Some(500)), deploy_run(deploy, commit)],
+                start..=700,
+            ),
+        ] {
+            let mut github = github.clone();
+            github.runs.extend(runs);
+            let done = done_at(&mut readings, &queue, &github, &id, seconds);
+            assert_eq!(done, None);
+        }
+        assert_eq!(
+            found_runs(&readings, &id),
+            [
+                (312, Some(AttachedBy::Commit)),
+                (deploy, Some(AttachedBy::Guess))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_on_a_later_commit_is_waited_for_after_a_long_build() {
+        assert_waits_for_the_deploy_run(502, &tip());
+    }
+
+    #[test]
+    fn a_run_on_the_merge_commit_is_waited_for_after_a_long_build() {
+        assert_waits_for_the_deploy_run(545, LATER);
+    }
+
+    #[test]
+    fn a_comparison_without_an_answer_is_waited_for() {
+        let (queue, mut readings, mut github, id) = second_deployment();
+        github
+            .runs
+            .extend([build_until(Some(342)), deploy_run(344, &tip())]);
+        github.refuses_comparisons = true;
+        let done = done_at(&mut readings, &queue, &github, &id, 303..=520);
+        assert_eq!(done, None, "the two minutes were over at second 462");
+        github.refuses_comparisons = false;
+        let done = done_at(&mut readings, &queue, &github, &id, 521..=600);
+        assert_eq!(done, None);
+        assert_eq!(
+            found_runs(&readings, &id),
+            [
+                (312, Some(AttachedBy::Commit)),
+                (344, Some(AttachedBy::Guess))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comparison_that_is_never_answered_does_not_keep_it_from_done() {
+        let (queue, mut readings, mut github, id) = second_deployment();
+        github
+            .runs
+            .extend([build_until(Some(342)), deploy_run(344, &tip())]);
+        github.refuses_comparisons = true;
+        let done = done_at(&mut readings, &queue, &github, &id, 303..=900).unwrap();
+        // Five minutes after the end of the build, with the next read of the runs.
+        assert!((642..702).contains(&done), "{done}");
+        assert_eq!(found_runs(&readings, &id).len(), 1);
+        let asked = follow(&mut readings, &queue, &github, done + 1..=done + 200);
+        assert_eq!(asked, []);
     }
 
     #[test]

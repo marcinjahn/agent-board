@@ -176,6 +176,7 @@ pub(super) struct GitHub {
     pub gates: Vec<String>,
     /// The pairs of commits of which the second contains the first.
     pub contains: Vec<(String, String)>,
+    pub refuses_comparisons: bool,
 }
 
 impl GitHub {
@@ -214,6 +215,7 @@ impl GitHub {
             Read::NextRuns { workflow, since } => Answer::Runs(runs(&|run| {
                 run.workflow == *workflow && run.created_at >= *since
             })),
+            Read::Contains { .. } if self.refuses_comparisons => return None,
             Read::Contains { base, head } => {
                 Answer::Contains(self.contains.contains(&(base.clone(), head.clone())))
             }

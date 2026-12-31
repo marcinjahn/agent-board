@@ -1567,8 +1567,9 @@ The same thing is read at most every 20 seconds, at most 20 reads start in a min
 run at once, together with those of the plans. A repeated read tells GitHub what it last answered, so
 that an unchanged answer is not sent again. The hourly limit is shared with every other `gh` of your
 login: with fewer than 2000 calls left the server reads at most once a minute, and with fewer than 500
-it reads nothing until the reset. The reading of a deployment ends once all its runs succeeded. After
-the hub or you finished it, the runs already known are read for at most five more minutes.
+it reads nothing until the reset. The reading of a deployment ends once all its runs succeeded and no
+new run came for two minutes after. After the hub or you finished it, the runs already known are read
+for at most five more minutes.
 
 While GitHub is not read, the place says why. What stops the reading of every deployment is said once,
 above the lists:

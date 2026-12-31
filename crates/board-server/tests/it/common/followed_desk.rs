@@ -193,10 +193,17 @@ impl FollowedDesk {
             .await
     }
 
-    /// Looks until long enough no new run came, once the runs of the pull request succeed.
+    /// Looks until long enough no new run came, once the runs of the pull request succeed. They end
+    /// up to a minute after the first look, and two minutes have to pass after that.
     pub async fn until_done(&self, number: u64) -> Value {
-        self.looks_again(&runs_address(number)).await;
-        self.looks_again(&runs_address(number)).await;
+        for _ in 0..3 {
+            self.looks_again(&runs_address(number)).await;
+            self.until_taken_in().await;
+            let entry = self.desk.entry(&entry_id(number)).await;
+            if entry["standing"]["kind"] == "done" {
+                return entry;
+            }
+        }
         self.until_stands(number, "done").await
     }
 

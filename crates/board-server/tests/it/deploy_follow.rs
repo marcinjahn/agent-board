@@ -321,7 +321,7 @@ async fn expected_steps_come_after_the_listed_ones() {
     site.learn().await;
     let mut build = site.job(1, "Build", "in_progress");
     // About now, after the wait for the end of the earlier deployment.
-    build["started_at"] = site.time(120).into();
+    build["started_at"] = site.time(180).into();
     site.serve_runs(42, &[site.run(9, 8, 42, "in_progress")]);
     site.serve_jobs(9, &[build]);
     site.request(42).await;

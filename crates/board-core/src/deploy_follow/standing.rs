@@ -12,6 +12,10 @@ use crate::time;
 /// How long no new run may have appeared before a deployment is done.
 const QUIET_FOR: SignedDuration = SignedDuration::from_mins(2);
 
+/// How long it takes instead while it is not known whether a run that was found belongs. GitHub may
+/// never say so.
+const COMPARED_WITHIN: SignedDuration = SignedDuration::from_mins(5);
+
 /// Two rounds of the slowest reads. The hub is given that long to say what GitHub already does.
 const HUB_MAY_LAG: SignedDuration = SignedDuration::from_mins(2);
 
@@ -95,20 +99,26 @@ pub(super) fn standing(
         let merged_at = reading.merge().map(|merge| merge.at);
         return Some(DerivedStanding::of(Merged, merged_at));
     }
-    let is_quiet = !is_pull || is_finished || is_quiet(reading);
+    let end = counted.iter().filter_map(|run| run.finished_at).max();
+    let is_quiet = !is_pull || is_finished || is_quiet(reading, end);
     if known.len() < runs.len() || !is_quiet {
         return Some(DerivedStanding::of(Deploying, None));
     }
-    let end = counted.iter().filter_map(|run| run.finished_at).max();
     Some(DerivedStanding::of(Done, end))
 }
 
-/// Whether the runs of the merge commit were read long enough after the last new one was found.
-fn is_quiet(reading: &EntryReading) -> bool {
+/// Whether the runs of the merge commit were read long enough after the last new one was found and
+/// after the last one ended, as the end of a run can start another.
+fn is_quiet(reading: &EntryReading, last_end: Option<Timestamp>) -> bool {
+    let wait = if reading.questions.contains.is_empty() {
+        QUIET_FOR
+    } else {
+        COMPARED_WITHIN
+    };
     reading
         .looked_at
-        .zip(reading.grew_at)
-        .is_some_and(|(looked, grew)| looked.duration_since(grew) >= QUIET_FOR)
+        .zip(reading.grew_at.max(last_end))
+        .is_some_and(|(looked, since)| looked.duration_since(since) >= wait)
 }
 
 /// Whether each run that never started has a later one of its workflow that did, by which it was
