@@ -2068,12 +2068,12 @@ session from the page](#ending-a-session-from-the-page)).
 
 ### Size
 
-A session has one size, and the viewer you look at owns it. Typing in a terminal gives the session
-that terminal's size, as does clicking into its window while the program has focus reporting on
-(Claude Code's fullscreen renderer does). A browser page that shows the session's Control view gives
-it the size that fits the page by itself, and gives it back to a terminal when you look elsewhere
-(see [The Control view](#the-control-view)). A terminal smaller than the session shows a notice
-until you type or enlarge the window; a larger one shows the session in part of its window.
+A session has one size, that of the viewer used last. Typing in a terminal gives the session that
+terminal's size, as does clicking into its window while the program has focus reporting on (Claude
+Code's fullscreen renderer does). A browser page that shows the session's Control view gives it the
+size that fits the page by itself when you open or use it. Looking elsewhere resizes nothing (see
+[The Control view](#the-control-view)). A terminal smaller than the session shows a notice until you
+type or enlarge the window; a larger one shows the session in part of its window.
 `launch --record` writes down who owned the size and why (see [Recording a
 session](#recording-a-session)).
 
@@ -2568,8 +2568,8 @@ The sessions and the Control view each close to a rail 48 px wide, which has no 
 - **The Control view** closes with "Close the terminal", the last control of its bar, or with `]`.
   Its rail has the button that opens it and the mark "Not connected"; `3`, `i` and the control of a
   mirrored item open it too, and so does a session started from the page. Closed, it has no message
-  box, and the reading view stands in the middle of the room, its content at most 760 px wide. Closing it
-  gives the session's size back to its own window or to another page, on a tablet too.
+  box, and the reading view stands in the middle of the room, its content at most 760 px wide. The
+  session keeps its size when you close it, on a tablet too.
 
 Where the window has no room for all three panes (below about 1009 px with the usual font) the
 sessions and the Control view are not both open: the sessions show as their rail, and opening them
