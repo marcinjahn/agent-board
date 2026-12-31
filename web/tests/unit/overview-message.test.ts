@@ -44,15 +44,20 @@ vi.mock("../../src/stores/layout.ts", () => ({
 }));
 
 const { readOverviewMessage } = await import("../../src/overview-message.ts");
+const BoardStore = await import("../../src/stores/board.ts");
 const LayoutStore = await import("../../src/stores/layout.ts");
 
-function read(fields: Partial<Session>, shown = {}) {
+function read(
+  fields: Partial<Session> & { starting?: true; unreadable?: string },
+  shown = {},
+) {
   said.session = { ...SESSION, ...fields };
   return readOverviewMessage({ ...OVERVIEW, ...shown });
 }
 
 beforeEach(() => {
   said.inHeader = false;
+  BoardStore.phase.value = "ready";
   LayoutStore.arrangement.value = "phone";
 });
 
@@ -96,4 +101,24 @@ test("an ended session has a line only where the header does not give the reason
   LayoutStore.arrangement.value = "desk";
   expect(read(ended)).toMatchObject({ form: "none" });
   expect(read(ended, { overview: false })).toBeNull();
+});
+
+test("the kept board has at the foot what a board just read has", () => {
+  BoardStore.phase.value = "kept";
+  expect(read({ takesMessages: true })).toMatchObject({ form: "box" });
+  expect(read({ takesMessages: false })).toMatchObject({
+    form: "line",
+    text: "Takes no messages from the board.",
+  });
+  expect(read({ live: false, takesMessages: true })).toMatchObject({
+    form: "line",
+    text: "This session has ended.",
+  });
+  expect(read({ unreadable: "No JSON." })).toMatchObject({ form: "none" });
+  expect(read({ starting: true })).toBeNull();
+});
+
+test("nothing stands there before any board is there", () => {
+  BoardStore.phase.value = "loading";
+  expect(read({ takesMessages: true })).toBeNull();
 });

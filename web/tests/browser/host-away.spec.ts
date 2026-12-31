@@ -5,7 +5,13 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { leaveControl, openControl, runUntil } from "./control-view";
 import { expectHeld, openAgain, openFirst } from "./kept-page";
-import { openItem, poll, rowOf } from "./overview";
+import {
+  closeMessageBox,
+  expectBoxOpen,
+  messageButton,
+  openMessageBox,
+} from "./message-button";
+import { openItem, overviewFoot, poll, rowOf } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { rectangleOf } from "./support/geometry";
 import { expectBuild, type StandInHost } from "./support/stand-in-host";
@@ -652,14 +658,20 @@ const boxIn = (page: Page, place: "overview" | "control") =>
 const picturesIn = (page: Page, place: "overview" | "control") =>
   boxIn(page, place).getByRole("button", { name: "Add images" });
 
+/** Goes from Control to the box of the Overview, which a phone has behind its message button. */
+async function leaveControlForBox(page: Page, isMobile: boolean) {
+  await leaveControl(page, isMobile);
+  if (isMobile) await openMessageBox(page);
+}
+
 /**
  * Stands in for the server's delivery of messages to a session, which delivers them all unless
  * `refusal` says why not. To be called before the page is opened.
  */
-async function standInForDelivery(page: Page, sid: string) {
+async function standInForDelivery(target: Page | BrowserContext, sid: string) {
   const delivery = { texts: [] as string[], refusal: "" };
   const listed: { id: string; state: "delivered" }[] = [];
-  const replies = await BoardReplies.of(page);
+  const replies = await BoardReplies.of(target);
   replies.change((reply) =>
     changeSession(reply, sid, {
       takesMessages: true,
@@ -667,7 +679,7 @@ async function standInForDelivery(page: Page, sid: string) {
       messages: listed,
     }),
   );
-  await page.route("**/api/sessions/*/messages", async (route) => {
+  await target.route("**/api/sessions/*/messages", async (route) => {
     const { text } = route.request().postDataJSON() as { text: string };
     const id = `m-${delivery.texts.push(text)}`;
     if (delivery.refusal)
@@ -689,7 +701,7 @@ for (const place of ["overview", "control"] as const)
     const { sid } = await sessions.add();
     const delivery = await standInForDelivery(page, sid);
     await openControl(page, terminal, sid);
-    if (place === "overview") await leaveControl(page, isMobile);
+    if (place === "overview") await leaveControlForBox(page, isMobile);
     const sent = () => [
       ...delivery.texts,
       ...terminal.frames("message").map(({ text }) => text),
@@ -729,7 +741,7 @@ test("a message that was not delivered stays as it is while the host is away, an
   const { sid } = await sessions.add();
   const delivery = await standInForDelivery(page, sid);
   await openControl(page, terminal, sid);
-  await leaveControl(page, isMobile);
+  await leaveControlForBox(page, isMobile);
   const line = page.locator(".overview-foot .sent-message");
   const button = (name: string) =>
     line.getByRole("button", { name, exact: true });
@@ -759,6 +771,171 @@ test("a message that was not delivered stays as it is while the host is away, an
   await button("Send again").click();
   await expect(line).toContainText("Delivered.");
   expect(delivery.texts).toEqual(Array(2).fill("Label shelf 3 first."));
+});
+
+test("a phone's message button opens the box while the host is away, which stays open with its text as the host returns and goes", async ({
+  page,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a desk has no message button");
+  const { sid } = await sessions.add({ items: ITEMS });
+  const delivery = await standInForDelivery(page, sid);
+  await page.clock.install();
+  await page.goto(`/#${sid}`);
+  const field = boxIn(page, "overview").locator(".message-text");
+  const send = boxIn(page, "overview").locator(".message-send");
+  const expectKept = async () => {
+    await expectBoxOpen(page);
+    await expect(field).toHaveValue("Label shelf 3 first.");
+    expect(delivery.texts).toEqual([]);
+  };
+  await expect(messageButton(page)).toBeEnabled();
+
+  host.stop();
+  await poll(page);
+  await expect(awayLine(page, isMobile)).toContainText(awayWords(isMobile));
+  await expect(messageButton(page)).toBeEnabled();
+  await expect(messageButton(page)).toHaveAccessibleName(
+    "Message to the session",
+  );
+  await openMessageBox(page);
+  await expect(field).toBeFocused();
+  await field.fill("Label shelf 3 first.");
+  await expectHeld(send);
+  await field.press("Control+Enter");
+  await send.tap({ force: true });
+  await expectKept();
+
+  host.start();
+  await poll(page);
+  await expect(send).toBeEnabled();
+  await expectKept();
+
+  host.stop();
+  await poll(page);
+  await expectHeld(send);
+  await expectKept();
+
+  host.start();
+  await poll(page);
+  await expect(send).toBeEnabled();
+  await expectKept();
+  await send.tap();
+  await expect(field).toHaveValue("");
+  await poll(page);
+  expect(delivery.texts).toEqual(["Label shelf 3 first."]);
+});
+
+test("a phone's page started from the device has the message button and its box, and the first read moves nothing in their row", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a desk has no row of the places");
+  const { sid } = await sessions.add({ items: ITEMS });
+  const delivery = await standInForDelivery(context, sid);
+  await (await openFirst(context, `/#${sid}`)).page.close();
+  const release = host.hold(BOARD_READS);
+
+  const { page } = await openAgain(context, `/#${sid}`);
+  const field = boxIn(page, "overview").locator(".message-text");
+  const send = boxIn(page, "overview").locator(".message-send");
+  const places = page.locator("#places-bar .place-button");
+  const row = async () => ({
+    bar: await rectangleOf(page.locator("#places-bar")),
+    places: await Promise.all((await places.all()).map(rectangleOf)),
+    button: await rectangleOf(messageButton(page)),
+  });
+  await expect(rowOf(page, "loan-period")).toBeVisible();
+  await expect(messageButton(page)).toBeEnabled();
+  const before = await row();
+  expect(before.places.length).toBeGreaterThan(1);
+
+  await openMessageBox(page);
+  const box = await rectangleOf(overviewFoot(page));
+  await field.fill("Label shelf 3 first.");
+  await expectHeld(send);
+  await field.press("Control+Enter");
+
+  host.stop();
+  await expect(awayLine(page, isMobile)).toContainText(awayWords(isMobile));
+  await expectHeld(send);
+  await field.press("Control+Enter");
+  await expectBoxOpen(page);
+  await expect(field).toHaveValue("Label shelf 3 first.");
+
+  release();
+  host.start();
+  await poll(page);
+  await expectReached(page, isMobile);
+  await expect(send).toBeEnabled();
+  await expectBoxOpen(page);
+  await expect(field).toHaveValue("Label shelf 3 first.");
+  await expect(field).toBeFocused();
+  expect(await rectangleOf(overviewFoot(page))).toEqual(box);
+  await closeMessageBox(page);
+  expect(await row()).toEqual(before);
+  expect(delivery.texts).toEqual([]);
+
+  await openMessageBox(page);
+  await send.tap();
+  await expect(field).toHaveValue("");
+  await poll(page);
+  expect(delivery.texts).toEqual(["Label shelf 3 first."]);
+});
+
+test("a desk's page started from the device has the message box at its foot, and the first read moves neither it nor the lists", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone's box opens from its message button");
+  const { sid } = await sessions.add({ items: ITEMS });
+  const delivery = await standInForDelivery(context, sid);
+  const first = await openFirst(context, `/#${sid}`);
+  await leaveControl(first.page, isMobile);
+  await expect(boxIn(first.page, "overview")).toBeVisible();
+  await first.page.close();
+  const release = host.hold(BOARD_READS);
+
+  const { page } = await openAgain(context, `/#${sid}`);
+  const field = boxIn(page, "overview").locator(".message-text");
+  const send = boxIn(page, "overview").locator(".message-send");
+  const standing = async () => ({
+    lists: await rectangleOf(page.locator("#main-scroll")),
+    item: await rectangleOf(rowOf(page, "loan-period")),
+    foot: await rectangleOf(overviewFoot(page)),
+    field: await rectangleOf(field),
+    send: await rectangleOf(send),
+  });
+  await expect(page.locator(".state-age")).toBeVisible();
+  await expect(field).toBeVisible();
+  await expectHeld(send);
+  const before = await standing();
+
+  await field.fill("Label shelf 3 first.");
+  await field.press("Control+Enter");
+  await send.click({ force: true });
+  await expect(field).toHaveValue("Label shelf 3 first.");
+  await expect(page.locator(".sent-message")).toHaveCount(0);
+  await field.focus();
+
+  release();
+  await expect(page.locator(".state-age")).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await expect(field).toHaveValue("Label shelf 3 first.");
+  await expect(field).toBeFocused();
+  expect(await standing()).toEqual(before);
+  expect(delivery.texts).toEqual([]);
+
+  await send.click();
+  await expect(field).toHaveValue("");
+  await poll(page);
+  expect(delivery.texts).toEqual(["Label shelf 3 first."]);
 });
 
 /** The colours of a control, of which a key draws its ground and edge on its face. */
@@ -862,7 +1039,7 @@ test("the Overview's picture button opens Control while the host is away, where 
   await standInForDelivery(page, sid);
   await openControl(page, terminal, sid);
   await expect(picturesIn(page, "control")).toBeEnabled();
-  await leaveControl(page, isMobile);
+  await leaveControlForBox(page, isMobile);
 
   host.stop();
   await poll(page);

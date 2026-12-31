@@ -12,12 +12,6 @@ import type { StandInHost } from "./support/stand-in-host";
 import { expect, testOnStandInHost } from "./support/test";
 
 const test = testOnStandInHost.extend<{ queue: DeployQueue }>({
-  /* The page goes on reading the board, so a scene can end while an answer is under way. */
-  context: async ({ context }, use) => {
-    await use(context);
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-  },
-
   queue: async ({ context }, use) => {
     await use(await DeployQueue.of(context));
   },

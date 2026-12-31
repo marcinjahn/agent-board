@@ -30,7 +30,7 @@ export type OverviewMessage = { session: ListedSession } & (
 /* Null where nothing of messages belongs: the Control view in sight has a box of its own. */
 export function readOverviewMessage(shown: ShownViews): OverviewMessage | null {
   const session =
-    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+    BoardStore.phase.value !== "loading" ? currentSession() : undefined;
   if (!session || session.starting) return null;
   if (!shown.overview || shown.control) return null;
   if (session.unreadable) return { form: "none", session };

@@ -252,4 +252,12 @@ export const testOnStandInHost = test.extend<{ host: StandInHost }>({
   baseURL: async ({ host }, use) => {
     await use(host.address);
   },
+
+  /* These tests open their pages in the context and set routes on it, which end before the sessions
+     are removed, as those of `page` do. A test can end while the host still holds an answer back, so
+     a route that waits for one is not waited for. */
+  context: async ({ context, sessions: _outlivesTheContext }, use) => {
+    await use(context);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+  },
 });
