@@ -152,7 +152,7 @@ enum LaunchFailure {
     HookSet(#[from] NoHookSet),
     #[error(transparent)]
     Host(#[from] host::LaunchError),
-    #[error("{}", NO_CAGE_PROGRAM)]
+    #[error("{}; --host starts Claude Code on the host", NO_CAGE_PROGRAM)]
     NoCageProgram,
 }
 

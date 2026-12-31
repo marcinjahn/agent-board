@@ -164,11 +164,7 @@ pub fn run_reporting(
     refuse_in_cage(ctx.in_cage)?;
     // Sessions run this binary.
     running_sessions::require_none(&ctx.socket_dir)?;
-    let steps: [Step; 3] = [
-        prerequisites::check,
-        service_files::install,
-        service::start,
-    ];
+    let steps: [Step; 3] = [prerequisites::check, service_files::install, service::start];
     for step in steps {
         step(ctx)?.iter().for_each(&mut report);
     }

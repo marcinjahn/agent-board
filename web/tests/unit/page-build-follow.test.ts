@@ -25,10 +25,14 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
-afterEach(() => {
-  vi.useRealTimers();
+function takeBackStandIns(): void {
   vi.unstubAllGlobals();
   for (const module of MOCKED) vi.doUnmock(module);
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  takeBackStandIns();
 });
 
 class TextArea {
@@ -806,6 +810,16 @@ async function openedAtDeploys() {
 
   return { run, Store, sheetOf };
 }
+
+/* The first import of a module compiles it and all it imports, which on a busy machine can outlast
+   the time a test is given, so what the tests import is imported once before them. */
+await openedAtDeploys();
+await import("../../src/components/deploy-entry.tsx");
+await import("../../src/components/deploy-form.tsx");
+await import("../../src/components/page.tsx");
+await import("../../src/components/row-values.ts");
+await import("../../src/deploys-presses.ts");
+takeBackStandIns();
 
 test("the open sheet of a deploy holds the reload back, and a draft of its note left in the closed one does not", async () => {
   const { run, Store, sheetOf } = await openedAtDeploys();
