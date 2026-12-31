@@ -118,11 +118,7 @@ pub(crate) fn deploys(locked: &Locked<'_>, boards: &[ListedBoard]) -> Option<Dep
         .filter_map(|(sid, board)| Some((sid.as_str(), board.as_ref().ok()?)));
     let facts = DeployFacts::of_boards(locked, readable);
     let facts = facts.all(&locked.app().config.deploy_owners);
-    let queue = locked.deploy_queue();
-    let answer = queue
-        .answer(&facts)
-        .with_readings(&locked.app().deploy_follow.readings(), locked.at());
-    queue.summary_of(&answer, &facts)
+    locked.with_deployments(|deployments| deployments.summary(&facts))
 }
 
 /// Takes the bodies of the reports the user is done with off a session of the payload, which every

@@ -406,8 +406,8 @@ pub fn deployment_after_help() -> String {
     let row_states = RowState::words();
     let run_states = RunState::words();
     format!(
-        "  hub [--notes | --none] declare that you are the deploy hub; --notes: you
-                         read deploy notes; --none: no more
+        "  hub [--notes] [--lines] declare you are the deploy hub; --notes: you read
+                         notes; --lines: GitHub news is typed; --none: no more
   add <URL> [--title <TEXT>]
                          add a queued row and print its id
   show <ID>              print a row, the user's deploy note, which is theirs

@@ -445,7 +445,10 @@ fn repositories_of_one_name_have_deployments_of_their_own() {
 }
 
 /// Answers like a board server that has no route of the deployments.
-fn older_server(listener: TcpListener) {
+const NO_ROUTE: (u16, &str) = (404, r#"{"error": "nothing at /api"}"#);
+
+/// Answers like a board server: its health as one does, and every other request with `answer`.
+fn older_server(listener: TcpListener, answer: (u16, &'static str)) {
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.expect("a connection");
@@ -471,7 +474,7 @@ fn older_server(listener: TcpListener) {
             let (status, body) = if request.contains(" /health ") {
                 (200, r#"{"service": "session-board"}"#)
             } else {
-                (404, r#"{"error": "nothing at /api"}"#)
+                answer
             };
             write!(
                 stream,
@@ -489,7 +492,7 @@ fn an_older_server_is_named_by_every_verb() {
     let mut board = Board::without_service();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     board.port = listener.local_addr().expect("an address").port();
-    older_server(listener);
+    older_server(listener, NO_ROUTE);
 
     for args in [
         &["hub", "--session", "s"][..],
@@ -508,6 +511,35 @@ fn an_older_server_is_named_by_every_verb() {
             "{args:?}"
         );
     }
+}
+
+/// A server that has the route and passes over what it does not know says nothing of the lines.
+#[test]
+fn asking_for_lines_fails_when_the_server_does_not_say_it_took_them() {
+    let mut board = Board::without_service();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    board.port = listener.local_addr().expect("an address").port();
+    older_server(listener, (200, "{}"));
+
+    assert_eq!(
+        without_key(&board, &["hub", "--session", "s", "--lines"]),
+        refused("the board server is older than this command and has to be restarted")
+    );
+    assert_eq!(
+        without_key(&board, &["hub", "--session", "s"]),
+        Output::of(0, "")
+    );
+}
+
+#[test]
+fn a_hub_that_asks_for_lines_is_told_of_by_the_queue() {
+    let board = Board::serving();
+    board.run_session("s");
+
+    silent(&board, &["hub", "--session", "s", "--lines"]);
+    board.api("POST", "deploys/hub/accept", Some(&json!({"sid": "s"})));
+
+    assert_eq!(board.api("GET", "deploys", None)["hub"]["lines"], true);
 }
 
 const UNDRIVEN_PULL: &str = "https://github.com/example-org/shop/pull/13";

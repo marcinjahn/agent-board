@@ -166,6 +166,18 @@ pub(super) struct EntryReading {
     pub is_ambiguous: bool,
     /// Whether the templates were learned from it.
     pub has_taught: bool,
+    /// The last answered look for the next run of each workflow. It is not kept over a restart: the
+    /// looks are made again then.
+    #[serde(skip)]
+    pub looks: BTreeMap<u64, Look>,
+}
+
+/// A look for the next run of a workflow that GitHub answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Look {
+    pub at: Timestamp,
+    /// Whether it saw all of the runs there were.
+    pub is_whole: bool,
 }
 
 impl EntryReading {
@@ -188,6 +200,7 @@ impl EntryReading {
             is_first: None,
             is_ambiguous: false,
             has_taught: false,
+            looks: BTreeMap::new(),
         }
     }
 
@@ -201,6 +214,24 @@ impl EntryReading {
             return Some(true);
         }
         self.contains.get(commit).copied()
+    }
+
+    /// The workflows whose next run is looked for and of which no look saw all runs after the last
+    /// one ended.
+    pub fn unanswered_looks(&self, last_end: Option<Timestamp>) -> impl Iterator<Item = u64> {
+        self.questions.next_runs.iter().copied().filter(move |id| {
+            !self
+                .looks
+                .get(id)
+                .is_some_and(|look| look.is_whole && Some(look.at) >= last_end)
+        })
+    }
+
+    /// Whether no reading can take back that the deployment is done, given when its last run ended.
+    pub fn is_settled(&self, last_end: Option<Timestamp>) -> bool {
+        !self.is_ambiguous
+            && self.questions.contains.is_empty()
+            && self.unanswered_looks(last_end).next().is_none()
     }
 
     pub fn has_run(&self, key: &RunKey) -> bool {

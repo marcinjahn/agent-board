@@ -9,6 +9,8 @@ use std::time::Instant;
 use board_core::board::{Board, Fields, Item, displayed_title};
 use board_core::config::{Config, PushOff};
 use board_core::delivery::Applied;
+use board_core::deploy_follow::DeployReadings;
+use board_core::deploy_lines::{DeployLines, Deployments};
 use board_core::deploy_queue::{DeployQueue, QueueRefusal};
 use board_core::derived_state::{SessionActivity, remove_open_dialogs};
 use board_core::events::{EventLog, PendingEvents};
@@ -31,6 +33,7 @@ use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
 use crate::controllable::Refusal;
 use crate::deploy_follow::DeployFollowing;
+use crate::deploy_lines::KeptLines;
 use crate::deploy_queue::KeptQueue;
 use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
@@ -150,6 +153,7 @@ pub(crate) struct AppState {
 struct Boards {
     store: Store,
     queue: KeptQueue,
+    lines: KeptLines,
     unreadable: UnreadableLog,
 }
 
@@ -170,6 +174,7 @@ impl AppState {
                     &store,
                     Timestamp::now(),
                 ),
+                lines: KeptLines::open(config.push.private_directory.as_deref()),
                 store,
                 unreadable: UnreadableLog::default(),
             }),
@@ -743,38 +748,101 @@ impl<'a> Locked<'a> {
         self.boards.queue.get()
     }
 
-    /// Changes the deploy queue as someone asked for, and records the events once it is written.
-    /// Nothing changes when it is refused or cannot be written.
+    /// Reads the queue, the readings and the lines about them as one.
+    pub fn with_deployments<T>(&self, read: impl FnOnce(Deployments<'_>) -> T) -> T {
+        read(Deployments {
+            queue: self.deploy_queue(),
+            readings: &self.app.deploy_follow.readings(),
+            lines: self.boards.lines.get(),
+        })
+    }
+
+    /// Changes the deploy queue as someone asked for, as [`Self::change_deployments`] does.
     pub fn change_queue<T>(
         &mut self,
         change: impl FnOnce(&mut DeployQueue) -> Result<Applied<T>, QueueRefusal>,
     ) -> Result<T, Error> {
+        self.change_deployments(|queue, _, _| change(queue))
+    }
+
+    /// Changes the deploy queue and the lines about it as someone asked for, and records the events
+    /// once they are written. Nothing changes when it is refused or cannot be written.
+    pub fn change_deployments<T>(
+        &mut self,
+        change: impl FnOnce(
+            &mut DeployQueue,
+            &mut DeployLines,
+            &DeployReadings,
+        ) -> Result<Applied<T>, QueueRefusal>,
+    ) -> Result<T, Error> {
         self.boards.queue.check()?;
+        let readings = self.app.deploy_follow.readings();
         let mut queue = self.deploy_queue().clone();
-        let applied = change(&mut queue)?;
+        let mut lines = self.boards.lines.get().clone();
+        let applied = change(&mut queue, &mut lines, &readings)?;
+        self.keep_deployments(queue, lines, &readings)?;
         if applied.changed {
-            self.boards.queue.put(queue)?;
-            self.app.deploy_follow.wake();
             self.record(applied.events);
         }
         Ok(applied.value)
     }
 
-    /// Lets the deploy queue follow what happened to a session. Nobody asked for that, so a queue
-    /// that cannot be written stays as it is and is logged.
+    /// Lets the deploy queue follow what happened to a session, as [`Self::update_deployments`]
+    /// does.
     pub fn update_queue(&mut self, change: impl FnOnce(&mut DeployQueue) -> Applied) {
+        self.update_deployments(|queue, _, _| change(queue));
+    }
+
+    /// Lets the deploy queue and the lines about it follow what happened. Nobody asked for that, so
+    /// what cannot be written stays as it is and is logged. Answers whether anything was changed.
+    pub fn update_deployments(
+        &mut self,
+        change: impl FnOnce(&mut DeployQueue, &mut DeployLines, &DeployReadings) -> Applied,
+    ) -> bool {
+        let readings = self.app.deploy_follow.readings();
         let mut queue = self.deploy_queue().clone();
-        let applied = change(&mut queue);
-        if !applied.changed {
-            return;
-        }
-        match self.boards.queue.put(queue) {
-            Ok(()) => {
-                self.app.deploy_follow.wake();
-                self.record(applied.events);
+        let mut lines = self.boards.lines.get().clone();
+        let applied = change(&mut queue, &mut lines, &readings);
+        match self.keep_deployments(queue, lines, &readings) {
+            Ok(is_changed) => {
+                if applied.changed {
+                    self.record(applied.events);
+                }
+                is_changed
             }
-            Err(error) => tracing::error!("cannot update the deploy queue:\n{}", chain(&error)),
+            Err(error) => {
+                tracing::error!("cannot update the deployments:\n{}", chain(&error));
+                false
+            }
         }
+    }
+
+    /// Writes what a change made of the queue and the lines, after the lines have caught up with
+    /// it. Every change goes through here, so the lines never stay behind. Answers whether anything
+    /// was written; lines that cannot be are only logged once the queue is.
+    fn keep_deployments(
+        &mut self,
+        queue: DeployQueue,
+        mut lines: DeployLines,
+        readings: &DeployReadings,
+    ) -> Result<bool, Error> {
+        // A queue that cannot be used reads as empty, which says nothing about the lines.
+        if self.boards.queue.check().is_ok() {
+            lines.update(&queue, readings, self.at);
+        }
+        let is_queue_changed = queue != *self.deploy_queue();
+        if is_queue_changed {
+            self.boards.queue.put(queue)?;
+            self.app.deploy_follow.wake();
+        }
+        let are_lines_changed = lines != *self.boards.lines.get();
+        if are_lines_changed && let Err(error) = self.boards.lines.put(lines) {
+            if !is_queue_changed {
+                return Err(error.into());
+            }
+            tracing::error!("cannot keep the deployment lines:\n{}", chain(&error));
+        }
+        Ok(is_queue_changed || are_lines_changed)
     }
 }
 

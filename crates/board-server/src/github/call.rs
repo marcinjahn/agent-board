@@ -13,6 +13,9 @@ use super::response::Tag;
 /// Without a host `gh` asks its default one, which need not be that of the address.
 const HOST: &str = "github.com";
 
+/// How many runs a list of them holds at most, the most GitHub gives in one page.
+pub const RUNS_PAGE: usize = 100;
+
 /// The fields of the answer that `github.rs` reads of a pull request.
 const PULL_REQUEST_FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup,headRefOid";
 
@@ -159,12 +162,12 @@ impl Resource<'_> {
         match self {
             Self::PullRequest(number) => format!("pulls/{number}"),
             Self::RunsOfCommit(commit) => format!(
-                "actions/runs?head_sha={}&per_page=100&exclude_pull_requests=true",
+                "actions/runs?head_sha={}&per_page={RUNS_PAGE}&exclude_pull_requests=true",
                 commit.as_str()
             ),
             // The branch is not named: it is text from GitHub, so it is compared in the answer.
             Self::RunsOfWorkflow { workflow, since } => format!(
-                "actions/workflows/{}/runs?created=>={}&per_page=20&exclude_pull_requests=true",
+                "actions/workflows/{}/runs?created=>={}&per_page={RUNS_PAGE}&exclude_pull_requests=true",
                 workflow.0,
                 format_seconds(*since)
             ),
@@ -216,7 +219,7 @@ mod tests {
                  &exclude_pull_requests=true"
             }
             Resource::RunsOfWorkflow { .. } => {
-                "actions/workflows/7/runs?created=>=2025-12-15T06:00:00Z&per_page=20\
+                "actions/workflows/7/runs?created=>=2025-12-15T06:00:00Z&per_page=100\
                  &exclude_pull_requests=true"
             }
             Resource::Run(_) => "actions/runs/9001?exclude_pull_requests=true",

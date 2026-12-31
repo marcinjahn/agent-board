@@ -1,14 +1,15 @@
 //! Makes a read that the rules of following ask for, and tells what came back in their words.
 
 use board_core::deploy_follow::{
-    Answer, Count, Failure, JobFacts, Outcome, PullFacts, Read, Request, RunFacts, StepFacts,
+    Answer, Count, Failure, JobFacts, Outcome, PullFacts, Read, Request, RunFacts, RunList,
+    StepFacts,
 };
 use board_core::task_changes::CommitId;
 use jiff::Timestamp;
 
 use crate::github::{
-    Answered, Budget, Cause, Containment, Github, Job, Listed, Pull, Reply, Repository, Review,
-    Run, Step, Tag, WaitingGate, WorkflowId,
+    Answered, Budget, Cause, Containment, Github, Job, Listed, Pull, RUNS_PAGE, Reply, Repository,
+    Review, Run, Step, Tag, WaitingGate, WorkflowId,
 };
 
 /// GitHub's word for a gate that was passed.
@@ -166,9 +167,15 @@ fn pull_answer(pull: Pull) -> Option<Answer> {
     clippy::unnecessary_wraps,
     reason = "the makers of answers share one form"
 )]
-fn runs_answer(runs: Listed<Run>) -> Option<Answer> {
-    let runs = runs.items.into_iter().filter_map(run_facts);
-    Some(Answer::Runs(runs.collect()))
+fn runs_answer(listed: Listed<Run>) -> Option<Answer> {
+    let is_whole = is_whole_list(listed.items.len(), listed.total);
+    let runs = listed.items.into_iter().filter_map(run_facts).collect();
+    Some(Answer::Runs(RunList { runs, is_whole }))
+}
+
+/// A full page is not taken for all of them, whatever GitHub counts.
+const fn is_whole_list(listed: usize, total: u64) -> bool {
+    listed < RUNS_PAGE && total <= listed as u64
 }
 
 fn run_facts(run: Run) -> Option<RunFacts> {
@@ -239,5 +246,17 @@ const fn containment_answer(containment: Containment) -> Option<Answer> {
         Containment::Contained => Some(Answer::Contains(true)),
         Containment::NotContained => Some(Answer::Contains(false)),
         Containment::Unknown => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_whole_list;
+
+    #[test]
+    fn a_full_page_of_runs_is_not_all_of_them() {
+        assert!(is_whole_list(99, 99));
+        assert!(!is_whole_list(100, 100));
+        assert!(!is_whole_list(20, 21));
     }
 }

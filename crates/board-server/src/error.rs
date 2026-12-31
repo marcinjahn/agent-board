@@ -11,6 +11,7 @@ use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
 use crate::cleanup::UnreadableDirectory;
+use crate::deploy_lines::DeployLinesError;
 use crate::deploy_queue::DeployQueueError;
 use crate::paired_devices::PairingError;
 use crate::push::key::PushKeyError;
@@ -42,6 +43,8 @@ pub(crate) enum Error {
     Queue(#[from] QueueRefusal),
     #[error(transparent)]
     DeployQueue(#[from] DeployQueueError),
+    #[error(transparent)]
+    DeployLines(#[from] DeployLinesError),
     #[error(transparent)]
     UnknownState(#[from] UnknownState),
     #[error(transparent)]
@@ -136,6 +139,7 @@ impl Error {
                 refusal.to_string(),
             )),
             Self::DeployQueue(DeployQueueError::Directory(_) | DeployQueueError::Serialize(_))
+            | Self::DeployLines(_)
             | Self::SendAgain(SendAgainError::Malformed(_))
             | Self::Malformed(_)
             | Self::Store(_)

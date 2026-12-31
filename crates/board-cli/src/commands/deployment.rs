@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, RequestError};
 use crate::commands::current_session::{self, SessionOption};
-use crate::commands::{Failure, server_failure};
+use crate::commands::{Failure, OLDER_SERVER, server_failure};
 use crate::context::Context;
 
 /// What `find` exits with when the server does not let this caller read.
@@ -34,6 +34,9 @@ pub enum Verb {
         /// You read deploy notes, so requests with one may come
         #[arg(long, conflicts_with = "none")]
         notes: bool,
+        /// GitHub news of the entries may be typed to you
+        #[arg(long, conflicts_with = "none")]
+        lines: bool,
         /// Take the declaration back
         #[arg(long)]
         none: bool,
@@ -180,6 +183,12 @@ struct Added {
     under_way: bool,
 }
 
+/// What of the answer to a declaration the command looks at.
+#[derive(Deserialize)]
+struct Declaration {
+    lines: Option<bool>,
+}
+
 #[derive(Deserialize)]
 struct Shown {
     text: String,
@@ -194,10 +203,9 @@ struct Shown {
 /// refusal and for a server that does not answer.
 pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
     match verb {
-        Verb::Hub { notes, none, .. } => {
-            let body = json!({"declared": !none, "notes": notes});
-            write(ctx, sid, "hub", &body)?;
-        }
+        Verb::Hub {
+            notes, lines, none, ..
+        } => declare_hub(ctx, sid, !none, notes, lines)?,
         Verb::Add { url, title, .. } => add(ctx, sid, &json!({"url": url, "title": title}))?,
         Verb::State {
             id,
@@ -264,6 +272,23 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
         .map_err(|error| server_failure(&error))?;
     current_session::keep_alive(ctx, sid);
     Ok(reply)
+}
+
+/// Fails when lines were asked for and the answer does not say that they were taken, as that of a
+/// server older than the command, which passes over what it does not know.
+fn declare_hub(
+    ctx: &Context,
+    sid: &str,
+    declared: bool,
+    notes: bool,
+    lines: bool,
+) -> Result<(), Failure> {
+    let body = json!({"declared": declared, "notes": notes, "lines": lines});
+    let reply = write(ctx, sid, "hub", &body)?;
+    if lines && read::<Declaration>(&reply)?.lines != Some(true) {
+        return Err(Failure::new(OLDER_SERVER));
+    }
+    Ok(())
 }
 
 /// Prints the id on standard output alone, which scripts read; that the deployment is under way

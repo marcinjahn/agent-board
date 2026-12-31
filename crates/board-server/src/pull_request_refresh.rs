@@ -1,9 +1,9 @@
 //! Keeps the state and checks of the open pull requests on the board current, as GitHub's `gh`
 //! reads them, and closes the items of the finished ones. The same rounds read what the plans of
-//! the sessions' initiatives name.
+//! the sessions' initiatives name, and whether what waits in the deploy queue can be merged.
 //!
-//! Only sessions that run and have a hook set are looked after. The board's lock is held to list
-//! what to read and to write each answer to the items, never while `gh` runs.
+//! Of the sessions, only those that run and have a hook set are looked after. The board's lock is
+//! held to list what to read and to write each answer, never while `gh` runs.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use board_core::board::{Board, Fields, Item};
 use board_core::commit_address::CommitAddress;
+use board_core::delivery::Applied;
+use board_core::deploy_lines::pulls_to_read;
 use board_core::json::is_truthy;
 use board_core::pull_request::PullRequest;
 use futures_util::{StreamExt, stream};
@@ -25,6 +27,7 @@ use crate::handlers::events::DERIVED_STATE;
 use crate::handlers::initiative::named_directory;
 use crate::plan_answers::{Address, Needs};
 use crate::state::{AppState, Locked};
+use crate::typed_delivery;
 
 /// How the board keeps its pull requests current.
 #[derive(Debug, Clone)]
@@ -78,16 +81,24 @@ async fn refresh(
 ) -> Result<(), Error> {
     let Listed {
         pull_requests,
+        queued,
         directories,
     } = state.with_lock(list).await?;
     let needs = needs_of_plans(state, &directories);
+    let mut listed = pull_requests.clone();
+    listed.extend(
+        queued
+            .iter()
+            .filter(|pull_request| !pull_requests.contains(pull_request))
+            .cloned(),
+    );
     failing.keep_only(|address| match address {
-        Address::PullRequest(pull_request) if pull_requests.contains(pull_request) => true,
+        Address::PullRequest(pull_request) if listed.contains(pull_request) => true,
         _ => needs.addresses.contains(address),
     });
-    let due = state.plan_answers.begin_round(needs, &pull_requests);
-    let of_items = pull_requests.clone().into_iter().map(Address::PullRequest);
-    let mut readings = stream::iter(of_items.chain(due))
+    let due = state.plan_answers.begin_round(needs, &listed);
+    let listed = listed.into_iter().map(Address::PullRequest);
+    let mut readings = stream::iter(listed.chain(due))
         .map(|address| read(github, address))
         .buffer_unordered(READS_AT_ONCE);
     while let Some(read) = readings.next().await {
@@ -101,6 +112,12 @@ async fn refresh(
                 state
                     .plan_answers
                     .note_pull_request(&pull_request, reading.clone());
+                // A read that failed says nothing about whether it can be merged.
+                if let Some(reading) = &reading
+                    && queued.contains(&pull_request)
+                {
+                    note_ready(state, &pull_request, reading.is_ready()).await?;
+                }
                 if pull_requests.contains(&pull_request) {
                     state
                         .with_lock(move |locked| write(locked, &pull_request, reading.as_ref()))
@@ -114,6 +131,23 @@ async fn refresh(
         }
     }
     Ok(())
+}
+
+/// Notes for the deploy queue whether a pull request can be merged.
+async fn note_ready(
+    state: &Arc<AppState>,
+    pull_request: &PullRequest,
+    is_ready: bool,
+) -> Result<(), Error> {
+    let url = pull_request.url();
+    typed_delivery::start_for_hub_after(state, move |locked| {
+        let now = locked.at();
+        locked.update_deployments(|_, lines, _| {
+            lines.note_ready(&url, is_ready, now);
+            Applied::unchanged(())
+        })
+    })
+    .await
 }
 
 /// What `gh` said of an address, in the words of its kind.
@@ -140,6 +174,9 @@ async fn read(github: &Github, address: Address) -> Read {
 struct Listed {
     /// Those of the open items, each once.
     pull_requests: Vec<PullRequest>,
+    /// Those the deploy queue waits to see merged, whether or not the session that offered one
+    /// still runs.
+    queued: Vec<PullRequest>,
     /// The initiative directories the sessions name.
     directories: BTreeSet<String>,
 }
@@ -156,7 +193,15 @@ fn needs_of_plans(state: &AppState, directories: &BTreeSet<String>) -> Needs {
 }
 
 fn list(locked: &mut Locked<'_>) -> Result<Listed, Error> {
-    let mut listed = Listed::default();
+    let queued = locked
+        .with_deployments(|deployments| pulls_to_read(deployments.queue, deployments.readings));
+    let mut listed = Listed {
+        queued: queued
+            .iter()
+            .filter_map(|url| PullRequest::from_url(url))
+            .collect(),
+        ..Listed::default()
+    };
     for (_, board) in refreshed_boards(locked)? {
         if let Some(directory) = named_directory(&board) {
             listed.directories.insert(directory.to_owned());

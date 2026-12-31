@@ -128,7 +128,9 @@ impl DeployQueue {
     fn replace_hub(&mut self, sid: &str, at: Timestamp) -> Applied {
         self.end_called_off(at);
         for line in self.entries.iter_mut().flat_map(|entry| &mut entry.lines) {
-            line.hand_over();
+            if !line.is_confirmed() {
+                line.make_due(None);
+            }
         }
         let declaration = self.take_declaration(sid);
         self.hub = Some(AcceptedHub {

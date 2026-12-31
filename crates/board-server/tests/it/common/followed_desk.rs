@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use board_core::time::format_millis;
-use board_server::GithubSettings;
 use board_server::test_support::WallClockByHand;
+use board_server::{GithubSettings, PullRequestRefreshSettings};
 use jiff::{Timestamp, TimestampRound, Unit};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -55,6 +55,15 @@ impl FollowedDesk {
     }
 
     pub fn with_github(adjust: impl FnOnce(&mut GithubSettings)) -> Self {
+        Self::over(PullRequestRefreshSettings::default().pause, adjust)
+    }
+
+    /// One whose board asks `gh` about the state of pull requests again and again.
+    pub fn refreshing_often() -> Self {
+        Self::over(POLL, |_| {})
+    }
+
+    fn over(pause: Duration, adjust: impl FnOnce(&mut GithubSettings)) -> Self {
         capture_logs();
         let gh = Gh::new();
         let clock = WallClockByHand::new();
@@ -64,7 +73,7 @@ impl FollowedDesk {
             .smallest(Unit::Second)
             .mode(jiff::RoundMode::Trunc);
         Self {
-            desk: HubDesk::following(settings, &clock),
+            desk: HubDesk::following(settings, &clock, pause),
             began: clock.now().round(whole_seconds).expect("a time"),
             untold: untold(&gh),
             gh,
@@ -244,7 +253,7 @@ impl FollowedDesk {
     pub fn serve_next_runs(&self, workflow: u64, since: i64, runs: &[Value]) {
         let since = self.time(since);
         let address = format!(
-            "{REPOSITORY}/actions/workflows/{workflow}/runs?created=>={since}&per_page=20\
+            "{REPOSITORY}/actions/workflows/{workflow}/runs?created=>={since}&per_page=100\
              &exclude_pull_requests=true"
         );
         self.gh.serves(&address, &listed(runs));

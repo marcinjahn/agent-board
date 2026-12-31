@@ -4,31 +4,33 @@ use std::ops::RangeInclusive;
 use jiff::Timestamp;
 
 use super::DeployReadings;
-use super::facts::{Answer, JobFacts, Outcome, PullFacts, Read, Repository, Request, RunFacts};
+use super::facts::{
+    Answer, JobFacts, Outcome, PullFacts, Read, Repository, Request, RunFacts, RunList,
+};
 use super::reading::{EntryReading, PullReading};
 use crate::deploy_queue::{
     DeployQueue, DeployRequest, DeploysAnswer, DeploysSummary, Facts, HubFacts,
 };
 use crate::deployments::{RowState, RunReport, RunState};
 
-pub(super) const PULL: &str = "https://github.com/example-org/shop/pull/42";
-pub(super) const OTHER_PULL: &str = "https://github.com/example-org/depot/pull/7";
-pub(super) const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
-pub(super) const ID: &str = "deploy-example-org-shop-42";
-pub(super) const OTHER_ID: &str = "deploy-example-org-depot-7";
+pub(crate) const PULL: &str = "https://github.com/example-org/shop/pull/42";
+pub(crate) const OTHER_PULL: &str = "https://github.com/example-org/depot/pull/7";
+pub(crate) const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
+pub(crate) const ID: &str = "deploy-example-org-shop-42";
+pub(crate) const OTHER_ID: &str = "deploy-example-org-depot-7";
 
-pub(super) const MERGE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-pub(super) const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-pub(super) const OTHER: &str = "cccccccccccccccccccccccccccccccccccccccc";
+pub(crate) const MERGE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub(crate) const OTHER: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-pub(super) const BUILD: u64 = 10;
-pub(super) const DEPLOY: u64 = 20;
+pub(crate) const BUILD: u64 = 10;
+pub(crate) const DEPLOY: u64 = 20;
 
-pub(super) fn at(second: i64) -> Timestamp {
+pub(crate) fn at(second: i64) -> Timestamp {
     Timestamp::new(1_900_000_000 + second, 0).unwrap()
 }
 
-pub(super) fn repository() -> Repository {
+pub(crate) fn repository() -> Repository {
     Repository {
         owner: "example-org".to_owned(),
         name: "shop".to_owned(),
@@ -36,7 +38,7 @@ pub(super) fn repository() -> Repository {
 }
 
 /// A run that was created at the second of its id and changed last ten seconds after.
-pub(super) fn run(
+pub(crate) fn run(
     id: u64,
     workflow: u64,
     event: &str,
@@ -61,7 +63,7 @@ pub(super) fn run(
     }
 }
 
-pub(super) fn job(
+pub(crate) fn job(
     id: u64,
     name: &str,
     status: &str,
@@ -81,7 +83,7 @@ pub(super) fn job(
 }
 
 /// A pull request that was merged at the second.
-pub(super) fn pull(commit: &str, second: i64) -> PullFacts {
+pub(crate) fn pull(commit: &str, second: i64) -> PullFacts {
     PullFacts {
         is_open: false,
         merged_at: Some(at(second)),
@@ -100,18 +102,18 @@ pub(super) fn reading_of(number: u64) -> EntryReading {
     EntryReading::new(&queue_of(&url).entries()[0])
 }
 
-pub(super) fn queue_of(url: &str) -> DeployQueue {
+pub(crate) fn queue_of(url: &str) -> DeployQueue {
     let mut queue = DeployQueue::default();
     add(&mut queue, url, 0);
     queue
 }
 
 /// Adds an entry as the hub does and returns its id.
-pub(super) fn add(queue: &mut DeployQueue, url: &str, second: i64) -> String {
+pub(crate) fn add(queue: &mut DeployQueue, url: &str, second: i64) -> String {
     queue.add(url, None, at(second)).unwrap().value.id
 }
 
-pub(super) fn request(queue: &mut DeployQueue, url: &str, second: i64) {
+pub(crate) fn request(queue: &mut DeployQueue, url: &str, second: i64) {
     let request = DeployRequest {
         url: Some(url),
         ..DeployRequest::default()
@@ -124,7 +126,7 @@ pub(super) fn request(queue: &mut DeployQueue, url: &str, second: i64) {
     );
 }
 
-pub(super) fn set(queue: &mut DeployQueue, id: &str, state: RowState, second: i64) {
+pub(crate) fn set(queue: &mut DeployQueue, id: &str, state: RowState, second: i64) {
     assert!(
         queue
             .set_state(id, state, None, at(second))
@@ -134,7 +136,7 @@ pub(super) fn set(queue: &mut DeployQueue, id: &str, state: RowState, second: i6
 }
 
 /// Has the hub report a run of the shop.
-pub(super) fn hub_run(queue: &mut DeployQueue, id: &str, run: u64) {
+pub(crate) fn hub_run(queue: &mut DeployQueue, id: &str, run: u64) {
     let url = format!("https://github.com/example-org/shop/actions/runs/{run}");
     let report = RunReport {
         url: &url,
@@ -149,11 +151,11 @@ fn owners() -> BTreeSet<String> {
     BTreeSet::from(["example-org".to_owned()])
 }
 
-pub(super) fn answer(queue: &DeployQueue, second: i64) -> DeploysAnswer {
+pub(crate) fn answer(queue: &DeployQueue, second: i64) -> DeploysAnswer {
     queue.answer(&facts(&owners(), second))
 }
 
-pub(super) fn summary(queue: &DeployQueue, answer: &DeploysAnswer, second: i64) -> DeploysSummary {
+pub(crate) fn summary(queue: &DeployQueue, answer: &DeploysAnswer, second: i64) -> DeploysSummary {
     queue.summary_of(answer, &facts(&owners(), second)).unwrap()
 }
 
@@ -167,9 +169,17 @@ fn facts(owners: &BTreeSet<String>, second: i64) -> Facts<'_> {
     }
 }
 
+/// All the runs there are.
+pub(crate) fn runs_answer(runs: Vec<RunFacts>) -> Answer {
+    Answer::Runs(RunList {
+        runs,
+        is_whole: true,
+    })
+}
+
 /// What GitHub knows of the shop. Everything else is refused.
 #[derive(Clone, Default)]
-pub(super) struct GitHub {
+pub(crate) struct GitHub {
     pub pulls: Vec<(u64, PullFacts)>,
     pub runs: Vec<RunFacts>,
     pub jobs: Vec<(u64, Vec<JobFacts>)>,
@@ -177,6 +187,9 @@ pub(super) struct GitHub {
     /// The pairs of commits of which the second contains the first.
     pub contains: Vec<(String, String)>,
     pub refuses_comparisons: bool,
+    pub refuses_next_runs: bool,
+    /// Whether the runs of a workflow fill the page, so that there may be more.
+    pub has_more_next_runs: bool,
 }
 
 impl GitHub {
@@ -202,7 +215,7 @@ impl GitHub {
                 let (_, pull) = self.pulls.iter().find(|(known, _)| known == number)?;
                 Answer::Pull(pull.clone())
             }
-            Read::Runs { commit } => Answer::Runs(runs(&|run| run.commit == *commit)),
+            Read::Runs { commit } => runs_answer(runs(&|run| run.commit == *commit)),
             Read::Run { run } => {
                 Answer::Run(self.runs.iter().find(|known| known.id == *run)?.clone())
             }
@@ -212,9 +225,11 @@ impl GitHub {
             }
             Read::Gates { .. } => Answer::Gates(self.gates.clone()),
             Read::PastGates { .. } => Answer::PastGates(self.gates.clone()),
-            Read::NextRuns { workflow, since } => Answer::Runs(runs(&|run| {
-                run.workflow == *workflow && run.created_at >= *since
-            })),
+            Read::NextRuns { .. } if self.refuses_next_runs => return None,
+            Read::NextRuns { workflow, since } => Answer::Runs(RunList {
+                runs: runs(&|run| run.workflow == *workflow && run.created_at >= *since),
+                is_whole: !self.has_more_next_runs,
+            }),
             Read::Contains { .. } if self.refuses_comparisons => return None,
             Read::Contains { base, head } => {
                 Answer::Contains(self.contains.contains(&(base.clone(), head.clone())))
@@ -224,7 +239,7 @@ impl GitHub {
 }
 
 /// Follows the queue as the server does, with a round each second, and returns what was asked.
-pub(super) fn follow(
+pub(crate) fn follow(
     readings: &mut DeployReadings,
     queue: &DeployQueue,
     github: &GitHub,

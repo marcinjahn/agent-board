@@ -359,6 +359,7 @@ fn checked_note(note: Option<&str>, at: Timestamp) -> Result<Option<DeployNote>,
 
 #[cfg(test)]
 mod tests {
+    use super::super::ShownKind;
     use super::super::test_support::{
         ENDED, HUB, Hub, ID, OTHER_PULL, PULL, RUN, RUNNING, accept, at, owners, queue_with_hub,
         request, send_all,
@@ -592,7 +593,7 @@ mod tests {
         assert!(queue.set_note(ID, None, at(5)).unwrap().changed);
         let due = queue.due(&RUNNING);
         assert_eq!(due.len(), 1);
-        assert_eq!(due[0].kind, LineKind::Unfinished);
+        assert_eq!(due[0].kind, ShownKind::Press(LineKind::Unfinished));
     }
 
     #[test]

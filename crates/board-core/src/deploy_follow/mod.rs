@@ -5,8 +5,8 @@
 //!    to come back, [`DeployReadings::record`] takes each answer or failure, and
 //!    [`DeployReadings::settle`] draws the conclusions: which runs belong to an entry, what the next
 //!    deployment can expect and whether hub and GitHub contradict each other.
-//! 2. The readings only add to an answer of the queue. They change nothing the hub or the owner
-//!    wrote, and nothing that is decided from it.
+//! 2. The readings change nothing the hub or the owner wrote. What the hub is typed of them, and what
+//!    the owner is called for without a hub, is decided by [`deploy_lines`](crate::deploy_lines).
 //! 3. Nothing here reads a clock, a file or the network. The caller passes the time and saves the
 //!    readings when they changed.
 
@@ -19,7 +19,7 @@ mod schedule;
 mod standing;
 mod template;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod view;
 
 use std::collections::BTreeMap;
@@ -29,19 +29,19 @@ use serde::{Deserialize, Serialize};
 
 pub use self::facts::{
     Answer, Count, Failure, JobFacts, JobState, Outcome, PullFacts, Read, Repository, Request,
-    RunFacts, StepFacts,
+    RunFacts, RunList, StepFacts,
 };
 pub use self::file::FileError;
 pub use self::reading::{AttachedBy, PullState};
 pub use self::record::Why;
 pub use self::schedule::{DueRead, Round};
-pub use self::standing::{DerivedStanding, StandingKind};
+pub use self::standing::{DerivedStanding, StandingKind, StopKind};
 pub use self::view::{Followed, NotRead, PullView};
 
 use self::belonging::{Found, Subject, belonging, is_deploying_event};
 use self::reading::{EntryReading, RunKey, RunReading};
 use self::record::{Mark, Pause};
-use self::standing::{differs_since, standing};
+use self::standing::{differs_since, last_end, standing, stops};
 use self::template::RunTemplate;
 use crate::deploy_queue::{DeployQueue, Entry, EntryState};
 use crate::deployments::{RowState, RunState};
@@ -62,6 +62,15 @@ pub struct DeployReadings {
     /// When the reads of the last minute started, the oldest first.
     #[serde(skip)]
     starts: Vec<Timestamp>,
+}
+
+/// A run that does not go on by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    /// Its address.
+    pub run: String,
+    pub attempt: u64,
+    pub kind: StopKind,
 }
 
 /// An entry with the runs its address and its hub name.
@@ -112,6 +121,7 @@ impl DeployReadings {
         for reading in told.entries.values_mut() {
             reading.read_at = reading.read_at.map(|_| Timestamp::MIN);
             reading.looked_at = reading.looked_at.map(|_| Timestamp::MIN);
+            reading.looks.clear();
         }
         told.marks.retain(|mark| mark.failure.is_some());
         for mark in &mut told.marks {
@@ -126,10 +136,6 @@ impl DeployReadings {
 
     /// Begins to follow what is new in the queue or requested anew, and drops what left it.
     fn keep_up_with(&mut self, queue: &DeployQueue) {
-        let is_same_round = |reading: &EntryReading, entry: &Entry| {
-            // The file has milliseconds only.
-            reading.requested_at.as_millisecond() == entry.requested_at.as_millisecond()
-        };
         let mut begun_anew = Vec::new();
         self.entries.retain(|id, reading| {
             let Ok(entry) = queue.entry(id) else {
@@ -302,6 +308,54 @@ impl DeployReadings {
     fn standing_of(&self, reading: &EntryReading, is_finished: bool) -> Option<DerivedStanding> {
         standing(reading, &self.runs_of(reading), is_finished)
     }
+
+    /// What was read of the entry since it was requested last.
+    fn reading_of(&self, entry: &Entry) -> Option<&EntryReading> {
+        self.entries
+            .get(&entry.id)
+            .filter(|reading| is_same_round(reading, entry))
+    }
+
+    /// Whether the entry's pull request is known not to be open any more.
+    #[must_use]
+    pub fn has_left_review(&self, entry: &Entry) -> bool {
+        self.reading_of(entry)
+            .and_then(|reading| reading.pull.as_ref())
+            .is_some_and(|pull| pull.state != PullState::Open)
+    }
+
+    /// The runs the entry's deployment stands still at, the first that was found first.
+    #[must_use]
+    pub fn stops_of(&self, entry: &Entry) -> Vec<Stop> {
+        let Some(reading) = self.reading_of(entry) else {
+            return Vec::new();
+        };
+        stops(reading, &self.runs_of(reading))
+            .into_iter()
+            .map(|(run, kind)| Stop {
+                run: run.key.url(),
+                attempt: run.attempt,
+                kind,
+            })
+            .collect()
+    }
+
+    /// Whether the entry's deployment is done and no reading can take that back. It can be so some
+    /// time after done is shown.
+    #[must_use]
+    pub fn is_settled(&self, entry: &Entry) -> bool {
+        self.reading_of(entry).is_some_and(|reading| {
+            self.standing_of(reading, false)
+                .is_some_and(|standing| standing.kind == StandingKind::Done)
+                && reading.is_settled(last_end(self.runs_of(reading).into_iter().flatten()))
+        })
+    }
+}
+
+/// Whether the reading was begun for the entry's last request.
+fn is_same_round(reading: &EntryReading, entry: &Entry) -> bool {
+    // The file has milliseconds only.
+    reading.requested_at.as_millisecond() == entry.requested_at.as_millisecond()
 }
 
 fn take_found(reading: &mut EntryReading, found: Found, templates: &[RunTemplate], now: Timestamp) {

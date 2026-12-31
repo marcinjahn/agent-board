@@ -9,6 +9,7 @@ Usage: agent-board deployment hub [OPTIONS]
 Options:
       --session <SID>  Another session than the one this runs in
       --notes          You read deploy notes, so requests with one may come
+      --lines          GitHub news of the entries may be typed to you
       --none           Take the declaration back
   -h, --help           Print this help
 ----

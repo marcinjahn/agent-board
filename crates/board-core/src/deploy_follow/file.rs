@@ -189,6 +189,9 @@ mod tests {
         };
         readings.record(&request, slowed, Some(count), at(301));
         readings.starts.clear();
+        for entry in readings.entries.values_mut() {
+            entry.looks.clear();
+        }
         assert_ne!(readings.templates, []);
         readings
     }

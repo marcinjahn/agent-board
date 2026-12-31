@@ -4,6 +4,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
+use board_core::delivery::Applied;
 use board_core::deploy_follow::{DeployReadings, DueRead, Outcome, Request};
 use board_core::deploy_queue::DeployQueue;
 use futures_util::{StreamExt, stream};
@@ -14,6 +15,7 @@ use super::reads::{Told, read};
 use crate::error::{Error, chain};
 use crate::github::{Cause, Github, GithubSettings, READS_AT_ONCE, Tag};
 use crate::state::AppState;
+use crate::typed_delivery;
 
 /// The longest sleep between two looks at the clock, which goes on while the machine is suspended,
 /// unlike a sleep.
@@ -163,12 +165,11 @@ impl Follower {
 
     /// Serves the readings, and writes them when they say something new.
     async fn keep(&mut self) -> Result<(), Error> {
-        let following = &self.app.deploy_follow;
-        if *following.readings() == self.readings {
+        if *self.app.deploy_follow.readings() == self.readings {
             return Ok(());
         }
         let readings = Arc::new(self.readings.clone());
-        following.kept.put(Arc::clone(&readings));
+        self.serve(Arc::clone(&readings)).await?;
         if readings.says_the_same_as(&self.saved) {
             return Ok(());
         }
@@ -189,6 +190,16 @@ impl Follower {
             }
         }
         Ok(())
+    }
+
+    /// Serves `readings`, lets the lines catch up with them under the same lock, so no answer sees
+    /// one without the other, and types the hub what became due by them.
+    async fn serve(&self, readings: Arc<DeployReadings>) -> Result<(), Error> {
+        typed_delivery::start_for_hub_after(&self.app, move |locked| {
+            locked.app().deploy_follow.kept.put(readings);
+            locked.update_deployments(|_, _, _| Applied::unchanged(()))
+        })
+        .await
     }
 
     async fn sleep_until(&self, next: Option<Timestamp>) {

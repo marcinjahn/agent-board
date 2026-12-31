@@ -141,6 +141,7 @@ export default {
     "canStart": false,
     "location": "host",
     "needing": 0,
+    "notes": true,
     "sid": "hub",
     "since": "2026-03-02T10:00:00.000Z",
     "state": "running",

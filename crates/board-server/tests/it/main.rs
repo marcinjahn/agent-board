@@ -6,6 +6,7 @@ mod cleanup;
 mod common;
 mod deploy;
 mod deploy_follow;
+mod deploy_lines;
 mod deployments;
 mod deploys;
 mod github;

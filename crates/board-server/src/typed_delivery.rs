@@ -17,7 +17,7 @@ use std::time::Duration;
 use board_core::board::{Board, Input};
 use board_core::delivery::Applied;
 use board_core::delivery_mark::mark;
-use board_core::deploy_queue::DueLine;
+use board_core::deploy_queue::{DueLine, ShownKind};
 use board_core::pause;
 use board_core::store::{LoadError, StoreError};
 use board_core::time::epoch_seconds;
@@ -75,6 +75,25 @@ pub(crate) fn start(app: &Arc<AppState>, sid: &Id) {
     };
     app.typed_deliveries
         .start(sid, |place| run.deliver_all(place));
+}
+
+/// Makes a change nobody asked for and, if it changed anything of the deployments, gives the hub at
+/// once what became due by it.
+pub(crate) async fn start_for_hub_after(
+    app: &Arc<AppState>,
+    change: impl FnOnce(&mut Locked<'_>) -> bool + Send + 'static,
+) -> Result<(), Error> {
+    let hub = app
+        .with_lock(move |locked| {
+            let is_changed = change(locked);
+            let hub = locked.deploy_queue().hub().filter(|_| is_changed);
+            Ok(hub.and_then(|hub| Id::parse(&hub.sid)))
+        })
+        .await?;
+    if let Some(hub) = hub {
+        start(app, &hub);
+    }
+    Ok(())
 }
 
 /// Settles the pauses and starts what was due when the server started, without waiting for the
@@ -462,8 +481,11 @@ fn record_line_sent(
         reference
     };
     let at = locked.at();
-    let is_sent = locked.change_queue(|queue| {
-        let sent = queue.record_sent(line, reference, at);
+    let is_sent = locked.change_deployments(|queue, lines, readings| {
+        let sent = match line.kind {
+            ShownKind::Press(_) => queue.record_sent(line, reference, at),
+            ShownKind::Reading(_) => lines.record_sent(queue, readings, line, reference, at),
+        };
         Ok(Applied {
             value: sent.changed,
             changed: sent.changed,
@@ -549,7 +571,12 @@ fn record_line_failed(
     line: &DueLine,
     reference: i64,
 ) -> Result<(), Error> {
-    locked.change_queue(|queue| Ok(queue.record_failed(line, sid.as_str(), reference)))
+    locked.change_deployments(|queue, lines, _| {
+        Ok(match line.kind {
+            ShownKind::Press(_) => queue.record_failed(line, sid.as_str(), reference),
+            ShownKind::Reading(_) => lines.record_failed(line, sid.as_str(), reference),
+        })
+    })
 }
 
 /// Sends the message and waits until the session host closes the connection, so that nothing

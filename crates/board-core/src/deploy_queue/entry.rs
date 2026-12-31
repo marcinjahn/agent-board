@@ -248,7 +248,7 @@ impl Entry {
 
     /// Whether the hub is told, or about to be told, to end the deployment, and has neither done so
     /// nor called for the owner again since.
-    pub(super) fn is_called_off(&self) -> bool {
+    pub(crate) fn is_called_off(&self) -> bool {
         let calls_again = matches!(
             self.state,
             EntryState::Taken(RowState::Failed | RowState::NeedsYou)

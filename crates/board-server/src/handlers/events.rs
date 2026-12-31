@@ -217,7 +217,13 @@ fn take_in(
     }
     locked.record(paused.events);
     if !event.marks.is_empty() && locked.deploy_queue().is_hub(sid.as_str()) {
-        locked.update_queue(|queue| queue.confirm_by_marks(&event.marks));
+        locked.update_deployments(|queue, lines, _| {
+            let mut confirmed = queue.confirm_by_marks(&event.marks);
+            let of_readings = lines.confirm_by_marks(&event.marks);
+            confirmed.changed |= of_readings.changed;
+            confirmed.events.extend(of_readings.events);
+            confirmed
+        });
     }
     Ok(Applying {
         result: EventResult::Taken,

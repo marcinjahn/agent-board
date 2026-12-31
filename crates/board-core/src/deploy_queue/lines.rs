@@ -1,27 +1,20 @@
-//! The lines that tell the accepted hub of the owner's presses, and how far each got.
-//!
-//! 1. A send is recorded before its first byte is written, so a line is not typed twice whatever
-//!    stops in between. One that failed or stays unconfirmed is typed again only when the owner
-//!    asks for it or another hub is accepted.
-//! 2. The number in a line's mark comes from the caller, who takes it from the numbering of the
-//!    hub's board, so that a line and an input of the board never have one mark.
-//! 3. A line says fixed words, the parsed address and the id. That there is a note is said, and
-//!    never what it says.
+//! The lines that tell the accepted hub of the owner's presses, and the form of every line that is
+//! typed into it.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::DeployQueue;
 use super::entry::Entry;
 use super::facts::{HubFacts, Standing};
 use super::hub::AcceptedHub;
 use super::refusal::QueueRefusal;
-use crate::delivery::{Applied, reference};
+use crate::delivery::Applied;
 use crate::delivery_mark::mark;
-use crate::events::{PendingEvent, PendingEvents};
-use crate::time;
-use crate::typed_delivery::{CONFIRMED_WITHIN, DEPLOY_REQUESTED, TypedState, deployment_text};
+use crate::deploy_lines::{Event, ReadingKind};
+use crate::events::PendingEvents;
+use crate::hub_message::HubMessage;
+use crate::typed_delivery::{DEPLOY_REQUESTED, deployment_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,130 +27,15 @@ pub enum LineKind {
     Unfinished,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Progress {
-    Due,
-    Sent,
-    Failed,
-    Confirmed,
-}
+/// A message that tells the hub of a press.
+pub type Line = HubMessage<LineKind>;
 
-/// A message for the hub.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Line {
-    pub kind: LineKind,
-    /// When the press was made that it tells of.
-    #[serde(with = "time::millis")]
-    pub at: Timestamp,
-    /// The number in its mark, once it was typed.
-    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
-    pub reference: Option<i64>,
-    /// The session it was typed into, whose id is the other part of the mark.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) sid: Option<String>,
-    #[serde(
-        default,
-        with = "time::optional_millis",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(super) sent_at: Option<Timestamp>,
-    pub(super) progress: Progress,
-}
-
-impl Line {
-    pub(super) const fn due(kind: LineKind, at: Timestamp) -> Self {
-        Self {
-            kind,
-            at,
-            reference: None,
-            sid: None,
-            sent_at: None,
-            progress: Progress::Due,
-        }
-    }
-
-    pub(super) fn is_due(&self) -> bool {
-        self.progress == Progress::Due
-    }
-
-    pub(super) fn is_confirmed(&self) -> bool {
-        self.progress == Progress::Confirmed
-    }
-
-    /// How far it got at `now`, or `None` while it is due.
-    pub(super) fn typed_state(&self, now: Timestamp) -> Option<TypedState> {
-        let is_on_its_way = |sent: Timestamp| {
-            now.duration_since(sent).as_secs_f64() < CONFIRMED_WITHIN.as_secs_f64()
-        };
-        match self.progress {
-            Progress::Due => None,
-            Progress::Sent if self.sent_at.is_some_and(is_on_its_way) => Some(TypedState::Sending),
-            Progress::Sent => Some(TypedState::Unconfirmed),
-            Progress::Failed => Some(TypedState::Failed),
-            Progress::Confirmed => Some(TypedState::Delivered),
-        }
-    }
-
-    /// Whether it was typed and no sign of it came back in time.
-    pub(super) fn is_unconfirmed(&self, now: Timestamp) -> bool {
-        matches!(
-            self.typed_state(now),
-            Some(TypedState::Failed | TypedState::Unconfirmed)
-        )
-    }
-
-    pub(super) fn confirm(&mut self) {
-        self.progress = Progress::Confirmed;
-    }
-
-    /// Makes it due for the session `sid`. It keeps its mark in the session it was typed into,
-    /// where the mark can still come back.
-    fn make_due(&mut self, sid: Option<&str>) {
-        self.progress = Progress::Due;
-        self.sent_at = None;
-        if sid.is_none() || self.sid.as_deref() != sid {
-            self.sid = None;
-            self.reference = None;
-        }
-    }
-
-    /// Makes it due for a hub that replaces the one it was typed into, unless that one had it.
-    pub(super) fn hand_over(&mut self) {
-        if !self.is_confirmed() {
-            self.make_due(None);
-        }
-    }
-
-    fn is_typed_as(&self, sid: &str, reference: i64) -> bool {
-        self.progress == Progress::Sent
-            && self.reference == Some(reference)
-            && self.sid.as_deref() == Some(sid)
-    }
-
-    fn is_marked_by(&self, marks: &[String]) -> bool {
-        !self.is_confirmed()
-            && self
-                .sid
-                .as_deref()
-                .zip(self.reference)
-                .is_some_and(|(sid, reference)| marks.contains(&mark(sid, reference)))
-    }
-
-    pub(super) fn event(&self, name: &'static str, entry: Option<&str>) -> PendingEvent {
-        PendingEvent::new(
-            name,
-            [
-                (
-                    "session",
-                    self.sid.as_deref().map_or(Value::Null, Value::from),
-                ),
-                ("item", entry.map_or(Value::Null, Value::from)),
-                ("ref", reference(self.reference)),
-            ],
-        )
-    }
+/// What a line tells of: a press of the owner or what was read from GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ShownKind {
+    Press(LineKind),
+    Reading(ReadingKind),
 }
 
 /// A line that is to be typed into the accepted hub.
@@ -165,9 +43,13 @@ impl Line {
 pub struct DueLine {
     /// The entry it is about, if it is about one.
     pub entry: Option<String>,
-    pub kind: LineKind,
+    pub kind: ShownKind,
     /// The number it was typed under before, which it is typed under again.
     pub reference: Option<i64>,
+    /// When that happened which it tells of.
+    pub(crate) at: Timestamp,
+    /// Which of the readings' events it tells of, `None` for a line about a press.
+    pub(crate) event: Option<Event>,
     text: String,
 }
 
@@ -187,11 +69,27 @@ impl DueLine {
         };
         Self {
             entry: Some(entry.id.clone()),
-            kind: line.kind,
-            reference: line
-                .reference
-                .filter(|_| line.sid.as_deref() == Some(hub.sid.as_str())),
+            kind: ShownKind::Press(line.kind),
+            reference: line.reference_in(&hub.sid),
+            at: line.at,
+            event: None,
             text: deployment_text(what, &entry.url, &entry.id),
+        }
+    }
+
+    pub(crate) fn of_reading(
+        entry: &Entry,
+        line: &HubMessage<Event>,
+        hub_sid: &str,
+        text: String,
+    ) -> Self {
+        Self {
+            entry: Some(entry.id.clone()),
+            kind: ShownKind::Reading(line.kind.kind()),
+            reference: line.reference_in(hub_sid),
+            at: line.at,
+            event: Some(line.kind.clone()),
+            text,
         }
     }
 
@@ -244,10 +142,10 @@ impl DeployQueue {
         let left = self.left_unfinished();
         (left > 0).then(|| DueLine {
             entry: None,
-            kind: LineKind::Unfinished,
-            reference: line
-                .reference
-                .filter(|_| line.sid.as_deref() == Some(hub.sid.as_str())),
+            kind: ShownKind::Press(LineKind::Unfinished),
+            reference: line.reference_in(&hub.sid),
+            at: line.at,
+            event: None,
             text: format!("Board: deployments left unfinished: {left}"),
         })
     }
@@ -269,12 +167,11 @@ impl DeployQueue {
         if !self.due_once_running().contains(line) {
             return Applied::unchanged(());
         }
-        let sid = self.hub.as_ref().map(|hub| hub.sid.clone());
+        let Some(sid) = self.hub.as_ref().map(|hub| hub.sid.clone()) else {
+            return Applied::unchanged(());
+        };
         self.change_line(line, "typed_sent", Line::is_due, |sent| {
-            sent.progress = Progress::Sent;
-            sent.reference = Some(reference);
-            sent.sid = sid;
-            sent.sent_at = Some(at);
+            sent.send(&sid, reference, at);
         })
     }
 
@@ -286,7 +183,7 @@ impl DeployQueue {
             line,
             "typed_failed",
             |known| known.is_typed_as(sid, reference),
-            |failed| failed.progress = Progress::Failed,
+            Line::fail,
         )
     }
 
@@ -299,7 +196,9 @@ impl DeployQueue {
         change: impl FnOnce(&mut Line),
     ) -> Applied {
         let found = self.all_lines_mut().find(|(entry, known)| {
-            entry.as_deref() == line.entry.as_deref() && known.kind == line.kind && is_it(known)
+            entry.as_deref() == line.entry.as_deref()
+                && ShownKind::Press(known.kind) == line.kind
+                && is_it(known)
         });
         let Some((entry, known)) = found else {
             return Applied::unchanged(());
@@ -384,7 +283,14 @@ mod tests {
     use crate::deployments::RowState;
 
     fn kinds(queue: &DeployQueue) -> Vec<LineKind> {
-        queue.due(&RUNNING).iter().map(|line| line.kind).collect()
+        queue
+            .due(&RUNNING)
+            .iter()
+            .filter_map(|line| match line.kind {
+                ShownKind::Press(kind) => Some(kind),
+                ShownKind::Reading(_) => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -537,7 +443,7 @@ mod tests {
             due[0].message("fresh", 8),
             format!("Board: deployments left unfinished: 1 {}", mark("fresh", 8))
         );
-        assert_eq!(due[1].kind, LineKind::Requested);
+        assert_eq!(due[1].kind, ShownKind::Press(LineKind::Requested));
         assert_eq!(due.len(), 2);
         assert!(queue.record_sent(&due[0], 8, at(6)).changed);
         assert!(queue.confirm_by_marks(&[mark("fresh", 8)]).changed);
@@ -561,7 +467,8 @@ mod tests {
         accept(&mut queue, "other", Hub::ReadsNotes, at(2));
         let due = queue.due(&RUNNING);
         assert_eq!(due.len(), 1);
-        assert_eq!((due[0].kind, due[0].reference), (LineKind::Requested, None));
+        let requested = ShownKind::Press(LineKind::Requested);
+        assert_eq!((due[0].kind, due[0].reference), (requested, None));
         assert!(!queue.confirm_by_marks(&[mark(HUB, 1)]).changed);
     }
 

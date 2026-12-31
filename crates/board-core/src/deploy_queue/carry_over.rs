@@ -6,11 +6,12 @@ use serde_json::Value;
 use super::DeployQueue;
 use super::entry::{Entry, EntryState, Requester, is_id_of};
 use super::hub::AcceptedHub;
-use super::lines::{Line, LineKind, Progress};
+use super::lines::{Line, LineKind};
 use crate::board::{Board, Fields, Item, TypedRecord};
 use crate::deployments::{
     Address, FoundRow, RowState, all_rows, is_finished, newest_row_of, stored_runs,
 };
+use crate::hub_message::Progress;
 use crate::time;
 
 impl DeployQueue {

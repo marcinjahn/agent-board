@@ -33,7 +33,7 @@ const REVIEWS: &str = "actions/runs/9001/approvals";
 const RUNS_OF_COMMIT: &str = "actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567\
     &per_page=100&exclude_pull_requests=true";
 const RUNS_OF_WORKFLOW: &str = "actions/workflows/7/runs?created=>=2025-12-15T06:00:00Z\
-    &per_page=20&exclude_pull_requests=true";
+    &per_page=100&exclude_pull_requests=true";
 const COMPARISON: &str = "compare/0123456789abcdef0123456789abcdef01234567\
     ...89abcdef0123456789abcdef0123456789abcdef?per_page=1";
 

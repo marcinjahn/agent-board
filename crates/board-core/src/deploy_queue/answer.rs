@@ -4,17 +4,19 @@ use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use super::DeployQueue;
 use super::entry::{DeployNote, Entry, EntryState, Hold, Question, Requester, Signal};
 use super::facts::{Facts, HubFacts, Offer, ShownSession, Standing};
-use super::lines::{Line, LineKind};
+use super::lines::{Line, ShownKind};
 use super::refusal::{KEYLESS, QueueRefusal};
 use crate::deploy::{DEPLOY_OVER, taken_pull};
 use crate::deploy_follow::Followed;
+use crate::deploy_lines::ReadingKind;
 use crate::deployments::{Address, RowState, RunState, run_state};
+use crate::hub_message::HubMessage;
 use crate::pull_request::PullRequest;
 use crate::time;
 use crate::typed_delivery::TypedState;
@@ -59,6 +61,12 @@ pub struct HubView {
         skip_serializing_if = "Option::is_none"
     )]
     pub since: Option<Timestamp>,
+    /// Whether the accepted hub reads deploy notes. Said only when it does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notes: bool,
+    /// Whether the accepted hub is typed what is read of the deployments. Said only when it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lines: bool,
     /// How many entries need a hub while none lives.
     pub needing: usize,
     /// Whether the owner is offered to start a hub.
@@ -90,12 +98,39 @@ pub enum LineState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LineView {
-    pub kind: LineKind,
+    pub kind: ShownKind,
     pub state: LineState,
     #[serde(with = "time::millis")]
     pub at: Timestamp,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<i64>,
+    /// The address of the run it is about, if it is about one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// What a reading asks of the owner while there is no hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Need {
+    pub kind: ReadingKind,
+    /// Since when, which tells one such event from the next.
+    pub since: Timestamp,
+}
+
+/// The page is told the kind only.
+impl Serialize for Need {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.kind.need())
+    }
+}
+
+/// What the lines about readings add to an entry.
+#[derive(Debug, Default)]
+pub(crate) struct Heard {
+    pub(crate) lines: Vec<LineView>,
+    pub(crate) need: Option<Need>,
+    /// Whether a line that "Send again" repeats is among them.
+    pub(crate) is_lost: bool,
 }
 
 /// The heading an entry is shown under.
@@ -165,6 +200,9 @@ pub struct EntryView {
     pub section: Section,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits: Option<Waits>,
+    /// Why it needs a hub, if a reading says why. Only with [`Waits::NeedsHub`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Need>,
     pub can: Vec<Action>,
     /// What was read of it from GitHub. The queue itself knows nothing of that.
     #[serde(flatten)]
@@ -224,11 +262,22 @@ pub enum PullDeploy {
 impl DeployQueue {
     #[must_use]
     pub fn answer(&self, facts: &Facts<'_>) -> DeploysAnswer {
-        let hub = self.hub_view(facts);
+        self.answer_hearing(facts, false, &|_| Heard::default())
+    }
+
+    /// The [`answer`](Self::answer) with what the lines about readings add. `takes_lines` is
+    /// whether the accepted hub is typed them.
+    pub(crate) fn answer_hearing(
+        &self,
+        facts: &Facts<'_>,
+        takes_lines: bool,
+        hears: &dyn Fn(&Entry) -> Heard,
+    ) -> DeploysAnswer {
+        let hub = self.hub_view_hearing(facts, takes_lines, hears);
         let entries: Vec<EntryView> = self
             .in_order()
             .into_iter()
-            .map(|entry| self.entry_view(entry, facts))
+            .map(|entry| self.view_hearing(entry, facts, hears(entry)))
             .collect();
         let offers: Vec<Offer> = facts
             .offers
@@ -259,7 +308,7 @@ impl DeployQueue {
         if answer.entries.is_empty() && answer.offers.is_empty() && facts.hub.declared.is_none() {
             return None;
         }
-        let calls = self.calls(facts);
+        let calls = self.calls(answer, facts);
         Some(DeploysSummary {
             stamp: answer.stamp.clone(),
             waiting: calls.len(),
@@ -279,12 +328,22 @@ impl DeployQueue {
     ///
     /// Returns [`QueueRefusal`] when there is no such entry.
     pub fn view(&self, id: &str, facts: &Facts<'_>) -> Result<EntryView, QueueRefusal> {
-        self.entry(id).map(|entry| self.entry_view(entry, facts))
+        self.entry(id)
+            .map(|entry| self.view_hearing(entry, facts, Heard::default()))
     }
 
     /// The hub as the [`answer`](Self::answer) has it.
     #[must_use]
     pub fn hub_view(&self, facts: &Facts<'_>) -> HubView {
+        self.hub_view_hearing(facts, false, &|_| Heard::default())
+    }
+
+    pub(crate) fn hub_view_hearing(
+        &self,
+        facts: &Facts<'_>,
+        takes_lines: bool,
+        hears: &dyn Fn(&Entry) -> Heard,
+    ) -> HubView {
         let hub = &facts.hub;
         let (state, problem) = self.hub_state(hub);
         let (sid, shown, since) = match state {
@@ -308,18 +367,28 @@ impl DeployQueue {
             }
             _ => (None, ShownSession::default(), None),
         };
+        let accepted = self
+            .hub
+            .as_ref()
+            .filter(|_| matches!(state, HubState::Running | HubState::Paused))
+            .filter(|accepted| accepted.declared);
         HubView {
             state,
             sid: sid.map(str::to_owned),
             title: shown.title.map(str::to_owned),
             location: shown.location.map(str::to_owned),
             since,
+            notes: accepted.is_some_and(|accepted| accepted.reads_notes),
+            lines: takes_lines && accepted.is_some(),
             needing: if self.has_living_hub(hub) {
                 0
             } else {
                 self.entries
                     .iter()
-                    .filter(|entry| entry.needs_hands())
+                    .filter(|entry| {
+                        entry.needs_hands()
+                            || (!entry.state.is_finished() && hears(entry).need.is_some())
+                    })
                     .count()
             },
             can_start: hub.may_start(),
@@ -355,8 +424,8 @@ impl DeployQueue {
         }
     }
 
-    fn entry_view(&self, entry: &Entry, facts: &Facts<'_>) -> EntryView {
-        let waits = self.waits(entry, &facts.hub);
+    pub(crate) fn view_hearing(&self, entry: &Entry, facts: &Facts<'_>, heard: Heard) -> EntryView {
+        let waits = self.waits(entry, &facts.hub, heard.need);
         let section = if entry.state.is_finished() {
             Section::Deployed
         } else if waits.is_some() {
@@ -364,6 +433,14 @@ impl DeployQueue {
         } else {
             Section::UnderWay
         };
+        let can = self.can(entry, facts, heard.is_lost);
+        let mut lines: Vec<LineView> = entry
+            .lines
+            .iter()
+            .map(|line| line.view(ShownKind::Press(line.kind), None, facts.now))
+            .chain(heard.lines)
+            .collect();
+        lines.sort_by_key(|line| line.at);
         EntryView {
             id: entry.id.clone(),
             url: entry.url.clone(),
@@ -383,19 +460,16 @@ impl DeployQueue {
             runs: entry.runs.clone(),
             hub_note: entry.hub_note.clone(),
             question: entry.question.clone(),
-            lines: entry
-                .lines
-                .iter()
-                .map(|line| line.view(facts.now))
-                .collect(),
+            lines,
             section,
             waits,
-            can: self.can(entry, facts),
+            needs: heard.need.filter(|_| waits == Some(Waits::NeedsHub)),
+            can,
             followed: None,
         }
     }
 
-    fn waits(&self, entry: &Entry, hub: &HubFacts<'_>) -> Option<Waits> {
+    fn waits(&self, entry: &Entry, hub: &HubFacts<'_>, need: Option<Need>) -> Option<Waits> {
         const FAILED: EntryState = EntryState::Taken(RowState::Failed);
         const NEEDS_YOU: EntryState = EntryState::Taken(RowState::NeedsYou);
         let lives = self.has_living_hub(hub);
@@ -409,17 +483,17 @@ impl DeployQueue {
             Some(Waits::NoteUnread)
         } else if entry.state == NEEDS_YOU {
             Some(Waits::Asks)
-        } else if !lives && !hub.is_coming() && entry.needs_hands() {
+        } else if !lives && !hub.is_coming() && (entry.needs_hands() || need.is_some()) {
             Some(Waits::NeedsHub)
         } else {
             None
         }
     }
 
-    fn can(&self, entry: &Entry, facts: &Facts<'_>) -> Vec<Action> {
+    fn can(&self, entry: &Entry, facts: &Facts<'_>, lost_reading: bool) -> Vec<Action> {
         let lives = self.has_living_hub(&facts.hub);
+        let is_lost = lost_reading || entry.has_unconfirmed(facts.now);
         if lives && entry.is_called_off() {
-            let is_lost = entry.has_unconfirmed(facts.now);
             return is_lost.then_some(Action::Resend).into_iter().collect();
         }
         let is_open = !entry.state.is_finished();
@@ -434,7 +508,7 @@ impl DeployQueue {
             ),
             (Action::GiveUp, is_failed),
             (Action::DeployAgain, is_takeable && may_be_requested(entry)),
-            (Action::Resend, is_open && entry.has_unconfirmed(facts.now)),
+            (Action::Resend, is_open && is_lost),
         ]
         .into_iter()
         .filter_map(|(action, is_possible)| is_possible.then_some(action))
@@ -443,7 +517,7 @@ impl DeployQueue {
 
     /// What the owner is called for. An entry whose question is an open item is not among it: that
     /// item calls on the board of its session.
-    fn calls(&self, facts: &Facts<'_>) -> Vec<Call> {
+    fn calls(&self, answer: &DeploysAnswer, facts: &Facts<'_>) -> Vec<Call> {
         let accept = facts.hub.declared.map(|session| Call {
             key: format!("accept:{}", session.sid),
             kind: CallKind::Accept,
@@ -451,16 +525,17 @@ impl DeployQueue {
             repo: None,
             number: None,
         });
-        let entries = self.in_order().into_iter().filter_map(|entry| {
-            let is_asked_elsewhere = entry
+        let entries = answer.entries.iter().filter_map(|view| {
+            let is_asked_elsewhere = view
                 .question
                 .as_ref()
                 .is_some_and(|question| facts.open_questions.contains(question));
-            let waits = self
-                .waits(entry, &facts.hub)
+            let waits = view
+                .waits
                 .filter(|waits| *waits != Waits::Asks || !is_asked_elsewhere)?;
+            let entry = self.entry(&view.id).ok()?;
             Some(Call {
-                key: self.call_key(entry, waits),
+                key: self.call_key(entry, waits, view.needs),
                 kind: CallKind::Entry(waits),
                 id: Some(entry.id.clone()),
                 repo: Some(entry.repo.clone()),
@@ -470,7 +545,7 @@ impl DeployQueue {
         accept.into_iter().chain(entries).collect()
     }
 
-    fn call_key(&self, entry: &Entry, waits: Waits) -> String {
+    fn call_key(&self, entry: &Entry, waits: Waits, need: Option<Need>) -> String {
         let hub = self.last_hub.as_deref().unwrap_or_default();
         let id = &entry.id;
         let since = entry.state_since.as_millisecond();
@@ -485,10 +560,16 @@ impl DeployQueue {
             Waits::Failed => format!("failed:{id}:{since}"),
             Waits::Asks => format!("asks:{id}:{since}"),
             Waits::NeedsHub => {
-                format!(
-                    "needs_hub:{id}:{}:{hub}",
-                    entry.requested_at.as_millisecond()
-                )
+                let requested = entry.requested_at.as_millisecond();
+                match need {
+                    // One call for each event.
+                    Some(Need { kind, since }) => format!(
+                        "needs_hub:{id}:{requested}:{}:{}",
+                        kind.need(),
+                        since.as_millisecond()
+                    ),
+                    None => format!("needs_hub:{id}:{requested}:{hub}"),
+                }
             }
             Waits::NoteUnread => {
                 let noted = entry
@@ -567,10 +648,11 @@ impl Entry {
     }
 }
 
-impl Line {
-    fn view(&self, now: Timestamp) -> LineView {
+impl<K> HubMessage<K> {
+    pub(crate) fn view(&self, kind: ShownKind, url: Option<String>, now: Timestamp) -> LineView {
         LineView {
-            kind: self.kind,
+            kind,
+            url,
             state: match self.typed_state(now) {
                 None => LineState::Due,
                 Some(TypedState::Sending) => LineState::Sent,
@@ -707,6 +789,7 @@ mod tests {
                     "title": "Deploy hub",
                     "location": "cage",
                     "since": time(0),
+                    "notes": true,
                     "needing": 0,
                     "canStart": false,
                 },

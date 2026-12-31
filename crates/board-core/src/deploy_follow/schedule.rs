@@ -7,8 +7,9 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::facts::{Read, Request};
-use super::reading::{EntryReading, RunKey, RunReading};
+use super::reading::{EntryReading, Merge, RunKey, RunReading};
 use super::record::Why;
+use super::standing::last_end;
 use super::{DeployReadings, StandingKind};
 use crate::deploy_queue::DeployQueue;
 use crate::deployments::RunState;
@@ -35,6 +36,10 @@ const STOP_UNDER: u64 = 500;
 /// How long the runs of an entry the hub finished are still read. The hub can be faster than the
 /// reads of their last jobs.
 const CLOSING_FOR: SignedDuration = SignedDuration::from_mins(5);
+
+/// The pace of the reads that a deployment which shows done still needs. GitHub may never answer
+/// them.
+const SETTLING: SignedDuration = SignedDuration::from_mins(5);
 
 /// How long the time of a read is kept that is not wanted any more, in case it is wanted again.
 const MARK_KEPT_FOR: SignedDuration = SignedDuration::from_mins(10);
@@ -207,7 +212,9 @@ impl DeployReadings {
             let is_done = self
                 .standing_of(reading, false)
                 .is_some_and(|standing| standing.kind == StandingKind::Done);
-            if !is_done {
+            if is_done {
+                want_to_settle(reading, &self.runs_of(reading), &mut wishes);
+            } else {
                 want_for_entry(reading, now, &mut wishes);
             }
             for found in &reading.runs {
@@ -243,7 +250,26 @@ impl DeployReadings {
     }
 }
 
-/// What is read to know the merge and the runs that belong. Nothing of it is needed once the
+/// What is read of a deployment that shows done, until no reading can take that back.
+fn want_to_settle(reading: &EntryReading, runs: &[Option<&RunReading>], wishes: &mut Wishes) {
+    let Some(merge) = reading.merge() else {
+        return;
+    };
+    let end = last_end(runs.iter().copied().flatten());
+    let mut add = |read| {
+        let repository = reading.repository.clone();
+        wishes.add(Request { repository, read }, SETTLING);
+    };
+    for workflow in reading.unanswered_looks(end) {
+        let since = merge.at;
+        add(Read::NextRuns { workflow, since });
+    }
+    for head in &reading.questions.contains {
+        add(contains(merge, head));
+    }
+}
+
+/// What is read to know the merge and the runs that belong. Little of it is needed once the
 /// deployment is done.
 fn want_for_entry(reading: &EntryReading, now: Timestamp, wishes: &mut Wishes) {
     let mut add = |read, every| {
@@ -273,11 +299,14 @@ fn want_for_entry(reading: &EntryReading, now: Timestamp, wishes: &mut Wishes) {
         add(Read::NextRuns { workflow, since }, MINUTE);
     }
     for head in &reading.questions.contains {
-        let contains = Read::Contains {
-            base: merge.commit.clone(),
-            head: head.clone(),
-        };
-        add(contains, MINUTE);
+        add(contains(merge, head), MINUTE);
+    }
+}
+
+fn contains(merge: &Merge, head: &str) -> Read {
+    Read::Contains {
+        base: merge.commit.clone(),
+        head: head.to_owned(),
     }
 }
 

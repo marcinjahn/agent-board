@@ -77,12 +77,19 @@ pub enum Read {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Pull(PullFacts),
-    Runs(Vec<RunFacts>),
+    Runs(RunList),
     Run(RunFacts),
     Jobs(Vec<JobFacts>),
     Gates(Vec<String>),
     PastGates(Vec<String>),
     Contains(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunList {
+    pub runs: Vec<RunFacts>,
+    /// Whether GitHub has no more of them than these.
+    pub is_whole: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

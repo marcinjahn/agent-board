@@ -10,6 +10,7 @@ pub mod cleanup;
 mod controllable;
 mod deploy_facts;
 mod deploy_follow;
+mod deploy_lines;
 mod deploy_queue;
 mod directory_checks;
 mod ending;

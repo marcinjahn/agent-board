@@ -13,13 +13,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::commit_address::CommitAddress;
+use board_core::deploy_lines;
 use board_core::pull_request::PullRequest;
 use board_core::task_changes::CommitId;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
 use self::call::Call;
-pub use self::call::{Repository, WorkflowId};
+pub use self::call::{RUNS_PAGE, Repository, WorkflowId};
 pub use self::deployments::{
     Containment, Job, Listed, Merge, Pull, Review, Run, Step, WaitingGate,
 };
@@ -85,6 +86,23 @@ pub struct PullRequestReading {
     pub checks: Option<Checks>,
     /// The commit its branch ends at, `None` if the answer names none.
     pub head: Option<CommitId>,
+    /// GitHub's word for what reviewers decided, absent or empty where no review is required.
+    pub review_decision: Option<String>,
+}
+
+impl PullRequestReading {
+    /// Whether the pull request can be merged.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        let is_open = !matches!(self.state, PrState::Merged | PrState::Closed);
+        let checks_pass = self.checks.is_none_or(|checks| checks == Checks::Passing);
+        deploy_lines::is_ready(
+            is_open,
+            self.state == PrState::Draft,
+            self.review_decision.as_deref(),
+            checks_pass,
+        )
+    }
 }
 
 /// The state of a pull request, as the board's `prState` names it.
@@ -207,6 +225,7 @@ fn reading(output: &[u8]) -> Result<PullRequestReading, NotRead> {
             .map(outcome)
             .max(),
         head: answer.head_ref_oid.as_deref().and_then(CommitId::from_text),
+        review_decision: answer.review_decision,
     })
 }
 
@@ -461,6 +480,7 @@ mod tests {
                 state: PrState::Open,
                 checks: None,
                 head: None,
+                review_decision: None,
             })
         );
     }
@@ -611,6 +631,7 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
                 state: PrState::Approved,
                 checks: Some(Checks::Passing),
                 head: CommitId::from_text(SHA),
+                review_decision: Some("APPROVED".to_owned()),
             })
         );
         assert_eq!(
@@ -692,6 +713,7 @@ printf '{"state":"FAILURE"}]}'"#,
                 state: PrState::Merged,
                 checks: Some(Checks::Failing),
                 head: None,
+                review_decision: None,
             })
         );
     }

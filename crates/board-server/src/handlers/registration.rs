@@ -605,7 +605,11 @@ fn link(locked: &mut Locked<'_>, sid: &Id, host: &Host, again: bool) -> Result<L
     }
     let earlier = losing.iter().map(|(session, _)| session.as_str());
     for from in former.into_iter().chain(earlier) {
-        locked.update_queue(|queue| queue.move_hub(from, sid.as_str()));
+        locked.update_deployments(|queue, lines, _| {
+            // What the hub said of itself goes first: it is dropped for a session that is none.
+            lines.move_session(from, sid.as_str());
+            queue.move_hub(from, sid.as_str())
+        });
     }
     let start = started_as
         .as_deref()

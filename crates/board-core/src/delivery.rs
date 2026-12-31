@@ -33,7 +33,7 @@ pub struct Applied<T = ()> {
 }
 
 impl<T> Applied<T> {
-    pub(crate) const fn unchanged(value: T) -> Self {
+    pub const fn unchanged(value: T) -> Self {
         Self {
             value,
             changed: false,

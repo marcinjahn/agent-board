@@ -138,7 +138,7 @@ impl Github {
             .await
     }
 
-    /// The newest runs of `workflow`, at most 20, that were created at `since` or later, on any
+    /// The newest runs of `workflow`, at most 100, that were created at `since` or later, on any
     /// branch.
     pub async fn runs_of_workflow(
         &self,

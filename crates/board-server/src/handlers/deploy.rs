@@ -6,6 +6,7 @@ use std::sync::Arc;
 use board_core::board::{Board, Fields};
 use board_core::delivery::Applied;
 use board_core::deploy::{DeployStatus, Refusal, refused_event, taken_pull};
+use board_core::deploy_lines::send_again;
 use board_core::deploy_queue::{DeployQueue, DeployRequest, EntryState, HubFacts, QueueRefusal};
 use board_core::deployments::WaitedRow;
 use board_core::pull_request::PullRequest;
@@ -42,10 +43,8 @@ fn status(locked: &Locked<'_>, pull: &PullRequest, facts: &DeployFacts) -> Resul
 /// The whole queue, what is offered for it and how its hub stands.
 pub(crate) fn list(locked: &Locked<'_>) -> Result<Value, Error> {
     let facts = DeployFacts::gather(locked)?;
-    let answer = locked
-        .deploy_queue()
-        .answer(&facts.all(&locked.app().config.deploy_owners))
-        .with_readings(&locked.app().deploy_follow.readings(), locked.at());
+    let facts = facts.all(&locked.app().config.deploy_owners);
+    let answer = locked.with_deployments(|deployments| deployments.answer(&facts));
     Ok(serde_json::to_value(answer)?)
 }
 
@@ -223,7 +222,19 @@ pub(crate) async fn call_off(app: Arc<AppState>, entry: Id) -> Result<Value, Err
 
 /// Makes the unconfirmed messages of an entry due again.
 pub(crate) async fn resend(app: Arc<AppState>, entry: Id) -> Result<Value, Error> {
-    change_entry(app, entry, |queue, id, _, at| queue.resend(id, at)).await
+    write(app, move |locked| {
+        let facts = DeployFacts::gather(locked)?;
+        let at = locked.at();
+        locked.change_deployments(|queue, lines, readings| {
+            let sent = send_again(queue, lines, readings, entry.as_str(), at)?;
+            let mut applied = sent.queue;
+            applied.changed |= sent.lines.changed;
+            applied.events.extend(sent.lines.events);
+            Ok(applied)
+        })?;
+        Ok(entry_answer(locked, &entry, &facts))
+    })
+    .await
 }
 
 /// Accepts a session that says it is the deploy hub, and answers with the hub.
@@ -251,22 +262,16 @@ pub(crate) async fn start_hub(app: Arc<AppState>, remote: Option<IpAddr>) -> Res
 }
 
 fn hub_answer(locked: &Locked<'_>, facts: &DeployFacts) -> Value {
-    let hub = locked
-        .deploy_queue()
-        .hub_view(&facts.all(&locked.app().config.deploy_owners));
+    let facts = facts.all(&locked.app().config.deploy_owners);
+    let hub = locked.with_deployments(|deployments| deployments.hub_view(&facts));
     json!({"hub": hub})
 }
 
 /// The entry as the page shows it, `null` when it is gone.
 fn entry_answer(locked: &Locked<'_>, entry: &Id, facts: &DeployFacts) -> Value {
-    let entry = locked
-        .deploy_queue()
-        .view(
-            entry.as_str(),
-            &facts.all(&locked.app().config.deploy_owners),
-        )
-        .ok()
-        .map(|entry| entry.with_readings(&locked.app().deploy_follow.readings(), locked.at()));
+    let facts = facts.all(&locked.app().config.deploy_owners);
+    let entry =
+        locked.with_deployments(|deployments| deployments.view(entry.as_str(), &facts).ok());
     json!({"entry": entry})
 }
 

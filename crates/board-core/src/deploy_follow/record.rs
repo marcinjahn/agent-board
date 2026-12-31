@@ -7,7 +7,7 @@ use super::belonging::is_deploying_event;
 use super::facts::{
     Answer, Count, Failure, Outcome, Read, Repository, Request, RunFacts, is_full_commit,
 };
-use super::reading::{EntryReading, RunKey, RunReading};
+use super::reading::{EntryReading, Look, RunKey, RunReading};
 use super::schedule::{MINUTE, later};
 use super::{DeployReadings, PullState};
 use crate::time;
@@ -166,12 +166,19 @@ impl DeployReadings {
             (Read::Pull { .. }, Answer::Pull(facts)) => self.for_each_about(request, |reading| {
                 reading.pull = Some(facts.clone().into());
             }),
-            (Read::Runs { .. }, Answer::Runs(runs)) => {
-                self.take_runs(repository, runs);
+            (Read::Runs { .. }, Answer::Runs(list)) => {
+                self.take_runs(repository, list.runs);
                 self.for_each_about(request, |reading| reading.looked_at = Some(now))
             }
-            (Read::NextRuns { .. }, Answer::Runs(runs)) => {
-                self.take_runs(repository, runs);
+            (Read::NextRuns { workflow, .. }, Answer::Runs(list)) => {
+                self.take_runs(repository, list.runs);
+                let look = Look {
+                    at: now,
+                    is_whole: list.is_whole,
+                };
+                self.for_each_about(request, |reading| {
+                    reading.looks.insert(*workflow, look);
+                });
                 true
             }
             (Read::Run { run }, Answer::Run(facts)) if facts.id == *run => {
@@ -203,6 +210,9 @@ impl DeployReadings {
 
     /// Whether the last answer is still there for GitHub to say that it did not change.
     fn take_unchanged(&mut self, request: &Request, now: Timestamp) -> bool {
+        if let Read::NextRuns { workflow, .. } = &request.read {
+            return self.take_unchanged_look(request, *workflow, now);
+        }
         if !self.has_answer(request) {
             return false;
         }
@@ -219,6 +229,19 @@ impl DeployReadings {
             }
             _ => true,
         }
+    }
+
+    /// One look serves all entries merged at the same time. One of them can come to share it while
+    /// it is under way, which is no failure: the next look is read whole.
+    fn take_unchanged_look(&mut self, request: &Request, workflow: u64, now: Timestamp) -> bool {
+        let mut is_seen = false;
+        self.for_each_about(request, |reading| {
+            if let Some(look) = reading.looks.get_mut(&workflow) {
+                look.at = now;
+                is_seen = true;
+            }
+        });
+        is_seen
     }
 
     /// Whether what the last read gave is still known. An address that was read for an entry which
@@ -239,7 +262,9 @@ impl DeployReadings {
         match &request.read {
             Read::Pull { .. } => is_needed && about.all(|reading| reading.pull.is_some()),
             Read::Runs { .. } => is_needed && about.all(|reading| reading.looked_at.is_some()),
-            Read::NextRuns { .. } => self.marks.iter().any(|mark| mark.request == *request),
+            Read::NextRuns { workflow, .. } => {
+                is_needed && about.all(|reading| reading.looks.contains_key(workflow))
+            }
             Read::Run { run: id } => run(*id).is_some(),
             Read::Jobs { run: id } => run(*id).is_some_and(|run| !run.jobs.is_empty()),
             Read::Gates { run: id } => run(*id).is_some_and(|run| !run.gates.is_empty()),
@@ -323,7 +348,7 @@ impl EntryReading {
 mod tests {
     use super::super::facts::PullFacts;
     use super::super::test_support::{
-        BUILD, ID, LATER, MERGE, PULL, at, job, pull, queue_of, repository, run,
+        BUILD, ID, LATER, MERGE, PULL, at, job, pull, queue_of, repository, run, runs_answer,
     };
     use super::*;
 
@@ -395,7 +420,7 @@ mod tests {
         ];
         readings.record(
             &runs_read(),
-            Outcome::Answered(Answer::Runs(runs)),
+            Outcome::Answered(runs_answer(runs)),
             None,
             at(4),
         );
@@ -410,7 +435,7 @@ mod tests {
         let own = asking(Read::Run { run: 9 });
         let other = run(8, BUILD, "push", MERGE, "queued", None);
         for (request, outcome) in [
-            (pull_read(), Outcome::Answered(Answer::Runs(vec![]))),
+            (pull_read(), Outcome::Answered(runs_answer(vec![]))),
             (jobs.clone(), Outcome::Answered(Answer::Jobs(vec![]))),
             (jobs, Outcome::Unchanged),
             (own, Outcome::Answered(Answer::Run(other))),
@@ -429,6 +454,26 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_that_joins_a_look_under_way_does_not_fail_it() {
+        let mut readings = readings(pull(MERGE, 1));
+        let since = readings.entries[ID].merge().expect("merged").at;
+        let look = asking(Read::NextRuns {
+            workflow: BUILD,
+            since,
+        });
+        readings.record(&look, Outcome::Answered(runs_answer(vec![])), None, at(5));
+        let mut joined = readings.entries[ID].clone();
+        joined.looks.clear();
+        readings.entries.insert("joined".to_owned(), joined);
+
+        readings.record(&look, Outcome::Unchanged, None, at(70));
+
+        assert_eq!(readings.mark(&look, at(70)).failure, None);
+        assert!(!readings.has_answer(&look), "read whole next time");
+        assert_eq!(readings.entries[ID].looks[&BUILD].at, at(70));
+    }
+
+    #[test]
     fn an_unchanged_answer_is_a_reading() {
         let mut readings = readings(pull(MERGE, 1));
         let runs = vec![run(3, BUILD, "push", MERGE, "completed", Some("success"))];
@@ -436,7 +481,7 @@ mod tests {
         let jobs = asking(Read::Jobs { run: 3 });
         readings.record(
             &runs_read(),
-            Outcome::Answered(Answer::Runs(runs)),
+            Outcome::Answered(runs_answer(runs)),
             None,
             at(10),
         );

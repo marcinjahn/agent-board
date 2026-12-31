@@ -238,6 +238,7 @@ mod tests {
             state,
             checks: None,
             head: None,
+            review_decision: None,
         }
     }
 

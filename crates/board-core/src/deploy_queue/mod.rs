@@ -26,21 +26,22 @@ mod lines;
 mod refusal;
 mod requests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub(crate) use self::answer::Heard;
 pub use self::answer::{
     Action, Call, CallKind, DeploysAnswer, DeploysSummary, EntryView, HubState, HubToAccept,
-    HubView, LineState, LineView, PullDeploy, Section, Waits,
+    HubView, LineState, LineView, Need, PullDeploy, Section, Waits,
 };
 pub use self::entry::{DeployNote, Entry, EntryState, Hold, Question, Requester, Signal};
 pub use self::facts::{DeclaredSession, Facts, HubFacts, Offer, ShownSession, Standing};
 pub use self::file::FileError;
 pub use self::hub::{AcceptedHub, Declaration, Declared};
-pub use self::lines::{DueLine, Line, LineKind};
+pub use self::lines::{DueLine, Line, LineKind, ShownKind};
 pub use self::refusal::{KEYLESS, MAX_NOTE_CHARS, NOTE_UNREAD, QueueRefusal};
 pub use self::requests::{CalledOff, DeployRequest, Outcome, Placed};
 
@@ -140,7 +141,7 @@ impl DeployQueue {
     }
 
     /// Whether the entry has a note that the accepted hub does not read.
-    fn is_unread(&self, entry: &Entry) -> bool {
+    pub(crate) fn is_unread(&self, entry: &Entry) -> bool {
         entry.note.is_some() && self.hub_ignores_notes()
     }
 }

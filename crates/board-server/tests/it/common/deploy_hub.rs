@@ -166,13 +166,15 @@ struct Following {
     github: GithubSettings,
     clock: WallClockByHand,
     is_on: bool,
+    /// The wait between two reads of the pull requests.
+    pause: Duration,
 }
 
 impl Following {
     fn settings(&self) -> PullRequestRefreshSettings {
         PullRequestRefreshSettings {
             github: self.github.clone(),
-            ..PullRequestRefreshSettings::default()
+            pause: self.pause,
         }
     }
 }
@@ -208,13 +210,14 @@ impl HubDesk {
     }
 
     /// A desk that starts no hub, goes by `clock` and asks GitHub as `github` says. It follows its
-    /// queue there once its background tasks run.
-    pub fn following(github: GithubSettings, clock: &WallClockByHand) -> Self {
+    /// queue there once its background tasks run, and reads the pull requests every `pause`.
+    pub fn following(github: GithubSettings, clock: &WallClockByHand, pause: Duration) -> Self {
         let desktop = Self::desktop();
         let following = Following {
             github,
             clock: clock.clone(),
             is_on: true,
+            pause,
         };
         let board = Harness::with_wall_clock(Self::configuration(&desktop, None), clock)
             .asking_github(following.settings());
@@ -483,6 +486,19 @@ impl HubDesk {
     pub async fn declare(&self, hub: &DeployHub, notes: bool) {
         let body = json!({"declared": true, "notes": notes});
         done(&self.hub_post(hub, "/hub", &body).await);
+    }
+
+    /// Starts a session that is the accepted deploy hub, reads notes and takes the lines about
+    /// what GitHub says.
+    pub async fn accepted_for_lines(&self, sid: &str) -> DeployHub {
+        let hub = self.session(sid);
+        let body = json!({"declared": true, "notes": true, "lines": true});
+        assert_eq!(
+            done(&self.hub_post(&hub, "/hub", &body).await)["lines"],
+            true
+        );
+        self.accept(&hub).await;
+        hub
     }
 
     /// Accepts the session for the owner. Answers with the hub.

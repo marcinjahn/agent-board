@@ -16,19 +16,24 @@ use crate::routes::Id;
 use crate::state::Locked;
 
 /// Declares that the session is a deploy hub, or takes it back with `declared: false`, and answers
-/// with the session. `notes` says that it reads deploy notes. It gets deployments once the user has
+/// with the session. `notes` says that it reads deploy notes, `lines` that it takes the lines about
+/// what GitHub was read to say, which the answer confirms. It gets deployments once the user has
 /// accepted it.
 pub(crate) fn declare(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
     let declared =
         optional_flag(body, "declared")?.ok_or_else(|| must_be_true_or_false("declared"))?;
     let reads_notes = optional_flag(body, "notes")?.unwrap_or_default();
+    let takes_lines = optional_flag(body, "lines")?.unwrap_or_default();
     let mut board = locked.load(sid)?;
     settle_ended_hubs(locked);
     let at = locked.at();
     if declared {
         board.declare_view(DEPLOYMENTS.name);
-        let declared =
-            locked.change_queue(|queue| Ok(queue.declare(sid.as_str(), reads_notes, at)))?;
+        let declared = locked.change_deployments(|queue, lines, _| {
+            let declared = queue.declare(sid.as_str(), reads_notes, at);
+            lines.declare(sid.as_str(), takes_lines);
+            Ok(declared)
+        })?;
         if declared == Declared::Accepted {
             locked.app().hub_start().forget();
         }
@@ -39,7 +44,11 @@ pub(crate) fn declare(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Resul
     board.session_mut().set_updated_at(&locked.stamp());
     locked.store().touch(&mut board)?;
     locked.save(sid.as_str(), &board)?;
-    sessions::view(locked, sid, &board)
+    let mut answer = sessions::view(locked, sid, &board)?;
+    if declared && takes_lines {
+        answer["lines"] = Value::Bool(true);
+    }
+    Ok(answer)
 }
 
 /// Every entry of the queue in short, finished ones too.

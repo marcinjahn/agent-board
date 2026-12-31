@@ -239,6 +239,48 @@ async fn deploys_not_read_for_now() {
     check_followed("deploys-not-read.ts", site.desk.deploys().await);
 }
 
+/// A hub that read one line and not yet the next one, and then ended, so that the pull request
+/// requested after it needs a hub to merge it.
+#[tokio::test]
+async fn deploys_told_to_the_hub() {
+    let mut site = FollowedDesk::refreshing_often();
+    site.start();
+    let hub = site.desk.accepted_for_lines("hub").await;
+    site.serve_pull(42, None);
+    site.serve_pull(43, None);
+    site.request_from(&hub, 42).await;
+    let ready = json!({
+        "state": "OPEN", "isDraft": false, "reviewDecision": "APPROVED", "statusCheckRollup": [],
+    });
+    site.gh.answers(42, &ready);
+    let typed = hub.until_typed_count(2).await;
+    site.desk.prompt(&hub, &[mark_of(&typed[1])]).await;
+    site.serve_pull(42, Some(0));
+    site.serve_runs(42, &[site.run(9, 8, 42, "waiting")]);
+    site.serve_jobs(9, &[site.job(1, "Ship", "waiting")]);
+    site.serve_gate(9, "production");
+    site.looks_again(&pull_address(42)).await;
+    hub.until_typed_count(3).await;
+    // Long enough that the last line is given up on.
+    site.advance(Duration::from_mins(10)).await;
+    site.until_entry(42, "with an unconfirmed line", |entry| {
+        entry["lines"][2]["state"] == "unconfirmed"
+    })
+    .await;
+    site.desk.end(hub).await;
+    // There is no hub to tell, so the request is refused, and the entry stays.
+    site.desk
+        .request(&json!({"url": "https://github.com/example-org/shop/pull/43"}))
+        .await;
+    site.gh.answers(43, &ready);
+    site.until_entry(43, "ready without a hub", |entry| {
+        entry["needs"] == "ready_to_merge"
+    })
+    .await;
+    site.until_taken_in().await;
+    check_followed("deploys-lines.ts", site.desk.deploys().await);
+}
+
 /// A queue without an entry, an offer or a hub, so that every field shown is one the server always
 /// sends.
 #[tokio::test]

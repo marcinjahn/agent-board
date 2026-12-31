@@ -201,13 +201,14 @@ impl DeployFacts {
     }
 }
 
-/// The lines of the deploy queue to type into the session now, none unless it is the accepted hub.
+/// The lines about the deployments to type into the session now, none unless it is the accepted
+/// hub.
 pub(crate) fn due_lines(locked: &Locked<'_>, sid: &str) -> Vec<DueLine> {
-    let queue = locked.deploy_queue();
-    if !queue.is_hub(sid) {
+    if !locked.deploy_queue().is_hub(sid) {
         return Vec::new();
     }
-    queue.due(&HubSessions::look(locked).facts())
+    let hub = HubSessions::look(locked);
+    locked.with_deployments(|deployments| deployments.due(&hub.facts()))
 }
 
 /// Lets the queue know which of its sessions ended for good. A session whose program ended while its

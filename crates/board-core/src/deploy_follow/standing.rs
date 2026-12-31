@@ -1,7 +1,7 @@
 //! Where a deployment stands by what was read, beside what the hub says of it.
 
 use jiff::{SignedDuration, Timestamp};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::facts::JobState;
 use super::reading::{AttachedBy, EntryReading, JobReading, PullState, RunReading};
@@ -30,6 +30,15 @@ pub enum StandingKind {
     Gate,
     Failed,
     Done,
+}
+
+/// Why a run does not go on by itself.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopKind {
+    Failed,
+    /// It waits to be let into this environment.
+    Gate(String),
 }
 
 /// Where a deployment stands by what was read.
@@ -81,13 +90,7 @@ pub(super) fn standing(
     if !is_pull && known.is_empty() {
         return None;
     }
-    // A run that never started is no failure while another can take its place, which only that of a
-    // pull request has.
-    let counted: Vec<&RunReading> = known
-        .iter()
-        .copied()
-        .filter(|run| !(is_pull && run.never_started()))
-        .collect();
+    let counted = counted(reading, &known);
     if let Some(stopped) = failure(&counted)
         .or_else(|| gate(&counted))
         .or_else(|| progress(&counted))
@@ -99,12 +102,52 @@ pub(super) fn standing(
         let merged_at = reading.merge().map(|merge| merge.at);
         return Some(DerivedStanding::of(Merged, merged_at));
     }
-    let end = counted.iter().filter_map(|run| run.finished_at).max();
+    let end = last_end(counted);
     let is_quiet = !is_pull || is_finished || is_quiet(reading, end);
     if known.len() < runs.len() || !is_quiet {
         return Some(DerivedStanding::of(Deploying, None));
     }
     Some(DerivedStanding::of(Done, end))
+}
+
+/// The runs that decide the standing. One that never started is no failure while another can take its
+/// place, which only that of a pull request has.
+fn counted<'a>(reading: &EntryReading, known: &[&'a RunReading]) -> Vec<&'a RunReading> {
+    let is_pull = reading.number.is_some();
+    known
+        .iter()
+        .copied()
+        .filter(|run| !(is_pull && run.never_started()))
+        .collect()
+}
+
+pub(super) fn last_end<'a>(runs: impl IntoIterator<Item = &'a RunReading>) -> Option<Timestamp> {
+    runs.into_iter().filter_map(|run| run.finished_at).max()
+}
+
+/// The runs a deployment stands still at, with why: each that failed, and each that waits at a gate
+/// whose name was read.
+pub(super) fn stops<'a>(
+    reading: &EntryReading,
+    runs: &[Option<&'a RunReading>],
+) -> Vec<(&'a RunReading, StopKind)> {
+    let known: Vec<&RunReading> = runs.iter().copied().flatten().collect();
+    counted(reading, &known)
+        .into_iter()
+        .filter_map(|run| {
+            let kind = if has_failed(run) {
+                // Only its jobs tell whether a cancelled run had started.
+                let is_known = run.state == RunState::Failed || run.jobs_are_final;
+                is_known.then_some(StopKind::Failed)?
+            } else if run.waits() {
+                // More than one gate can wait. The next one follows once this one is passed.
+                StopKind::Gate(run.gates.first()?.clone())
+            } else {
+                return None;
+            };
+            Some((run, kind))
+        })
+        .collect()
 }
 
 /// Whether the runs of the merge commit were read long enough after the last new one was found and
@@ -136,11 +179,13 @@ fn is_replaced(reading: &EntryReading, runs: &[&RunReading]) -> bool {
     })
 }
 
-/// A run that failed, or was cancelled in the middle.
+/// Whether the run failed, or was cancelled in the middle.
+const fn has_failed(run: &RunReading) -> bool {
+    matches!(run.state, RunState::Failed | RunState::Cancelled)
+}
+
 fn failure(runs: &[&RunReading]) -> Option<DerivedStanding> {
-    let run = runs
-        .iter()
-        .find(|run| matches!(run.state, RunState::Failed | RunState::Cancelled))?;
+    let run = runs.iter().find(|run| has_failed(run))?;
     let job = [JobState::Failed, JobState::Cancelled]
         .into_iter()
         .find_map(|state| run.jobs.iter().find(|job| job.state == state));
