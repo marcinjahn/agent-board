@@ -786,13 +786,17 @@ What browsers do, as read on 2026-12-30:
   `deploy-form.tsx`, `deploy-steps.tsx` and `deploy-parts.tsx` draw them.
 - What GitHub says of an entry comes with the queue, already decided: its standing, its runs and
   jobs, the expected steps, the time left and why GitHub was not read. `rules/deploys.ts` words it. A
-  row shows the time left, the steps of one run of the entry (`deploy-steps.tsx`), a standing that
-  contradicts the hub and why GitHub was not read; the entry's sheet has the rest. A cause that stops
+  row shows the time left, the steps of one run of the entry (`deploy-steps.tsx`), that this run was
+  matched by guess, a standing that contradicts the hub and why GitHub was not read; the entry's
+  sheet has the rest. A cause that stops
   every read (the hourly limit, a missing login, a pause that still runs) is said once above the lists
   instead of in the rows (`notReadOfAll`, `notReadOfRow`).
-- The line of steps measures nothing: its styles fill it from the right end and let a step without
-  room wrap out of sight, the earliest first, then the last. On a phone the lines are all in sight:
-  the current step wraps and is never cut, and the others are marks.
+- The styles of the line of steps fill it from the right end and let a step without room wrap out of
+  sight, the earliest first, then the last. The one thing measured is how many wrapped
+  (`sayLeftOut()` in `deploy-steps.tsx`, on each drawing and on a `ResizeObserver`), for the "+1
+  earlier" and "+1 later" beside the line: they are counted again with these in place, and one that
+  would cut the current step is not said. On a phone the lines are all in sight: the current step
+  wraps and is never cut, and the others are marks.
 
 ## Items, lists and views
 

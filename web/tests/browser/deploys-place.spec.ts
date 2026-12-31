@@ -724,6 +724,9 @@ const stepsOf = (row: Locator) =>
         name: step.querySelector(".deploy-step-name")!.textContent,
         isCurrent: step.classList.contains("current"),
         isShown: box.top < edges.bottom - 1 && box.right > edges.left,
+        /* Ends where what holds it does: the steps after the current one have a box of their own. */
+        isWhole:
+          box.right <= step.parentElement!.getBoundingClientRect().right + 0.5,
         left: box.left - edges.left,
         right: box.right - edges.left,
         width: box.width,
@@ -736,17 +739,57 @@ const stepsOf = (row: Locator) =>
         },
       };
     });
-    const order = [
-      "Build",
-      "Test",
-      "Deploy to staging",
-      "Smoke test",
-      "Deploy to production",
+    /* The line is filled from its right end, so the earlier steps follow the others there. */
+    const earlier = line.querySelectorAll(":scope > .deploy-step").length;
+    const inOrder = [
+      ...steps.slice(steps.length - earlier).reverse(),
+      ...steps.slice(0, steps.length - earlier),
     ];
-    steps.sort((a, b) => order.indexOf(a.name!) - order.indexOf(b.name!));
     const gap = parseFloat(getComputedStyle(line).columnGap);
-    return { width: edges.width, gap, steps };
+    const hint = (side: string) => {
+      const said = line.parentElement!.querySelector(
+        `.deploy-steps-left-out.${side}`,
+      )!;
+      const box = said.getBoundingClientRect();
+      return {
+        words: said.textContent!,
+        right: box.right - edges.left,
+        width: box.width,
+      };
+    };
+    return {
+      width: edges.width,
+      gap,
+      steps: inOrder,
+      earlier: hint("earlier"),
+      later: hint("later"),
+    };
   });
+
+/** What the hints of a line of steps have to say of what is out of its sight. */
+const leftOut = ({ steps }: Awaited<ReturnType<typeof stepsOf>>) => {
+  const at = steps.findIndex(({ isCurrent }) => isCurrent);
+  const words = (hidden: typeof steps, side: string) => {
+    const { length } = hidden.filter(({ isShown }) => !isShown);
+    return length ? `+${length} ${side}` : "";
+  };
+  return {
+    earlier: words(steps.slice(0, at), "earlier"),
+    later: words(steps.slice(at + 1), "later"),
+  };
+};
+
+/** The line once its hints say what is out of its sight, which follows a change of width. */
+async function settledSteps(row: Locator) {
+  await expect(async () => {
+    const line = await stepsOf(row);
+    expect({
+      earlier: line.earlier.words,
+      later: line.later.words,
+    }).toEqual(leftOut(line));
+  }).toPass();
+  return stepsOf(row);
+}
 
 test("a line of steps shows each step whole or not at all, and all that have room", async ({
   page,
@@ -769,16 +812,19 @@ test("a line of steps shows each step whole or not at all, and all that have roo
   await page.goto("/#deploys");
   await expect(entryRow(page, 41).locator(".deploy-step")).toHaveCount(5);
   const counts = new Set<number>();
+  const said = new Set<string>();
   for (let width = 720; width <= 1680; width += 60) {
     await page.setViewportSize({ width, height: 900 });
     for (const [index, { state }] of states.entries()) {
       const where = `${state} at ${width} px`;
-      const line = await stepsOf(entryRow(page, 41 + index));
+      const line = await settledSteps(entryRow(page, 41 + index));
+      said.add(line.earlier.words);
       const shown = line.steps.filter(({ isShown }) => isShown);
       counts.add(shown.length);
       expect(shown.some(({ isCurrent }) => isCurrent)).toBe(true);
-      for (const { name, left, right, drawing } of shown) {
+      for (const { name, left, right, drawing, isWhole } of shown) {
         const step = `${name}, ${where}`;
+        expect(isWhole, step).toBe(true);
         expect(left, step).toBeGreaterThanOrEqual(-0.5);
         expect(right, step).toBeLessThanOrEqual(line.width + 0.5);
         expect(drawing.left, step).toBeGreaterThanOrEqual(-0.5);
@@ -791,7 +837,9 @@ test("a line of steps shows each step whole or not at all, and all that have roo
         hiddenAfter ??
         line.steps.slice(0, at).findLast(({ isShown }) => !isShown);
       if (!next) continue;
-      const taken = Math.max(...shown.map(({ right }) => right));
+      const taken =
+        Math.max(...shown.map(({ right }) => right)) +
+        (line.later.words ? line.gap + line.later.width : 0);
       expect(
         line.gap + next.width,
         `no room for ${next.name}, ${where}`,
@@ -799,6 +847,92 @@ test("a line of steps shows each step whole or not at all, and all that have roo
     }
   }
   expect(counts.size, "the widths tell lines apart").toBeGreaterThan(1);
+  expect([...said].filter(Boolean).length, "earlier steps").toBeGreaterThan(0);
+});
+
+test("a line of steps says how many it leaves out, and never at the cost of the current one", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone leaves no step out");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const step = (name: string, state: string) => ({ name, state });
+  const long = (name: string) => `${name} the timetable of the bay`;
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      runs: [
+        {
+          name: "Release",
+          jobs: [
+            ...["Build", "Test"].map((name) => step(long(name), "succeeded")),
+            step("Ship", "running"),
+            ...["Smoke", "Announce", "Tidy"].map((name) =>
+              step(long(name), "expected"),
+            ),
+          ],
+        },
+      ],
+    }),
+  ];
+  await page.goto("/#deploys");
+  const row = entryRow(page, 41);
+  const current = row.locator(".deploy-step.current");
+  await expect(current).toBeVisible();
+  const said = new Set<string>();
+  for (let width = 720; width <= 1680; width += 30) {
+    await page.setViewportSize({ width, height: 900 });
+    const where = `at ${width} px`;
+    const line = await settledSteps(row);
+    said.add(line.later.words);
+    for (const { name, isShown, isWhole } of line.steps)
+      if (isShown) expect(isWhole, `${name}, ${where}`).toBe(true);
+    const { cutOff } = await inkOf(current, row.locator(".deploy-steps-line"));
+    expect(cutOff, where).toBeLessThanOrEqual(0.5);
+    for (let read = 0; read < 3; read++) {
+      const again = await stepsOf(row);
+      expect([again.earlier.words, again.later.words], where).toEqual([
+        line.earlier.words,
+        line.later.words,
+      ]);
+    }
+  }
+  expect([...said].filter(Boolean).length, "later steps").toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("the row of a guessed run says that it was guessed", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  const runs = (attachedBy: "commit" | "guess") => [
+    { name: "Release", attachedBy, jobs: fiveJobs({ state: "running" }) },
+  ];
+  queue.entries = [
+    deployEntry(41, { state: "deploying", runs: runs("guess") }),
+    deployEntry(42, { state: "deploying", runs: runs("commit") }),
+  ];
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys");
+
+  const guessed = entryRow(page, 41);
+  const words = guessed.getByText("matched by guess", { exact: true });
+  await expect(words).toBeVisible();
+  await expect(guessed.locator(".deploy-steps > .visually-hidden")).toHaveText(
+    /^Steps, matched by guess: Build, /,
+  );
+  const said = await rectangleOf(words);
+  expect(said.right).toBeLessThanOrEqual((await rectangleOf(guessed)).right);
+  const { cutOff } = await inkOf(
+    guessed.locator(".deploy-step.current"),
+    guessed.locator(".deploy-steps-line"),
+  );
+  expect(cutOff).toBeLessThanOrEqual(0.5);
+  await expect(entryRow(page, 42)).not.toContainText("guess");
+  await expectNoSidewaysScrolling(page);
 });
 
 test("on a phone the current step is said whole, and no mark touches another", async ({

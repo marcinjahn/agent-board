@@ -172,13 +172,13 @@ function minutesBefore(now, minutes) {
   return new Date(now - minutes * 60000).toISOString();
 }
 
-/* The environment of everything a board starts: nothing of the caller's is passed on. It names no
-   listen address, so the server is on loopback alone. */
 function writeProgram(file, script) {
   writeFile(file, `#!/bin/sh\n${script}\n`);
   fs.chmodSync(file, 0o755);
 }
 
+/* The environment of everything a board starts: nothing of the caller's is passed on. It names no
+   listen address, so the server is on loopback alone. */
 function boardEnvironment(root, bin, port, { github, followsDeployments }) {
   if (port === LIVE_PORT)
     throw new Error(`port ${LIVE_PORT} belongs to the user's own board`);

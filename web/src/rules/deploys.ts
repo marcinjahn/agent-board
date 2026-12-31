@@ -258,6 +258,8 @@ export function waitWords({ waits, hold }: DeployEntry): string {
 
 /* ---------- the steps of a deployment ---------- */
 
+const GUESS = "matched by guess";
+
 const JOB_STATE: Record<string, Chip> = {
   ...RUN_STATE,
   skipped: ["", "Skipped"],
@@ -314,6 +316,8 @@ export type StepsLine = {
   after: Step[];
   /** How many runs are not in the line, or "". */
   more: string;
+  /** That the run of the line was matched by guess, or "". */
+  guess: string;
   /** All of it for a screen reader. */
   sentence: string;
 };
@@ -324,8 +328,10 @@ const TELLING = [["running", "waiting_approval"], ["queued"], ["failed"]];
 /* The jobs of the one run that tells most, of which a row has room for one line; null where none was
    read. */
 export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
-  const jobs = leadingJobs(entry.runs);
-  if (!jobs) return null;
+  const run = leadingRun(entry.runs);
+  if (!run) return null;
+  const { jobs, attachedBy } = run;
+  const guess = attachedBy === "guess" ? GUESS : "";
   const until = countedTo(entry, now);
   const at = currentOf(jobs);
   /* The current step is said whole. */
@@ -338,8 +344,11 @@ export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
     current: steps[at],
     after: steps.slice(at + 1),
     more,
+    guess,
     sentence:
-      "Steps: " +
+      "Steps" +
+      (guess ? ", " + guess : "") +
+      ": " +
       jobs
         .map((job, index) => spokenStep(job, until, longestAt(index)))
         .join("; ") +
@@ -352,10 +361,17 @@ function runCount(count: number): string {
   return count === 1 ? "1 run" : count + " runs";
 }
 
-function leadingJobs(runs: readonly DeployRun[]): DeployJob[] | null {
-  const read = runs.flatMap(({ jobs }) => (jobs?.length ? [jobs] : []));
+/* What a row says of the steps that it has no room for on one side of its line, or "". */
+export function leftOutWords(count: number, side: "earlier" | "later"): string {
+  return count ? `+${count} ${side}` : "";
+}
+
+type ReadRun = DeployRun & { jobs: DeployJob[] };
+
+function leadingRun(runs: readonly DeployRun[]): ReadRun | null {
+  const read = runs.filter((run): run is ReadRun => !!run.jobs?.length);
   for (const states of TELLING) {
-    const telling = read.findLast((jobs) =>
+    const telling = read.findLast(({ jobs }) =>
       jobs.some(({ state }) => states.includes(state)),
     );
     if (telling) return telling;
@@ -454,7 +470,7 @@ const ATTACHED_BY: Record<string, string> = {
   commit: "matched by the merge commit",
   replacement: "took the place of a cancelled run",
   hub: "attached by the hub",
-  guess: "matched by guess",
+  guess: GUESS,
 };
 
 /* What the sheet says of a run that was read, beside its name. */

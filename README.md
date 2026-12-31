@@ -1501,9 +1501,11 @@ The place starts with a line on the hub, followed by:
   has "Show more".
 
 A row of a deployment whose runs were read from GitHub shows their jobs as steps, with what is still
-expected and, where the board can estimate it, the time left. Where the steps have no room in one
-line, the earliest are left out first. A phone shows the current step in full, with what it waits for
-on a line of its own, and the others as marks. A deployment opens in a sheet with your note, what the
+expected and, where the board can estimate it, the time left. Where the run of these steps was
+matched by guess, the row says so. Where the steps have no room in one line, the earliest are left
+out first, then the last, and the line says how many on each side, for example "+1 earlier". The
+current step stays: where it would be cut, a number gives way. A phone shows the current step in
+full, with what it waits for on a line of its own, and the others as marks. A deployment opens in a sheet with your note, what the
 hub says, where it stands on GitHub, the workflow runs, your signals and what was typed to the hub.
 Under each run stand its jobs, each with its state and, below, its times and the step at which it
 failed.

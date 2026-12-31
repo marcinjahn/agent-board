@@ -2286,10 +2286,21 @@
     margin-top: var(--space-1);
   }
 
+  .deploy-steps-drawn {
+    display: flex;
+    column-gap: var(--space-1);
+  }
+
+  .deploy-steps-left-out:empty {
+    display: none;
+  }
+
   /* One line, but on a phone. A step without room goes whole to a second line, which is out of sight:
      the earliest first, then the last, and the current one is cut only once it stands alone. */
   .deploy-steps-line {
     display: flex;
+    flex: 1;
+    min-width: 0;
     flex-flow: row-reverse wrap;
     justify-content: flex-end;
     column-gap: var(--space-1);
@@ -2316,10 +2327,27 @@
     overflow: hidden;
   }
 
+  /* Lets even the first step wrap, which would else be cut where it is wider than what is left:
+     the empty item fills the line that is in sight. The margin takes back the gap that it brings. */
+  .deploy-steps-after {
+    margin-inline-start: calc(-1 * var(--space-1));
+  }
+
+  .deploy-steps-after::before {
+    content: "";
+    height: 1lh;
+  }
+
+  .deploy-steps-left-out,
   .deploy-steps-more {
     flex: none;
-    color: var(--ink-3);
     white-space: nowrap;
+  }
+
+  .deploy-guess,
+  .deploy-steps-left-out,
+  .deploy-steps-more {
+    color: var(--ink-3);
   }
 
   .deploy-step {
@@ -4584,6 +4612,11 @@
       flex-shrink: 1;
       height: auto;
       overflow: visible;
+      margin-inline-start: 0;
+    }
+
+    .deploy-steps-after::before {
+      content: none;
     }
 
     .deploy-step-words {

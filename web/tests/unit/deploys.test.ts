@@ -24,6 +24,7 @@ import {
   isDeployHub,
   itemDeploy,
   jobWords,
+  leftOutWords,
   lastRun,
   leftWords,
   lineWords,
@@ -340,6 +341,32 @@ describe("the steps of a deployment", () => {
       line.sentence,
       "Steps: Build, succeeded, 3 min 5 s; Ship, running, 40 s; Check, expected.",
     );
+  });
+
+  test("say when their run was matched by guess, and only then", () => {
+    const of = (...runs: { attachedBy: string; jobs: DeployJob[] }[]) =>
+      stepsLine(entry({ runs }), NOW);
+    const guessed = of({ attachedBy: "guess", jobs: [SHIP] });
+    assert.strictEqual(guessed?.guess, "matched by guess");
+    assert.strictEqual(
+      guessed.sentence,
+      "Steps, matched by guess: Ship, running, 40 s.",
+    );
+    const beside = of(
+      { attachedBy: "commit", jobs: [SHIP] },
+      { attachedBy: "guess", jobs: [BUILD] },
+    );
+    assert.strictEqual(beside?.guess, "");
+    assert.strictEqual(
+      beside.sentence,
+      "Steps: Ship, running, 40 s. And 1 run more.",
+    );
+  });
+
+  test("that have no room are numbered by their side", () => {
+    assert.strictEqual(leftOutWords(0, "earlier"), "");
+    assert.strictEqual(leftOutWords(1, "earlier"), "+1 earlier");
+    assert.strictEqual(leftOutWords(2, "later"), "+2 later");
   });
 
   test("are not there where no jobs were read", () => {

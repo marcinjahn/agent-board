@@ -230,6 +230,11 @@ function EntryRow({
           <span class="row">
             <DeployState entry={entry} />
             <TimeLeft entry={entry} />
+            {steps?.guess && (
+              <span class="deploy-guess" aria-hidden="true">
+                {steps.guess}
+              </span>
+            )}
             <span class="grouped-ref">{deployRef(entry)}</span>
             {run && (run.stage || run.chip) && (
               <span class="deploy-run">
