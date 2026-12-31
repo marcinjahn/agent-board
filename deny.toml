@@ -16,9 +16,8 @@ allow = [
     "ISC",
 ]
 confidence-threshold = 0.9
-
-[licenses.private]
-ignore = true
+# No `[licenses.private]` exemption: the workspace's own crates declare a licence, so they are
+# checked like any other.
 
 [bans]
 multiple-versions = "warn"

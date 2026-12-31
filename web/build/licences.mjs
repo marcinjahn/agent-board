@@ -1,9 +1,12 @@
 /* Checks the licences of the packages that can end up in the page against the list in `deny.toml`,
-   which holds for the Rust crates as well. */
+   which holds for the Rust crates as well, and that `THIRD-PARTY.md` is up to date. With `--write`
+   it writes that file. */
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { thirdPartyNotices } from "./third-party.mjs";
 
 /* The strings of `allow` in the `[licenses]` table. */
 export function allowedLicences(denyToml) {
@@ -57,6 +60,7 @@ export function runtimePackages(lockfile, allowed) {
   return Object.entries(lockfile.packages)
     .filter(([location, { dev }]) => location !== "" && !dev)
     .map(([location, { name, version, license }]) => ({
+      location,
       name: name ?? location.split("node_modules/").at(-1),
       version,
       licence: license,
@@ -75,10 +79,26 @@ function main() {
     console.log(`${name} ${version}: ${licence ?? "no licence"}`);
 
   const refused = packages.filter(({ allowed }) => !allowed);
-  if (refused.length === 0) return;
-  const names = refused.map(({ name, version }) => `${name} ${version}`);
-  console.error(`Not allowed by deny.toml: ${names.join(", ")}`);
-  process.exitCode = 1;
+  if (refused.length > 0) {
+    const names = refused.map(({ name, version }) => `${name} ${version}`);
+    console.error(`Not allowed by deny.toml: ${names.join(", ")}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const root = path.join(web, "..");
+  const notices = path.join(root, "THIRD-PARTY.md");
+  const expected = thirdPartyNotices(root, packages);
+  if (process.argv.includes("--write")) fs.writeFileSync(notices, expected);
+  else if (
+    !fs.existsSync(notices) ||
+    read("..", "THIRD-PARTY.md") !== expected
+  ) {
+    console.error(
+      "THIRD-PARTY.md is out of date. Run `npm run licences -- --write` in web/.",
+    );
+    process.exitCode = 1;
+  }
 }
 
 // Through a linked directory the two paths differ, and the check would pass without having run.

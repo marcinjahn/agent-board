@@ -43,13 +43,15 @@ formatters (`jj fix`) away from this directory. The font is not subset or conver
 
 Fetch the symbols-only archive of the new release the same way, check the files against the
 archive, replace both files together and update the version, command, checksums and the table of
-glyph sets below from the archive's `README.md`.
+glyph sets below from the archive's `README.md`. Bring `LICENSES.txt`, which is not in the
+archive, up to date with that table from each set's own repository.
 
 ## Licence
 
 The Nerd Fonts project and the patcher are MIT licensed (`LICENSE` beside this file). The font
-bundles glyphs from the icon sets below, each under its own licence. `cargo deny` checks crates
-only, so these are recorded by hand, from the table in the archive's `README.md`.
+bundles glyphs from the icon sets below, each under its own licence; `LICENSES.txt` beside
+this file holds their texts. `cargo deny` checks crates only, so these are recorded by hand, from
+the table in the archive's `README.md`.
 
 | Icon set               | Upstream                                              | Version         | Licence     |
 | ---------------------- | ----------------------------------------------------- | --------------- | ----------- |
@@ -58,7 +60,7 @@ only, so these are recorded by hand, from the table in the archive's `README.md`
 | extraglyphs            | https://github.com/source-foundry/Hack                | -               | MIT         |
 | Font Awesome           | https://github.com/FortAwesome/Font-Awesome           | 6.5.1           | CC BY 4.0   |
 | Font Awesome Extension | https://github.com/AndreLZGava/font-awesome-extension | 0.0.3           | MIT         |
-| Font Logos             | https://github.com/lukas-w/font-logos                 | 1.3.0           | unlicensed  |
+| Font Logos             | https://github.com/lukas-w/font-logos                 | 1.3.0           | Unlicense   |
 | Material Design Icons  | https://github.com/Templarian/MaterialDesign-Font     | Oct 6, 2022     | Apache 2.0  |
 | Octicons               | https://github.com/primer/octicons                    | 18.3.0          | MIT         |
 | Seti and original      | https://github.com/jesseweed/seti-ui                  | 0.8.1           | MIT         |
@@ -77,5 +79,4 @@ only, so these are recorded by hand, from the table in the archive's `README.md`
   Font License 1.1 (https://openfontlicense.org). "Pomicons" is a Reserved Font Name: the glyphs
   are used here as the upstream font distributed by Nerd Fonts, and nothing in this repository
   uses that name for a modified font.
-- Font Logos is listed upstream, in the Nerd Fonts table, as unlicensed: no licence text accompanies
-  it. It ships in the font as Nerd Fonts distributes it.
+- Font Logos is released into the public domain under The Unlicense (https://unlicense.org).

@@ -7,6 +7,8 @@ resolver = "3"
 edition = "2024"
 rust-version = "1.100.1"
 publish = false
+license = "MIT"
+repository = "https://github.com/marcinjahn/agent-board"
 
 [workspace.dependencies]
 anyhow = "1.0.105"

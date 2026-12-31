@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Checks the subject of each commit that <head> has and <base> lacks. Without a usable <base> (an
+# empty one, the all-zero id that a branch's first push gives, or a commit that the clone no longer
+# holds) the whole history of <head> is checked. Merge commits are left out: their subjects are
+# written by whatever merges.
+set -euo pipefail
+# The length limit counts characters, not bytes.
+export LC_ALL=C.UTF-8
+
+types='feat|fix|docs|refactor|perf|test|build|ci|chore|revert'
+scopes='page|server|cli|core|session-host|install|views|docs|ci|deps|desktop|bar'
+pattern="^($types)(\(($scopes)\))?!?: [^ ](.*[^. ])?\$"
+longest=72
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: scripts/check-commit-subjects <base> <head>" >&2
+  exit 2
+fi
+base=$1
+head=$2
+
+range=$head
+if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+  range=$base..$head
+fi
+
+commits=$(git rev-list --no-merges "$range" --)
+
+refused=0
+for commit in $commits; do
+  subject=$(git log -1 --format=%s "$commit" --)
+  if [[ ! $subject =~ $pattern ]] || ((${#subject} > longest)); then
+    printf 'scripts/check-commit-subjects: %s: "%s"\n' "${commit:0:12}" "$subject" >&2
+    refused=1
+  fi
+done
+
+if ((refused)); then
+  echo "scripts/check-commit-subjects: a subject is \`type(scope)!: text\`, at most $longest characters, with no full stop at the end" >&2
+  echo "scripts/check-commit-subjects: types: ${types//|/ }" >&2
+  echo "scripts/check-commit-subjects: scopes, which may be left out: ${scopes//|/ }" >&2
+  exit 1
+fi

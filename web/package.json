@@ -1,6 +1,7 @@
 {
   "name": "agent-board-page",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.12"

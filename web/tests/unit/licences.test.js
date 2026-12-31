@@ -87,15 +87,29 @@ test("every package that is not for development only is judged", () => {
     },
   };
   assert.deepStrictEqual(runtimePackages(lockfile, ALLOWED), [
-    { name: "plain", version: "1.0.0", licence: "MIT", allowed: true },
     {
+      location: "node_modules/plain",
+      name: "plain",
+      version: "1.0.0",
+      licence: "MIT",
+      allowed: true,
+    },
+    {
+      location: "node_modules/extra",
       name: "extra",
       version: "2.0.0",
       licence: "GPL-3.0-only",
       allowed: false,
     },
-    { name: "shared", version: "3.0.0", licence: "ISC", allowed: true },
     {
+      location: "node_modules/shared",
+      name: "shared",
+      version: "3.0.0",
+      licence: "ISC",
+      allowed: true,
+    },
+    {
+      location: "node_modules/plain/node_modules/@scope/inner",
       name: "@scope/inner",
       version: "4.0.0",
       licence: undefined,
