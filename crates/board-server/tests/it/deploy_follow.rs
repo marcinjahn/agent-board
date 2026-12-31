@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::common::deploy_hub::{DeployHub, done};
+use crate::common::deploy_hub::{DeployHub, HubDesk, done};
 use crate::common::followed_desk::{
     FollowedDesk, READINGS_FILE, comparison_address, entry_id, jobs_address, merge_commit,
     pull_address, run_address, run_url, runs_address,
@@ -520,6 +520,20 @@ async fn nothing_is_read_or_told_when_following_is_switched_off() {
     site.stop().await;
     assert_eq!(site.gh.reads().len(), reads);
     assert_eq!(site.stored_readings().expect("a file"), readings);
+}
+
+/// A `gh` that ran would be told by another cause: it has no login, or GitHub refuses the made-up
+/// repository.
+#[tokio::test]
+async fn a_board_that_was_given_no_stand_in_has_no_gh_to_follow_with() {
+    capture_logs();
+    let desk = HubDesk::new();
+    let _hub = desk.accepted("hub").await;
+    desk.request_pull().await;
+    let _background = desk.board.app.spawn_background();
+    let line = "cannot follow the deploy queue on GitHub: ";
+    until(|| !lines_with(line).is_empty(), "a failed read").await;
+    assert!(lines_with(line)[0].contains(&format!("{line}failed")));
 }
 
 #[tokio::test]

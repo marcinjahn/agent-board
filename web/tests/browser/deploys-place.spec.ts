@@ -1,10 +1,17 @@
 import type { Locator, Page } from "@playwright/test";
 
+import {
+  DEPLOY_OWNER,
+  startBoard,
+  ThrowawayRun,
+} from "../../../scripts/lib/throwaway-board.mjs";
 import { changeSession } from "./board-replies";
 import { deployEntry, deployOffer, DeployQueue, pullUrl } from "./deploy-queue";
+import { expectNoSidewaysScrolling } from "./initiative";
 import { backButton, backToList } from "./navigation";
 import { rowOf } from "./overview";
 import { isAmber } from "./support/amber";
+import { boardBinary } from "./support/board-binary";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base, testOnKeptSession } from "./support/test";
 import type { DeployHub } from "../../src/payloads";
@@ -673,10 +680,8 @@ test("the steps of a deployment stand in one line that keeps the running one in 
   expect(shown.left).toBeGreaterThanOrEqual(line.left - 1);
   expect(shown.right).toBeLessThanOrEqual(line.right + 1);
   await expect(crowded.getByText("+1 run", { exact: true })).toBeVisible();
-  for (const part of ["html", "#deploys-place"]) {
-    const { width, visibleWidth } = await scrollOf(page.locator(part));
-    expect(width, part).toBeLessThanOrEqual(visibleWidth);
-  }
+  expect(line.right).toBeLessThanOrEqual((await rectangleOf(crowded)).right);
+  await expectNoSidewaysScrolling(page);
 });
 
 test("where GitHub contradicts the hub or is not read, the row says so and keeps its steps", async ({
@@ -777,6 +782,46 @@ test("the sheet shows the jobs of each run, with the texts of a repository as th
   await expect(sheet).toContainText(/Read from GitHub 3\smin\sago\./);
   const { width, visibleWidth } = await scrollOf(sheet.locator(".pane-body"));
   expect(width).toBeLessThanOrEqual(visibleWidth);
+});
+
+/* A `gh` that asked GitHub would be told by another cause: it has no login, or the made-up
+   repository is refused. */
+base("a throwaway board has a stand-in for gh, which fails", async () => {
+  const run = new ThrowawayRun("no-github");
+  try {
+    const board = await startBoard(run, { binary: boardBinary() });
+    const at = minutesFromNow(-1);
+    const entry = {
+      id: `deploy-${DEPLOY_OWNER}-ferry-times-41`,
+      url: `https://github.com/${DEPLOY_OWNER}/ferry-times/pull/41`,
+      owner: DEPLOY_OWNER,
+      repo: "ferry-times",
+      number: 41,
+      title: "Print the timetable",
+      state: "deploying",
+      order: 1,
+      seq: 1,
+      requestedBy: "owner",
+      requestedAt: at,
+      stateSince: at,
+      updatedAt: at,
+      signals: [],
+      runs: [],
+      lines: [],
+    };
+    await board.restartWithDeployQueue({
+      seq: 1,
+      hub: null,
+      lastHub: null,
+      declared: [],
+      entries: [entry],
+    });
+    await expect
+      .poll(async () => (await board.request("api/deploys")).entries[0].notRead)
+      .toEqual({ why: "failed" });
+  } finally {
+    await run.end();
+  }
 });
 
 test("a note is edited in the sheet, counted near its limit, and taken away when blank", async ({

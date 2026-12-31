@@ -5226,7 +5226,8 @@ async function startMadeUpBoard(run, binary, name, now) {
     name,
     startsDeployHubs: STARTS_A_HUB.has(name),
     github: FOLLOWED_BOARDS[name]?.github,
-    followsDeployments: name !== "deploys-followed-off",
+    // Elsewhere the failing `gh` would have each open row say that GitHub could not be read.
+    followsDeployments: Object.hasOwn(FOLLOWED_BOARDS, name),
   });
   await board.addSessions(sessions, now);
   for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
