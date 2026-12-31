@@ -14,10 +14,10 @@ command. It works with Claude Code only.
 
 ## Limits
 
-- **There is no authentication.** Whoever can reach the board can read every session, type into
-  its terminal, which for a host session means running commands as you, and end it. Pairing a device
-  is built, and nothing requires it yet. The board speaks plain HTTP. Let it listen only on a network
-  where you trust every device.
+- **The board does not require a sign-in yet.** Whoever can reach it can read every session, type
+  into its terminal, which for a host session means running commands as you, and end it. You can
+  pair a device, but one that is not paired is still served. The board speaks plain HTTP. Let it
+  listen only on a network where you trust every device.
 - By default it listens on `127.0.0.1` only.
 - It runs on Linux and works with Claude Code only.
 
@@ -69,7 +69,8 @@ send a message, pause or end the session. See [The Control view](docs/control-vi
 ![The Control view of a session](docs/images/control-view.png)
 
 **Open it on a phone.** Add your LAN or Tailscale address to the settings, then scan the QR code of
-"Open on phone". See [Phone, network and pairing](docs/phone-and-network.md).
+"Open on phone". `agent-board pair` pairs a device. See
+[Phone, network and pairing](docs/phone-and-network.md).
 
 <img alt="The board on a phone" src="docs/images/phone.png" width="300">
 

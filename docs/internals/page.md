@@ -313,6 +313,14 @@
   reads storage directly, as no module is loaded yet: the keys `agent-board.theme` and
   `agent-board.corners`. It writes nothing. `web/tests/unit/page-sources.test.js` and
   `page-styles.test.js` hold these rules.
+- A paired browser sends its device token as `Authorization: Bearer <token>`, but never when it
+  redeems a pairing code. A 401 to a request that carried the token means that the token is dead: the
+  page forgets it, sends the request once more without it and says that this browser is no longer
+  paired. Before each connection to a terminal a paired browser asks for a ticket at
+  `POST /api/terminal-tickets`. A token is never logged or shown.
+- The server's `Content-Security-Policy` (see [Security](../security.md#headers-a-browser-gets))
+  lets the page load and call nothing but the board. Of inline scripts it runs only those of the
+  built `index.html`, by their hashes; inline styles are allowed.
 - A small inline style in `index.html`, ahead of the stylesheet, gives the page its ground in both
   schemes, so the first paint is not white while the stylesheet is on its way. Its two colours are
   those of `tokens.css`: change them together.

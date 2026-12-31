@@ -76,8 +76,9 @@ nobody uses the PC. It is off until you set `AGENT_BOARD_PUSH_NOTIFICATIONS=1` (
 service](updating.md#the-board-service)) and restart the board. A device subscribes with the switches in the
 board's settings.
 
-A device can subscribe only with the board open at an https address under a name of
-`AGENT_BOARD_HOST_NAMES`, on port 443 or the board's port (see [Over tailscale
+A device can subscribe only with the board open at the https address of
+`AGENT_BOARD_HTTPS_ADDRESS`, or under a name of `AGENT_BOARD_HOST_NAMES` on port 443 or the board's
+port (see [Over tailscale
 serve](phone-and-network.md#over-tailscale-serve)), and only with a subscription at Apple's (`web.push.apple.com`) or
 Google's (`fcm.googleapis.com`) push service. No setting adds another. Sending needs a processor with
 the AES, AVX2, ADX and BMI2 instructions and their like, which the TLS library `graviola` uses; on
@@ -86,8 +87,8 @@ one without them nothing is sent, and `agent-board push status` names a missing 
 ### Notifications on a phone
 
 On the PC, switch push notifications on, and serve the board over https with [tailscale
-serve](phone-and-network.md#over-tailscale-serve), with the name in `AGENT_BOARD_HOST_NAMES`, for example
-`mypc.tail1234.ts.net`. The phone needs Tailscale on to reach the board. A notification arrives without
+serve](phone-and-network.md#over-tailscale-serve), with the address in `AGENT_BOARD_HTTPS_ADDRESS`, for example
+`https://mypc.tail1234.ts.net/`. The phone needs Tailscale on to reach the board. A notification arrives without
 Tailscale; what opens from it without Tailscale is [what the device keeps](phone-and-network.md#what-the-device-keeps).
 
 - **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
@@ -210,7 +211,7 @@ sent, there is no relay and no account, and nothing goes to GitHub.
 
 ### Who can subscribe and manage
 
-The board has no sign-in yet, so:
+Subscribing and managing subscriptions ask for no credential yet, so:
 
 - any device that can open the board at its https address can subscribe, at most 8 devices, and then
   gets the notifications, wherever it is, until its subscription ends;

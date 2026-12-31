@@ -25,6 +25,7 @@ See [Phone, network and pairing](phone-and-network.md).
 | ------------------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AGENT_BOARD_LISTEN_ADDRESSES`       | None: `127.0.0.1` only | Extra IP addresses to listen on, separated by commas or spaces.                                                                                                                                             |
 | `AGENT_BOARD_HOST_NAMES`             | None                   | Extra names the board may be opened under. The machine's own name and `<name>.local` are accepted without being listed.                                                                                     |
+| `AGENT_BOARD_HTTPS_ADDRESS`          | None                   | The `https://<host>[:port]/` that phones open, trailing slash included. See [Over tailscale serve](phone-and-network.md#over-tailscale-serve).                                                              |
 | `AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES` | Off                    | `1`, `true` or `yes` lift [the refusal of public addresses](phone-and-network.md#address-classes-and-the-public-address-refusal); `0`, `false`, `no` or no value keep it; any other value stops the server. |
 
 ## Sessions and the page

@@ -39,7 +39,9 @@ To listen on every interface, write `0.0.0.0` (all IPv4 interfaces, loopback inc
 IPv6 interfaces) explicitly; the board never does it on its own. The `Host` header check accepts
 `127.0.0.1`, `localhost`, each configured listen address, each host name, the local name and the
 bare host name, with the port; a name of `AGENT_BOARD_HOST_NAMES` also without it, unless it is an
-IP address or `localhost`. Names match in any letter case; addresses match exactly.
+IP address or `localhost`. It also accepts the host and port of
+[`AGENT_BOARD_HTTPS_ADDRESS`](#over-tailscale-serve). Names match in any letter case; addresses
+match exactly.
 It does not accept `0.0.0.0` or `::` as a name, so with them you must list the address the phone
 uses: under `0.0.0.0`, its IPv4 address in either `AGENT_BOARD_LISTEN_ADDRESSES` or
 `AGENT_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `AGENT_BOARD_LISTEN_ADDRESSES`, because
@@ -48,13 +50,14 @@ and gets no socket of its own. An IP address given in `AGENT_BOARD_HOST_NAMES` i
 a listen address (see below); a public one gets no link on the page.
 
 The Control view's terminal WebSocket checks its `Origin` header against the same names and
-addresses; an `https` origin is accepted for the names of `AGENT_BOARD_HOST_NAMES` only (see
-[Security](security.md)).
+addresses; an `https` origin is accepted for the https address and the names of
+`AGENT_BOARD_HOST_NAMES` only (see [Security](security.md)).
 
 `install` creates the environment file only when there is none, and never changes an existing one.
 If your file is older, add the lines by hand. A fresh file has them commented out.
 
-The board has no authentication, so read [Security](security.md) before you do this.
+The board does not ask for a credential yet, even with [devices paired](#pairing-and-callers), so
+read [Security](security.md) before you do this.
 
 ### Address classes and the public-address refusal
 
@@ -87,7 +90,7 @@ shows a warning, and it shows another whenever `0.0.0.0` or `::` is configured (
 network this machine joins").
 
 The refusal does not protect you on an untrusted network. A laptop on a cafe, hotel or office network
-gets a private address there too, so a wildcard exposes the board, with no authentication, to
+gets a private address there too, so a wildcard exposes the board, which asks for no credential, to
 everyone on that network. List the specific addresses you need instead of `0.0.0.0` or `::`.
 
 If you listened on a public address, or reached the board on one through a wildcard, the board no
@@ -256,9 +259,9 @@ The "Open on phone" panel offers the tailnet address with its own QR code, never
 it. Its default code prefers the local network.
 
 Listening on a tailnet address makes the board reachable from outside your local network, from
-wherever a device of the tailnet is. There is still no authentication, so tailnet membership is the
-only barrier: every device and user in the tailnet, and anyone the tailnet or this machine is shared
-with, can read and drive every session.
+wherever a device of the tailnet is. Until the next release the board asks for no credential there,
+so tailnet membership is the only barrier: every device and user in the tailnet, and anyone the
+tailnet or this machine is shared with, can read and drive every session.
 
 The range `100.64.0.0/10` is not only Tailscale's. Other services use it too, for example Cloudflare
 WARP, or a provider's carrier-grade NAT that hands out such an address directly. The board cannot
@@ -272,10 +275,14 @@ the listed one is served, which is the setup to use.
 with a certificate from Tailscale. The board itself still speaks plain HTTP. A phone needs this
 address for [notifications](notifications.md#notifications-on-a-phone).
 
-Put the full name in `AGENT_BOARD_HOST_NAMES`, for example
-`AGENT_BOARD_HOST_NAMES=mypc.tail1234.ts.net`, and run
-`systemctl --user restart agent-board.service`. `AGENT_BOARD_LISTEN_ADDRESSES` is not needed for
-this. Then serve the board on one of two https ports; any other is refused:
+Set `AGENT_BOARD_HTTPS_ADDRESS` to the address the phone is to open, for example
+`AGENT_BOARD_HTTPS_ADDRESS=https://mypc.tail1234.ts.net/`, and run
+`systemctl --user restart agent-board.service`. The value is `https://<host>/` or
+`https://<host>:<port>/`, with the trailing slash and nothing after it. An empty value counts as
+unset, and any other form stops the server with a configuration error. The board accepts that host
+and port, so the name needs no entry in `AGENT_BOARD_HOST_NAMES`, and pairing links and QR codes
+use the address. `AGENT_BOARD_LISTEN_ADDRESSES` is not needed for this. Then serve the board on
+https port 443 or on the board's port, and write the address to match:
 
 ```sh
 tailscale serve --bg --https=7433 http://127.0.0.1:7433   # https://mypc.tail1234.ts.net:7433/
@@ -286,7 +293,8 @@ On Linux this may need `sudo`, or your user set as Tailscale's operator. On the 
 needs that port on the machine's tailnet address, so it clashes with a board that listens on that
 address, on `0.0.0.0` or on `::`; then use 443.
 
-- There is no sign-in: every device and user of the tailnet can read and steer every session.
+- Until the next release, every device and user of the tailnet reaches the board without a
+  credential and can read and steer every session.
 - `agent-board cleanup` works on the machine itself only.
 - Never use `tailscale funnel`: it puts the board on the public internet.
 - Never use `--tcp` or `--tls-terminated-tcp`: they pass raw bytes on from loopback, so the board
@@ -316,9 +324,56 @@ agent-board devices revoke <name>    # end a device's pairing
 agent-board callers                  # who has called the board, and what would be refused
 ```
 
-A pairing code pairs one device, within 10 minutes, and at most 5 can wait at once. The device
-trades it for its device token at `POST /api/pairing-codes/redeem`; the board's page does not do
-this yet. A paired device can also make pairing codes, list the devices and revoke them, over the
-port. `callers` shows what the server has counted since it started, which it keeps in memory only.
-When the server does not take one of these commands over the owner's channel, the command says to
-update the board server or restart it.
+A paired device can also make pairing codes, list the devices and revoke them, over the port.
+`callers` shows what the server has counted since it started, which it keeps in memory only. When
+the server does not take one of these commands over the owner's channel, the command says to update
+the board server or restart it.
+
+Pairing is optional: a browser that is not paired is never made to pair. What a device token
+protects, and what it does not, is in [Security](security.md#what-a-device-token-protects).
+
+### Pairing a device
+
+1. For a phone, set [`AGENT_BOARD_HTTPS_ADDRESS`](#over-tailscale-serve) first. Without it the
+   pairing link leads to the PC itself only, and `agent-board pair` says so and names the setting.
+2. Run `agent-board pair` on the PC. It prints a code, how long it is good for, the pairing link
+   and, with the https address set, the link as a QR code.
+3. On the device, do one of these:
+   - scan the QR code or open the link. The board opens at its pairing screen with the code filled
+     in; press "Pair".
+   - open the board, choose "Pair this browser" and type the code, or paste the whole link into the
+     same field; press "Pair".
+
+The pairing screen suggests a name for the device from its browser, such as "Firefox on Linux",
+which you can change. A name given with `agent-board pair --name` is used instead. A paired browser
+says which name it is paired as. In a paired browser, "Open on phone" can make a code too and show
+its link as a pairing QR code; without `AGENT_BOARD_HTTPS_ADDRESS` it names the setting instead.
+
+A code pairs one device, within 10 minutes, and at most 5 can wait at once. The link carries it
+after `#`, which a browser does not send to the server, and the page removes it from the address at
+once.
+
+**Each address is paired by itself,** because the browser keeps what it stores for one address apart
+from every other. `http://127.0.0.1:7433/` on the PC, the https address and the app on the Home
+Screen each need a code of their own. A QR code scanned with an iPhone's camera opens in Safari, so
+to pair the Home Screen app, open the app and type the code or paste the link there.
+
+**The userscript** on GitHub (see [Deploys](deploys.md)) is paired by itself too. In the userscript
+manager's menu on a GitHub page, choose "Pair with the board" and enter a code or a pairing link. It
+pairs as "GitHub userscript".
+
+### A lost phone
+
+1. On the PC, find its name with `agent-board devices` and run `agent-board devices revoke <name>`,
+   with quotes around a name that has spaces. Its token and the codes it made stop working, and the
+   terminals it opened are closed.
+2. Remove the phone from your tailnet in Tailscale's admin console. **Revoking alone does not keep
+   it out:** the board still serves a caller that shows no token. If the phone also knows a Wi-Fi
+   network on which the board listens, change that network's password or stop listening there.
+3. Look through `agent-board devices` for devices that you do not know, as a paired device can pair
+   others, and revoke them.
+4. If it had notifications, find it with `agent-board push list` and run
+   `agent-board push remove <id>`.
+
+The phone still has [the last board it read](#what-the-device-keeps). A browser whose pairing was
+revoked forgets its token at its next request and says that it is no longer paired.

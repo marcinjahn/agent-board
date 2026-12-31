@@ -160,6 +160,8 @@ draws it in its own lists, so it is no view's `item_kind`.
 A view module is a `.ts` file of `web/src/views/` whose default export is one object, the view's
 declaration. The page registers every file of that directory. A module uses no browser global:
 no `window`, `document`, `localStorage`, `fetch` or timer. All it draws with is `tools`.
+A view never builds an address of the board: it names its detail by a path below `api/`, and the page
+makes the request.
 
 A complete module of a written view, `web/src/views/reviews.ts`:
 

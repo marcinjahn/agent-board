@@ -1,7 +1,7 @@
 # Security
 
-The board has no authentication yet: [pairing a device](phone-and-network.md#pairing-and-callers) is built, and optional
-until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
+The board does not require a credential yet: [pairing a device](phone-and-network.md#pairing-and-callers) is optional,
+and [a device token protects little](#what-a-device-token-protects) until it does. It speaks plain HTTP with no TLS, though [`tailscale
 serve`](phone-and-network.md#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
 every session's board (titles, items and answers), answer decisions, tick actions as done, send
 [messages](items.md#a-message-from-the-reading-view) into sessions, archive sessions, queue
@@ -52,11 +52,10 @@ A session started this way can be reached by its name before it registers, when 
 /api/start/<name>/ending` ends it; `GET /api/board` lists its name and directory. Both work only for
 sessions the board server itself started and only until they register; after that they answer 409
 with the `sid`, though a connection to the terminal that is already open stays open. Nothing started
-from a desk terminal becomes reachable by name. Like everything on the board, they need no
-authentication.
+from a desk terminal becomes reachable by name. Like most of the board, they ask for no credential.
 
 They can also give images to controllable sessions: `POST /api/sessions/<sid>/images` stores an image
-in the state directory and answers its path, with no authentication either. Like every endpoint that
+in the state directory and answers its path, with no credential either. Like every endpoint that
 writes, it takes only JSON and goes through the `Host` header check. What bounds it: an image is at
 most 5 MiB and must begin as a PNG, JPEG, GIF or WebP does, whatever it is called; the server chooses
 the file's name, so nothing in a request becomes part of a path; and the images directory holds at
@@ -99,7 +98,7 @@ address of a pull request or commit that cannot be read, never what `gh` printed
 
 With [usage of Claude subscriptions](usage.md#usage-of-claude-subscriptions) on, any device that can open the
 board, and any program or session on the PC, cages included, can read the aliases, percentages and
-reset times, because the board has no sign-in yet. So do not make an alias something private.
+reset times, because the board asks for no credential to read them yet. So do not make an alias something private.
 
 Any device that can open the board, and any program or session on the PC, cages included, can also
 read how much CPU and memory the PC and each running session use (see [CPU and memory of this
@@ -174,8 +173,8 @@ an agent does and change nothing of the session's state. The line of `agent-boar
 finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
 who can reach the board can post one. These entries are frequent, so
 the log moves to `events.jsonl.1` sooner and reaches less far back. An event is accepted
-only for a session that is linked, under the name in its link, and with no authentication, like
-everything else: whoever can reach the board can post one and change what is shown.
+only for a session that is linked, under the name in its link, and with no credential asked, like
+most of the board: whoever can reach the board can post one and change what is shown.
 
 Who can reach it:
 
@@ -218,7 +217,8 @@ private too. List specific addresses there.
 If you listen on a tailnet address (see [Reaching the board over
 Tailscale](phone-and-network.md#reaching-the-board-over-tailscale)) or use
 [`tailscale serve`](phone-and-network.md#over-tailscale-serve), every device and user in the tailnet can read and
-drive every session, from outside your local network. Tailnet membership is then the only barrier.
+drive every session, from outside your local network. Until the next release they need no credential
+for that, so tailnet membership is then the only barrier.
 
 The `Host` header check and the requirement that requests carry JSON only keep web pages in a
 browser from driving the board. They do not protect it from local programs, and they do not protect
@@ -230,8 +230,8 @@ board without the browser asking first. The terminal WebSocket (`GET /api/sessio
 and `GET /api/start/<name>/terminal` for a starting session) therefore checks the `Origin` header,
 which the browser sets to the page that opens it, and refuses with 403 unless it is `http://`
 followed by a name or address the `Host` header check accepts, with the port (none means port 80),
-or `https://` followed by a name of `AGENT_BOARD_HOST_NAMES` that is not an IP address or
-`localhost`, with the board's port or none. Any other `https` origin, a request with no `Origin`
+or `https://` followed by the host and port of `AGENT_BOARD_HTTPS_ADDRESS`, or by a name of
+`AGENT_BOARD_HOST_NAMES` that is not an IP address or `localhost`, with the board's port or none. Any other `https` origin, a request with no `Origin`
 header at all and the origin `null` are refused. This keeps web pages out; like the other
 checks, it does not stop a program that sends any `Origin` it likes.
 
@@ -318,3 +318,38 @@ only), `from` (`a page`) and the `remote` address of the requester when known. I
 and no prompt, and one that failed is not recorded there.
 
 A window opened for a running session from the page is recorded as a `session_window_opened` event.
+
+## What a device token protects
+
+[Pairing](phone-and-network.md#pairing-a-device) gives a browser or the userscript a device token,
+which it sends with its requests as `Authorization: Bearer <token>`. With it:
+
+- the device can make pairing codes, list the paired devices and revoke them. A caller that shows
+  neither a token nor the owner's channel cannot;
+- a paired browser asks for a terminal ticket before each connection to a terminal, so revoking it
+  closes the terminals it opened;
+- a token that was revoked is refused on every route. The page and the userscript then forget it,
+  say that this browser is no longer paired and go on without it.
+
+It does **not** close the board to others. Until the next release every device of the tailnet, and
+everything else that can reach the board, is served without a credential, apart from the routes that
+say otherwise on this page. So revoking a device does not keep it out; see [A lost
+phone](phone-and-network.md#a-lost-phone).
+
+The server keeps a digest of each token, not the token, and logs none. The browser keeps its token
+for the address it paired at, so whoever can use that browser can use the token. Over plain `http` to
+another machine, others on the network can read a pairing code or a token as they pass.
+
+## Headers a browser gets
+
+The server sets two headers on every reply:
+
+- `Content-Security-Policy: default-src 'self'; script-src 'self' <hashes>; style-src 'self'
+  'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self';
+  object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. `<hashes>` are the
+  SHA-256 hashes of the page's own inline scripts, which the server computes from the page it serves.
+  Only styles may stand inline otherwise.
+- `X-Frame-Options: DENY`.
+
+So the page loads and calls nothing but the board, runs no script that someone puts into it, and
+cannot be shown inside another site's frame.
