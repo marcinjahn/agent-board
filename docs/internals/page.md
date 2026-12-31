@@ -1108,7 +1108,14 @@ with the script and the stylesheet it names.
   with the same choices of the reader: session, place, search, arrangement, widths, open folds. So
   nothing is new at the first drawing, after the kept board, after a switch or a search, and nor is
   the content of a custom view whose details have only just come (a plan says so by `aria-busy`). A
-  row is told by its id, and one that stands in another group than before has arrived there.
+  row is told by its id, and one that stands in another group than before has arrived there. A mark
+  that turns from amber to grey with the same drawing has changed its colour alone.
+- What has left a list, in the same sense, fades out as a copy (`leaving-copies.ts`) while the list
+  closes in the layout at once; what closes up waits `--motion-follow-delay` for it. The copy is
+  inert, hidden from assistive technology and without ids, lies where the part was seen, under the
+  rows that glide, and is never read as a part of the page, so it takes no press, focus or place.
+  It goes when its animation ends, or by a timer where none runs, and at once on a switch or a
+  search. A row that only came to another group glides and leaves no copy.
 - The layout is final at once and movements are transforms, opacity and colour, played with
   `element.animate`, so that they stay apart from the reader's place, which is read from the layout.
   `keepPlace()` runs under `atRest()`, which holds every running movement at its end while the change

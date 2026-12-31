@@ -28,7 +28,8 @@ export function isInOverview(element: Element | null): boolean {
 function allRows(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(
-      "#app :is([data-item], [data-step])",
+      /* Not the copy of a row that is fading out. */
+      "#app :is([data-item], [data-step]):not(.leaving *)",
     ),
   ];
 }

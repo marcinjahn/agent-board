@@ -409,6 +409,17 @@
     .wrap[data-arrangement="desk"] .tabs-more {
       z-index: 4;
     }
+
+    /* A raised card would hide the copy that fades over it. What holds the copy is raised as a
+       whole instead. */
+    .wrap[data-arrangement="desk"] .main-scroll :has(> .leaving) {
+      position: relative;
+      z-index: 4;
+    }
+
+    .wrap[data-arrangement="desk"] .main-scroll :has(> .leaving) .grouped-rows {
+      z-index: auto;
+    }
   }
 
   /* ---------- phone ---------- */

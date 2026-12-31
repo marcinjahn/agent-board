@@ -1947,6 +1947,31 @@
       z-index: 2;
     }
 
+    /* The copy of what has left a list. It takes no room, and rows that glide pass over it. */
+    .leaving {
+      position: absolute;
+      top: 0;
+      inset-inline: 0;
+      height: 0;
+      pointer-events: none;
+      overflow-anchor: none;
+    }
+
+    .leaving > div {
+      position: absolute;
+      top: 0;
+      left: 0;
+    }
+
+    :where(:has(> .leaving)) {
+      position: relative;
+    }
+
+    :where([data-gliding]:not(li)) {
+      position: relative;
+      z-index: 1;
+    }
+
     /* The tint of a row that has just come, of which only the opacity moves. */
     .grouped-rows > li[data-arrived]::after {
       content: "";

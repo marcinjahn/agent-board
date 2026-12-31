@@ -196,6 +196,73 @@ test("the row the place is kept on stays in every frame", async ({
   await stays();
 });
 
+test("a row that leaves fades while the rows below close up", async ({
+  page,
+  context,
+  board,
+  sessions,
+}) => {
+  const { sid } = await addShelves(sessions);
+  await page.clock.install();
+  await freezeMotions(page, context);
+  await page.goto(`/#${sid}`);
+  const next = rowOf(page, "shelf-02");
+  await expect(next).toBeVisible();
+  const before = (await rectangleOf(next)).top;
+
+  await board.cli("done", "--session", sid, "shelf-01");
+  await poll(page);
+  const copy = page.locator("#main-items .leaving");
+  await expect(copy).toHaveAttribute("aria-hidden", "true");
+  await expect(copy).toHaveAttribute("inert", "");
+  await expect(copy).toHaveCSS("pointer-events", "none");
+  await expect(copy).toContainText("Label shelf 01");
+  await expect(copy.locator("[id], [data-item]")).toHaveCount(0);
+  await expect(rowOf(page, "shelf-01")).toHaveCount(0);
+  expect(
+    await copy
+      .locator("button")
+      .first()
+      .evaluate((button: HTMLElement) => {
+        button.focus();
+        return document.activeElement === button;
+      }),
+  ).toBe(false);
+
+  await holdMotionsAt(page, 1600);
+  const after = (await rectangleOf(next)).top;
+  await holdMotionsAt(page, 210);
+  const between = (await rectangleOf(next)).top;
+  expect(after).toBeLessThan(before);
+  expect(between).toBeGreaterThan(after);
+  expect(between).toBeLessThan(before);
+  await next.click();
+  await expect(openedSheet(page)).toContainText("Label shelf 02");
+  await finishMotions(page);
+  await expect(copy).toHaveCount(0);
+});
+
+test("the row the place is kept on stays while a row above it leaves", async ({
+  page,
+  context,
+  board,
+  sessions,
+}, { project }) => {
+  const { sid } = await addShelves(sessions);
+  await page.clock.install();
+  await freezeMotions(page, context);
+  await page.goto(`/#${sid}`);
+  const read = rowOf(page, "shelf-10");
+  await scrollRowTo(listsScroller(page, project.name), read, 250);
+  const { top } = await rectangleOf(read);
+
+  await board.cli("done", "--session", sid, "shelf-02");
+  await poll(page);
+  await expect(page.locator("#main-items .leaving")).toBeAttached();
+  for (const at of await topsThroughMotion(page, read))
+    expect(Math.abs(at - top)).toBeLessThanOrEqual(1);
+});
+
 test("nothing moves where motion is not wanted", async ({
   page,
   board,
@@ -212,4 +279,9 @@ test("nothing moves where motion is not wanted", async ({
   await expect(rowOf(page, "new-shelf")).toBeVisible();
   expect(await motions(page)).toEqual([]);
   await expect(page.locator("[data-arrived], [data-grew]")).toHaveCount(0);
+
+  await board.cli("done", "--session", sid, "shelf-01");
+  await poll(page);
+  await expect(rowOf(page, "shelf-01")).toHaveCount(0);
+  await expect(page.locator(".leaving")).toHaveCount(0);
 });

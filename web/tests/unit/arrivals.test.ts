@@ -92,6 +92,54 @@ describe("what a drawing brings", () => {
   });
 });
 
+describe("what a drawing takes away", () => {
+  it("tells a row that is gone", () => {
+    const news = newsOf(drawing([row("a"), row("b")]), drawing([row("b")]));
+    expect([...news.left]).toEqual(["a"]);
+  });
+
+  it("does not take a row that moved to another group for one that left", () => {
+    const news = newsOf(
+      drawing([row("a", "open")]),
+      drawing([row("a", "finished")]),
+    );
+    expect([...news.left]).toEqual([]);
+  });
+
+  it.each([
+    ["at the first drawing", {}],
+    ["after a switch or a search", { items: "session-two" }],
+  ])("tells none %s", (_, was: Record<string, string>) => {
+    const news = newsOf(drawing([row("a")], [], was), drawing([]));
+    expect([...news.left]).toEqual([]);
+  });
+
+  it("tells none of an area that is no longer on screen", () => {
+    const news = newsOf(drawing([row("a")]), drawing([], [], {}));
+    expect([...news.left]).toEqual([]);
+  });
+});
+
+describe("a mark that changes its colour", () => {
+  const toned = (tone: string): Sign => ({ ...mark("a", "bell"), tone });
+  const changed = (was: string, is: string) => [
+    ...newsOf(
+      drawing([row("a")], [toned(was)]),
+      drawing([row("a")], [toned(is)]),
+    ).changed,
+  ];
+
+  it("is no change from amber to grey", () => {
+    expect(changed("grouped-mark needs", "grouped-mark idle")).toEqual([]);
+  });
+
+  it("is a change between other colours", () => {
+    expect(changed("grouped-mark idle", "grouped-mark needs")).toEqual([
+      "a/mark",
+    ]);
+  });
+});
+
 describe("what counts as nothing new", () => {
   const rows = [row("a"), row("b")];
   const signs = [mark("a", "done"), count("b", 2)];

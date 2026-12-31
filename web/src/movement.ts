@@ -1,8 +1,10 @@
-/* The movements a redraw of the page brings: what comes fades in, what is pushed aside glides to
-   its new place, and a changed mark or count shows that it changed. The layout is final at once;
-   only what is drawn follows, by transforms and opacity. */
+/* The movements a redraw of the page brings: what comes fades in, what goes fades out, what is
+   pushed aside or has room made glides to its new place, and a changed mark or count shows that it
+   changed. The layout is final at once; only what is drawn follows, by transforms and opacity. */
 
 import { cssMilliseconds, cssValue } from "./css-values.ts";
+import { dropCopies, fadeCopy, isInCopy } from "./leaving-copies.ts";
+import type { Drawn } from "./leaving-copies.ts";
 import { newsOf } from "./rules/arrivals.ts";
 import type { Block, Drawing, News, Sign } from "./rules/arrivals.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -14,9 +16,19 @@ import * as SelectionStore from "./stores/selection.ts";
 /* What the reader chose to see, apart from what shows in the elements themselves. */
 type Choices = { page: string; sessions: string };
 
-type Place = { element: HTMLElement; left: number; top: number };
+type Place = Drawn & {
+  /* Whether it comes in and goes out by itself. */
+  isPart: boolean;
+  /* The heading of a group, which may go while the rows of the group move on. */
+  head: Drawn | null;
+};
+
+/* What comes and goes visibly; the other blocks only glide. */
+const PARTS =
+  ".grouped-rows > li, .rail-session, .grouped, .folded-end, .warnings-line, .note, .window-notice, #pause-all-report";
 
 type Reading = Drawing & {
+  areaElements: ReadonlyMap<string, HTMLElement>;
   /* The blocks that have a box, by their keys and in the order of the document. */
   places: ReadonlyMap<string, Place>;
   signElements: ReadonlyMap<string, HTMLElement>;
@@ -40,6 +52,7 @@ export function inMotion(change: () => void): void {
   }
   if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) {
     drawnChoices = null;
+    dropCopies();
     change();
     return;
   }
@@ -60,6 +73,7 @@ export function atRest(read: () => void): void {
 function changeAndPlay(change: () => void): void {
   /* What comes in is read where it will stand, what glides where it is seen. */
   withEnded([...entries], () => {
+    const chosen = drawnChoices?.page;
     const before = readPage(drawnChoices);
     /* The new movements start where these have brought the blocks. */
     for (const glide of glides) glide.cancel();
@@ -68,7 +82,14 @@ function changeAndPlay(change: () => void): void {
     drawnChoices = choicesNow();
     const after = readPage(drawnChoices);
     const news = newsOf(before, after);
-    playBlocks(before, after, news);
+    /* A copy stays only while its area does and its part has not come back. */
+    if (drawnChoices.page !== chosen) dropCopies();
+    else
+      dropCopies((key, area) => news.known.has(area) && !after.places.has(key));
+    const faded = playLeaving(before, after, news);
+    /* What closes up waits for what goes. */
+    const delay = faded ? cssMilliseconds("--motion-follow-delay") : 0;
+    playBlocks(before, after, news, delay);
     playSigns(after, news);
   });
 }
@@ -150,13 +171,16 @@ function nameOf(block: HTMLElement): string {
 function readPage(choices: Choices | null): Reading {
   const areas = new Map<string, string>();
   const areaKeys = new Map<Element, string>();
+  const areaElements = new Map<string, HTMLElement>();
   for (const area of document.querySelectorAll<HTMLElement>(
     "#app, #main-scroll, #main-items, #main-initiative, #deploys-place, #sessions, #tabs, #sessions-rail, #places-row, #phone-bar, .custom-view, section.plan",
   )) {
+    if (isInCopy(area)) continue;
     const outer = nearest(areaKeys, area.parentElement) ?? "";
     const key = area.id || outer + "/" + area.dataset.view;
     areaKeys.set(area, key);
     if (!choices || !hasBox(area)) continue;
+    areaElements.set(key, area);
     const open = [...area.querySelectorAll('[aria-expanded="true"]')].map(
       (element) => element.closest("[id]")?.id,
     );
@@ -174,7 +198,7 @@ function readPage(choices: Choices | null): Reading {
     ".grouped, .folded-end, .grouped-rows > li, .rail-session, .warnings-line, .note, .window-notice, .plan-head, .view-line, .pause-all, #pause-all-question, #pause-all-report, #deploys-hub, .empty",
   )) {
     const area = nearest(areaKeys, element);
-    if (area === undefined || !hasBox(element)) continue;
+    if (area === undefined || !hasBox(element) || isInCopy(element)) continue;
     let key = area + "|" + nameOf(element);
     while (places.has(key)) key += "+";
     const holder = element.parentElement?.closest(
@@ -185,8 +209,25 @@ function readPage(choices: Choices | null): Reading {
       area,
       group: holder?.getAttribute("aria-labelledby") ?? holder?.id ?? null,
     });
-    const { left, top } = element.getBoundingClientRect();
-    places.set(key, { element, left, top });
+    const within: Element[] = [];
+    for (
+      let at = element.parentElement;
+      at && !areaKeys.has(at);
+      at = at.parentElement
+    )
+      within.push(at);
+    const head = element.querySelector<HTMLElement>(":scope > .grouped-head");
+    places.set(key, {
+      element,
+      within,
+      box: element.getBoundingClientRect(),
+      isPart: element.matches(PARTS),
+      head: head && {
+        element: head,
+        within: [element, ...within],
+        box: head.getBoundingClientRect(),
+      },
+    });
     blockKeys.set(element, key);
   }
 
@@ -196,7 +237,7 @@ function readPage(choices: Choices | null): Reading {
     ".grouped-mark, .count, .grouped-number, .plan-count",
   )) {
     const area = nearest(areaKeys, element);
-    if (area === undefined || !hasBox(element)) continue;
+    if (area === undefined || !hasBox(element) || isInCopy(element)) continue;
     const isMark = element.matches(".grouped-mark");
     const holder = element.closest("[id]")?.id;
     let key = `${area}|${holder}|${isMark ? "mark" : "count"}`;
@@ -206,14 +247,15 @@ function readPage(choices: Choices | null): Reading {
       key,
       area,
       owner: nearest(blockKeys, element) ?? area,
-      value: isMark ? element.getAttribute("class") + element.innerHTML : text,
+      value: isMark ? element.innerHTML : text,
+      tone: isMark ? element.className : undefined,
       counted:
         isMark || element.matches(".plan-count") ? null : parseInt(text, 10),
     });
     signElements.set(key, element);
   }
 
-  return { areas, blocks, signs, places, signElements };
+  return { areas, blocks, signs, areaElements, places, signElements };
 }
 
 /* ---------- playing ---------- */
@@ -244,7 +286,39 @@ function track(running: Set<Animation>, animation: Animation): Animation {
   return animation;
 }
 
-function playBlocks(before: Reading, after: Reading, news: News): void {
+/* Says whether anything fades out. */
+function playLeaving(before: Reading, after: Reading, news: News): boolean {
+  const covered = new Map<Element, true>();
+  const stayed = [...before.places]
+    .filter(([key]) => after.places.has(key))
+    .map(([, { element }]) => element);
+  let faded = false;
+  /* In the order of the document, so that a group comes before what it holds. */
+  for (const { key, area } of before.blocks) {
+    if (!news.left.has(key)) continue;
+    const place = before.places.get(key)!;
+    const { element } = place;
+    const home = after.areaElements.get(area);
+    /* An element that is still on the page shows something else now. */
+    if (!home || !place.isPart || element.isConnected) continue;
+    if (nearest(covered, element.parentElement)) continue;
+    /* A group whose rows move on loses only its heading. */
+    const keepsRows = stayed.some((other) => element.contains(other));
+    const drawn = keepsRows ? place.head : place;
+    if (!drawn) continue;
+    if (!keepsRows) covered.set(element, true);
+    fadeCopy(key, area, home, drawn);
+    faded = true;
+  }
+  return faded;
+}
+
+function playBlocks(
+  before: Reading,
+  after: Reading,
+  news: News,
+  delay: number,
+): void {
   const shifts = new Map<Element, Offset>();
   const entered = new Map<Element, true>();
   const stayed = [...after.places]
@@ -252,11 +326,11 @@ function playBlocks(before: Reading, after: Reading, news: News): void {
     .map(([, { element }]) => element);
   for (const { key, area } of after.blocks) {
     if (!news.known.has(area)) continue;
-    const { element, left, top } = after.places.get(key)!;
+    const { element, box, isPart } = after.places.get(key)!;
     const old = before.places.get(key);
     const arrival = news.arrived.get(key);
     if (old) {
-      const full = { x: old.left - left, y: old.top - top };
+      const full = { x: old.box.left - box.left, y: old.box.top - box.top };
       /* A holder carries what it holds along. */
       const carried = nearest(shifts, element.parentElement) ?? { x: 0, y: 0 };
       shifts.set(element, full);
@@ -264,12 +338,11 @@ function playBlocks(before: Reading, after: Reading, news: News): void {
         element,
         { x: full.x - carried.x, y: full.y - carried.y },
         arrival === "moved",
+        delay,
       );
     } else if (
       arrival === "new" &&
-      element.matches(
-        ".grouped-rows > li, .rail-session, .grouped, .folded-end, .warnings-line, .note, .window-notice",
-      ) &&
+      isPart &&
       !nearest(entered, element.parentElement)
     ) {
       /* A group that takes rows over brings only its heading. */
@@ -330,7 +403,12 @@ function enter(element: HTMLElement): void {
     );
 }
 
-function glide(element: HTMLElement, from: Offset, travelled: boolean): void {
+function glide(
+  element: HTMLElement,
+  from: Offset,
+  travelled: boolean,
+  delay: number,
+): void {
   const tinted = travelled && element.matches("li");
   const moves = Math.abs(from.x) >= 0.5 || Math.abs(from.y) >= 0.5;
   const animations: Animation[] = [];
@@ -345,6 +423,8 @@ function glide(element: HTMLElement, from: Offset, travelled: boolean): void {
         {
           duration: cssMilliseconds("--motion-glide"),
           easing: cssValue("--motion-glide-ease"),
+          delay,
+          fill: "backwards",
           /* On top of an entry that is still running. */
           composite: "add",
         },

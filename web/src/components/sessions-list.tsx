@@ -386,12 +386,12 @@ export function scrollListTo(top: number): void {
    board re-renders on every refresh and must not pull a list the user is scrolling. */
 export function revealNewCurrentTab(): void {
   if (!inPage()) return;
-  const { nav } = elements();
+  const { nav, list } = elements();
   const current = DeploysStore.chosen.value
     ? DEPLOYS
     : SelectionStore.sid.value;
   if (nav.hidden || DrawingStore.listSid.value === current) return;
-  const tab = nav.querySelector('.tab[aria-current="true"]');
+  const tab = list.querySelector('.tab[aria-current="true"]');
   if (!tab) return;
   DrawingStore.listSid.value = current;
   const seen = nav.getBoundingClientRect();

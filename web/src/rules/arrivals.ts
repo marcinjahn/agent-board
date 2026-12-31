@@ -17,6 +17,8 @@ export type Sign = {
   value: string;
   /** The number of a count; null for a mark. */
   counted: number | null;
+  /** The classes that colour a mark, which are no part of its `value`. */
+  tone?: string;
 };
 
 export type Drawing = {
@@ -32,6 +34,8 @@ export type News = {
   known: ReadonlySet<string>;
   /** The blocks that came, and those that came to another group. */
   arrived: ReadonlyMap<string, "new" | "moved">;
+  /** The blocks that are gone from their area. One that only came to another group is not. */
+  left: ReadonlySet<string>;
   /** The signs that show another value. */
   changed: ReadonlySet<string>;
   /** The counts that grew, which are not among `changed`. */
@@ -40,6 +44,15 @@ export type News = {
 
 function byKey<One extends { key: string }>(ones: readonly One[]) {
   return new Map(ones.map((one) => [one.key, one]));
+}
+
+/* A mark that turns from amber to grey with the same drawing only changes its colour. */
+function looksChanged(old: Sign, now: Sign): boolean {
+  if (old.value !== now.value) return true;
+  if (old.tone === now.tone) return false;
+  const has = (sign: Sign, tone: string) =>
+    !!sign.tone?.split(" ").includes(tone);
+  return !(has(old, "needs") && has(now, "idle"));
 }
 
 export function newsOf(before: Drawing, after: Drawing): News {
@@ -58,21 +71,29 @@ export function newsOf(before: Drawing, after: Drawing): News {
     else if (old.group !== group) arrived.set(key, "moved");
   }
 
+  const blocksAfter = byKey(after.blocks);
+  const left = new Set(
+    before.blocks
+      .filter(({ key, area }) => known.has(area) && !blocksAfter.has(key))
+      .map(({ key }) => key),
+  );
+
   const signsBefore = byKey(before.signs);
   const changed = new Set<string>();
   const grew = new Set<string>();
-  for (const { key, area, owner, value, counted } of after.signs) {
+  for (const sign of after.signs) {
+    const { key, area, owner, counted } = sign;
     /* What has just come shows its signs as part of itself. */
     if (!known.has(area) || arrived.get(owner) === "new") continue;
     const old = signsBefore.get(key);
     if (!old) {
       if (counted !== null) grew.add(key);
-    } else if (old.value !== value) {
+    } else if (looksChanged(old, sign)) {
       const larger =
         counted !== null && old.counted !== null && counted > old.counted;
       (larger ? grew : changed).add(key);
     }
   }
 
-  return { known, arrived, changed, grew };
+  return { known, arrived, left, changed, grew };
 }
