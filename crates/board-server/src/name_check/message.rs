@@ -195,10 +195,7 @@ mod tests {
             answered_addresses(&avahi_answer(), ID, "workstation.local.x"),
             NONE
         );
-        assert_eq!(
-            answered_addresses(&avahi_answer(), ID, "workstation.local"),
-            NONE
-        );
+        assert_eq!(answered_addresses(&avahi_answer(), ID, "NAS.local"), NONE);
     }
 
     #[test]
