@@ -1511,8 +1511,10 @@
     margin-inline: var(--space-3);
   }
 
-  /* The sentence of a session without a group that waits. */
-  .items-empty {
+  /* The sentence of a session without a group that waits, and what is said above the groups of the
+     deploys. */
+  .items-empty,
+  .deploys-not-read {
     padding: var(--space-5) 28px 0;
   }
 
@@ -2284,45 +2286,66 @@
     margin-top: var(--space-1);
   }
 
-  /* One line at any width. The current step gives way only once the others have no room left. */
+  /* One line, but on a phone. A step without room goes whole to a second line, which is out of sight:
+     the earliest first, then the last, and the current one is cut only once it stands alone. */
   .deploy-steps-line {
     display: flex;
-    gap: var(--space-1);
+    flex-flow: row-reverse wrap;
+    justify-content: flex-end;
+    column-gap: var(--space-1);
+    height: 1lh;
     overflow: hidden;
     white-space: nowrap;
   }
 
-  .deploy-steps-before,
+  /* The current step and what comes after it. */
+  .deploy-steps-tail {
+    display: flex;
+    column-gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .deploy-steps-after {
     display: flex;
     flex: 0 9999 auto;
-    gap: var(--space-1);
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  /* Cut at its start, which is the farthest from the current step. */
-  .deploy-steps-before {
-    justify-content: flex-end;
-  }
-
-  /* A step without room goes to a second line, which is out of sight. */
-  .deploy-steps-after {
     flex-wrap: wrap;
+    column-gap: var(--space-1);
+    min-width: 0;
     height: 1lh;
+    overflow: hidden;
   }
 
   .deploy-steps-more {
     flex: none;
     color: var(--ink-3);
+    white-space: nowrap;
   }
 
   .deploy-step {
     display: flex;
     flex: none;
-    align-items: center;
     gap: var(--space-1);
+  }
+
+  /* As wide as its drawing, so that no edge cuts it and none touches the next. */
+  .deploy-step > .grouped-mark {
+    width: var(--space-4);
     height: 1lh;
+  }
+
+  .deploy-step-words {
+    display: flex;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .deploy-step-note::before {
+    content: "(";
+  }
+
+  .deploy-step-note::after {
+    content: ")";
   }
 
   .deploy-step.expected {
@@ -2335,10 +2358,20 @@
     color: var(--ink);
   }
 
-  .deploy-step.current > .deploy-step-name {
+  .deploy-step-time {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .deploy-step.current :is(.deploy-step-name, .deploy-step-note) {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* What a gate waits for is said as long as there is room for it. */
+  .deploy-step.current .deploy-step-name {
+    flex-shrink: 9999;
   }
 
   .deploy-read-run {
@@ -2347,10 +2380,37 @@
     gap: var(--space-1);
   }
 
+  li + .deploy-read-run {
+    margin-top: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line);
+  }
+
+  .deploy-read-run h4 {
+    color: var(--ink);
+    font-size: var(--text-body);
+  }
+
+  /* The name and the state of a job. A long name breaks beside its chip, which stays whole. */
+  .deploy-job-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .deploy-job-head > :first-child {
+    min-width: 0;
+    color: var(--ink);
+  }
+
+  .deploy-job-head > .chip {
+    flex: none;
+  }
+
   .deploy-read-run > ul {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
     margin: 0;
     padding: 0 0 0 var(--space-3);
     list-style: none;
@@ -4505,6 +4565,45 @@
     .deploy-step:not(.current) > :not(.grouped-mark) {
       display: none;
     }
+
+    /* The current step is said whole. The marks before it go above it where they have no room
+       beside it. */
+    .deploy-steps-line {
+      flex-wrap: wrap-reverse;
+      align-items: start;
+      height: auto;
+      overflow: visible;
+      white-space: normal;
+    }
+
+    .deploy-steps-tail {
+      flex-wrap: wrap;
+    }
+
+    .deploy-steps-after {
+      flex-shrink: 1;
+      height: auto;
+      overflow: visible;
+    }
+
+    .deploy-step-words {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+
+    .deploy-step-time {
+      display: inline-block;
+      margin-inline-start: var(--space-1);
+    }
+
+    .deploy-step-note {
+      display: block;
+    }
+
+    .deploy-step-note::before,
+    .deploy-step-note::after {
+      content: none;
+    }
   }
 
   /* No keyboard to hint at on touch screens */
@@ -4541,6 +4640,12 @@
     .changes-switch {
       min-height: 44px;
     }
+    /* Also around a name that is no link, so that all jobs have one shape, and around one that
+       breaks, so that it stands apart from its neighbours. */
+    .deploy-job-head > :first-child {
+      box-sizing: border-box;
+      padding-block: calc((44px - 1lh) / 2);
+    }
     .idc {
       min-width: 44px;
       justify-content: flex-end;
@@ -4548,7 +4653,7 @@
     .grouped-title a,
     .ref a,
     .deploy-question,
-    #deploy-entry .row > a,
+    #deploy-entry :is(.row, .row > h4, .deploy-job-head) > a,
     .changes-origin > a,
     .body > a {
       display: inline-flex;

@@ -302,7 +302,7 @@ export type Step = {
   mark: RowMark;
   /** How long it took, or has taken; "" where that says nothing. */
   time: string;
-  /** What is said behind it in brackets, or "". */
+  /** What is said beside it or on a line of its own, or "". */
   note: string;
   isExpected: boolean;
 };
@@ -328,7 +328,9 @@ export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
   if (!jobs) return null;
   const until = countedTo(entry, now);
   const at = currentOf(jobs);
-  const steps = jobs.map((job) => stepOf(job, until));
+  /* The current step is said whole. */
+  const longestAt = (index: number) => (index === at ? Infinity : ROW_TEXT);
+  const steps = jobs.map((job, index) => stepOf(job, until, longestAt(index)));
   const others = entry.runs.length - 1;
   const more = others ? "+" + runCount(others) : "";
   return {
@@ -338,7 +340,9 @@ export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
     more,
     sentence:
       "Steps: " +
-      jobs.map((job) => spokenStep(job, until)).join("; ") +
+      jobs
+        .map((job, index) => spokenStep(job, until, longestAt(index)))
+        .join("; ") +
       "." +
       (others ? " And " + runCount(others) + " more." : ""),
   };
@@ -370,31 +374,33 @@ function currentOf(jobs: readonly DeployJob[]): number {
   );
 }
 
-function stepOf(job: DeployJob, until: number): Step {
+/* `longest` is the length to which the names from the repository are cut. */
+function stepOf(job: DeployJob, until: number, longest: number): Step {
   return {
-    name: cutTo(job.name, ROW_TEXT),
+    name: cutTo(job.name, longest),
     mark: jobMark(job),
     time: tookShort(lasted(timesOf(job), until)),
-    note: noteOf(job),
+    note: noteOf(job, longest),
     isExpected: job.state === "expected",
   };
 }
 
-function noteOf({ state, environment }: DeployJob): string {
-  if (state === "expected") return "(expected)";
+function noteOf({ state, environment }: DeployJob, longest: number): string {
+  if (state === "expected") return "expected";
   if (state !== "waiting_approval") return "";
-  return environment
-    ? "(awaiting approval: " + cutTo(environment, ROW_TEXT) + ")"
-    : "(awaiting approval)";
+  return (
+    "awaiting approval" +
+    (environment ? ": " + cutTo(environment, longest) : "")
+  );
 }
 
-function spokenStep(job: DeployJob, until: number): string {
+function spokenStep(job: DeployJob, until: number, longest: number): string {
   const { name, environment } = job;
   const state =
     jobChip(job)[1].toLowerCase() +
-    (environment ? " of " + cutTo(environment, ROW_TEXT) : "");
+    (environment ? " of " + cutTo(environment, longest) : "");
   const took = tookFor(lasted(timesOf(job), until));
-  return [cutTo(name, ROW_TEXT), state, took].filter(Boolean).join(", ");
+  return [cutTo(name, longest), state, took].filter(Boolean).join(", ");
 }
 
 type Times = Pick<DeployRun, "startedAt" | "finishedAt">;
@@ -560,6 +566,30 @@ export function notReadWords(
     default:
       return "GitHub could not be read.";
   }
+}
+
+/* Whether the cause keeps the board from reading any entry. A pause that GitHub asked for has an end
+   and stops every read until then; without one it is over, and only this entry was turned away. */
+function stopsAllReads({ notRead }: DeployEntry): boolean {
+  if (!notRead) return false;
+  const { why, until } = notRead;
+  return why === "limit" || why === "no_login" || (why === "slowed" && !!until);
+}
+
+/* What is said once above the lists, each cause once. */
+export function notReadOfAll(
+  entries: readonly DeployEntry[],
+  now: number,
+): string[] {
+  const words = entries
+    .filter(stopsAllReads)
+    .flatMap((entry) => notReadWords(entry, now) ?? []);
+  return [...new Set(words)];
+}
+
+/* What a row says of its own: nothing where the cause is said above the lists. */
+export function notReadOfRow(entry: DeployEntry, now: number): string | null {
+  return stopsAllReads(entry) ? null : notReadWords(entry, now);
 }
 
 /* What the sheet says of the entry on GitHub, each in a line of its own. */

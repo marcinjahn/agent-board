@@ -1501,9 +1501,14 @@ The place starts with a line on the hub, followed by:
   has "Show more".
 
 A row of a deployment whose runs were read from GitHub shows their jobs as steps, with what is still
-expected and, where the board can estimate it, the time left. A deployment opens in a sheet with your
-note, what the hub says, where it stands on GitHub, the workflow runs with their jobs, your signals
-and what was typed to the hub. What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
+expected and, where the board can estimate it, the time left. Where the steps have no room in one
+line, the earliest are left out first. A phone shows the current step in full, with what it waits for
+on a line of its own, and the others as marks. A deployment opens in a sheet with your note, what the
+hub says, where it stands on GitHub, the workflow runs, your signals and what was typed to the hub.
+Under each run stand its jobs, each with its state and, below, its times and the step at which it
+failed.
+
+What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
 and in the browser tab's title, and notifies under "Something needs you", even while the hub's
 session is silenced.
 
@@ -1565,16 +1570,24 @@ login: with fewer than 2000 calls left the server reads at most once a minute, a
 it reads nothing until the reset. The reading of a deployment ends once all its runs succeeded. After
 the hub or you finished it, the runs already known are read for at most five more minutes.
 
-While GitHub is not read, the row of a deployment that is not finished says why:
+While GitHub is not read, the place says why. What stops the reading of every deployment is said once,
+above the lists:
 
 - "GitHub is not read until 11:05: the hourly limit is nearly used."
 - "GitHub is not read until 11:05: it turned the last read away." GitHub asked for a pause, or
   refused a read although calls were left, as it does for a right the login lacks.
+- "GitHub is not read: the board has no login for it."
+
+What befell one deployment is said in its row, while it is not finished:
+
+- "GitHub is not read for now: it turned the last read away." The pause is over, and this deployment
+  was not read again yet.
 - "GitHub refused the last read."
 - "GitHub did not answer the last read in time."
-- "GitHub is not read: the board has no login for it."
 - "The last read of GitHub failed."
 - "GitHub could not be read."
+
+The sheet of a deployment says either.
 
 What was read is kept in [`deploy-readings.json`](#what-the-board-writes) and shown after a restart,
 where the time of the last reading can be older than it was. `AGENT_BOARD_DEPLOY_FOLLOW=0` switches
@@ -1590,13 +1603,14 @@ before.
 
 "Deploy", "Deploy again", "Go on" and "Start a hub" start a hub when no accepted hub lives, none is
 starting or waits to be accepted, and `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` names a directory. It runs
-in a cage without a terminal window, with `/deploy-hub` as its first prompt. Starting a hub in a cage
-without a window has been tried on a real cage and works: the hub was running after 40 s, with no
-"Accept" needed. A hub needs a working `gh`: where the cage has none,
-`AGENT_BOARD_DEPLOY_HUB_LOCATION=host` starts it outside the cage. If a hub does not come up, set
-`AGENT_BOARD_DEPLOY_HUB_WINDOW=on` to watch it in a window. A hub that has not said within 3 minutes
-that it is one counts as not started. With nothing to start it with, the hub's line says what is
-missing, a request is kept, and its sender is told that no hub can be started.
+in a cage without a terminal window, with `/deploy-hub` as its first prompt. This has been tried on a
+real cage, with a skill that declares that its hub reads notes: the hub was running well under a
+minute after the start, with no "Accept" needed. A hub needs a working `gh`, which a cage gets from
+the login of the host. `gh auth status` is no test of it: in a cage it can fail although `gh` works.
+Where a cage has none, `AGENT_BOARD_DEPLOY_HUB_LOCATION=host` starts the hub outside. If a hub does
+not come up, set `AGENT_BOARD_DEPLOY_HUB_WINDOW=on` to watch it in a window. A hub that has not said
+within 3 minutes that it is one counts as not started. With nothing to start it with, the hub's line
+says what is missing, a request is kept, and its sender is told that no hub can be started.
 
 #### Settings of the deploys
 

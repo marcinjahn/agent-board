@@ -18,7 +18,8 @@ import {
   disagreement,
   hubLine,
   lastRun,
-  notReadWords,
+  notReadOfAll,
+  notReadOfRow,
   rowPressesOf,
   sectionsOf,
   stepsLine,
@@ -140,6 +141,11 @@ function Queue({
     return <NoQueue>Nothing is queued</NoQueue>;
   return (
     <div class="deploys-queue">
+      {notReadOfAll(entries, Date.now()).map((words) => (
+        <p key={words} class="hint deploys-not-read">
+          {words}
+        </p>
+      ))}
       {(waiting.length > 0 || toAccept) && (
         <ListGroup id="deploys-waiting" label="Waiting for you">
           {toAccept && <AcceptRow session={toAccept} />}
@@ -203,7 +209,7 @@ function EntryRow({
   const steps = stepsLine(entry, now);
   const run = steps ? null : lastRun(entry);
   const contradicted = disagreement(entry, now);
-  const notRead = notReadWords(entry, now);
+  const notRead = notReadOfRow(entry, now);
   const presses = rowPressesOf(entry);
   const pressable = hasPresses(entry, presses);
   const said = !!(hold || note || hubNote || question || waits);

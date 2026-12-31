@@ -12,9 +12,9 @@ import { backButton, backToList } from "./navigation";
 import { rowOf } from "./overview";
 import { isAmber } from "./support/amber";
 import { boardBinary } from "./support/board-binary";
-import { rectangleOf, scrollOf } from "./support/geometry";
+import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base, testOnKeptSession } from "./support/test";
-import type { DeployHub } from "../../src/payloads";
+import type { DeployHub, DeployJob } from "../../src/payloads";
 
 /* The clock is installed for `queue.read()`. */
 const test = testOnKeptSession.extend<{ queue: DeployQueue }>({
@@ -597,7 +597,7 @@ const minutesFromNow = (minutes: number) =>
 const runUrl = (id: number) =>
   `https://github.com/harbour/ferry-times/actions/runs/${id}`;
 
-test("the steps of a deployment stand in one line that keeps the running one in sight", async ({
+test("the steps of a deployment stand in a line that keeps the running one in sight", async ({
   page,
   queue,
   isMobile,
@@ -659,7 +659,7 @@ test("the steps of a deployment stand in one line that keeps the running one in 
   );
   const current = short.locator(".deploy-step.current");
   await expect(current.getByText("Ship", { exact: true })).toBeVisible();
-  for (const words of ["Build", "Smoke", "(expected)"]) {
+  for (const words of ["Build", "Smoke", "expected"]) {
     const other = short
       .locator(".deploy-step:not(.current)")
       .getByText(words, { exact: true });
@@ -669,18 +669,193 @@ test("the steps of a deployment stand in one line that keeps the running one in 
     3,
   );
   await expect(
-    entryRow(page, 43).locator(".deploy-step.current"),
-  ).toContainText("(awaiting approval: bay)");
+    entryRow(page, 43)
+      .locator(".deploy-step.current")
+      .getByText("awaiting approval: bay", { exact: true }),
+  ).toBeVisible();
 
   const crowded = entryRow(page, 42);
-  const line = await rectangleOf(crowded.locator(".deploy-steps-line"));
-  const shown = await rectangleOf(crowded.locator(".deploy-step.current"));
-  expect(line.height).toBeLessThan(30);
+  const steps = crowded.locator(".deploy-steps-line");
+  const crowdedStep = crowded.locator(".deploy-step.current");
+  const line = await rectangleOf(steps);
+  const shown = await rectangleOf(crowdedStep);
+  await expect(crowdedStep.getByText(long, { exact: true })).toBeVisible();
+  if (isMobile)
+    expect((await inkOf(crowdedStep, steps)).cutOff).toBeLessThanOrEqual(0.5);
+  else expect(line.height).toBeLessThan(30);
   expect(shown.width).toBeGreaterThan(100);
   expect(shown.left).toBeGreaterThanOrEqual(line.left - 1);
   expect(shown.right).toBeLessThanOrEqual(line.right + 1);
   await expect(crowded.getByText("+1 run", { exact: true })).toBeVisible();
   expect(line.right).toBeLessThanOrEqual((await rectangleOf(crowded)).right);
+  await expectNoSidewaysScrolling(page);
+});
+
+/** The jobs of a deployment whose third step is under way, as `current` says. */
+const fiveJobs = (
+  current: Partial<DeployJob> & Pick<DeployJob, "state">,
+): DeployJob[] => [
+  {
+    name: "Build",
+    state: "succeeded",
+    startedAt: minutesFromNow(-9),
+    finishedAt: minutesFromNow(-8),
+  },
+  {
+    name: "Test",
+    state: "succeeded",
+    startedAt: minutesFromNow(-8),
+    finishedAt: minutesFromNow(-6),
+  },
+  { name: "Deploy to staging", ...current },
+  { name: "Smoke test", state: "expected" },
+  { name: "Deploy to production", state: "expected" },
+];
+
+/** Where the steps of a row and their drawings are, in the order in which they run, from the left
+ * edge of their line. A step is shown when it is on the line that is in sight. */
+const stepsOf = (row: Locator) =>
+  row.locator(".deploy-steps-line").evaluate((line) => {
+    const edges = line.getBoundingClientRect();
+    const steps = [...line.querySelectorAll(".deploy-step")].map((step) => {
+      const box = step.getBoundingClientRect();
+      const drawing = step.querySelector("svg")!.getBoundingClientRect();
+      return {
+        name: step.querySelector(".deploy-step-name")!.textContent,
+        isCurrent: step.classList.contains("current"),
+        isShown: box.top < edges.bottom - 1 && box.right > edges.left,
+        left: box.left - edges.left,
+        right: box.right - edges.left,
+        width: box.width,
+        drawing: {
+          left: drawing.left - edges.left,
+          right: drawing.right - edges.left,
+          top: drawing.top - edges.top,
+          width: drawing.width,
+          height: drawing.height,
+        },
+      };
+    });
+    const order = [
+      "Build",
+      "Test",
+      "Deploy to staging",
+      "Smoke test",
+      "Deploy to production",
+    ];
+    steps.sort((a, b) => order.indexOf(a.name!) - order.indexOf(b.name!));
+    const gap = parseFloat(getComputedStyle(line).columnGap);
+    return { width: edges.width, gap, steps };
+  });
+
+test("a line of steps shows each step whole or not at all, and all that have room", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone shows the names of the others as marks");
+  const states = [
+    { state: "running", startedAt: minutesFromNow(-2.5) },
+    { state: "waiting_approval", environment: "staging" },
+    { state: "queued" },
+    { state: "failed" },
+  ];
+  queue.entries = states.map((current, index) =>
+    deployEntry(41 + index, {
+      state: "deploying",
+      runs: [{ name: "Release", jobs: fiveJobs(current) }],
+    }),
+  );
+  await page.goto("/#deploys");
+  await expect(entryRow(page, 41).locator(".deploy-step")).toHaveCount(5);
+  const counts = new Set<number>();
+  for (let width = 720; width <= 1680; width += 60) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [index, { state }] of states.entries()) {
+      const where = `${state} at ${width} px`;
+      const line = await stepsOf(entryRow(page, 41 + index));
+      const shown = line.steps.filter(({ isShown }) => isShown);
+      counts.add(shown.length);
+      expect(shown.some(({ isCurrent }) => isCurrent)).toBe(true);
+      for (const { name, left, right, drawing } of shown) {
+        const step = `${name}, ${where}`;
+        expect(left, step).toBeGreaterThanOrEqual(-0.5);
+        expect(right, step).toBeLessThanOrEqual(line.width + 0.5);
+        expect(drawing.left, step).toBeGreaterThanOrEqual(-0.5);
+      }
+      const at = line.steps.findIndex(({ isCurrent }) => isCurrent);
+      const hiddenAfter = line.steps.slice(at).find(({ isShown }) => !isShown);
+      if (hiddenAfter)
+        expect(shown[0].isCurrent, `the first go first, ${where}`).toBe(true);
+      const next =
+        hiddenAfter ??
+        line.steps.slice(0, at).findLast(({ isShown }) => !isShown);
+      if (!next) continue;
+      const taken = Math.max(...shown.map(({ right }) => right));
+      expect(
+        line.gap + next.width,
+        `no room for ${next.name}, ${where}`,
+      ).toBeGreaterThan(line.width - taken);
+    }
+  }
+  expect(counts.size, "the widths tell lines apart").toBeGreaterThan(1);
+});
+
+test("on a phone the current step is said whole, and no mark touches another", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "the desk has one line");
+  const name = "Deploy the timetable to every island of the bay in turn";
+  const states = [
+    { state: "running", startedAt: minutesFromNow(-2.5) },
+    { state: "waiting_approval", environment: "production" },
+    { state: "queued" },
+    { state: "failed" },
+  ];
+  queue.entries = states.flatMap((current, index) => [
+    deployEntry(41 + index, {
+      state: "deploying",
+      runs: [{ name: "Release", jobs: fiveJobs(current) }],
+    }),
+    deployEntry(51 + index, {
+      state: "deploying",
+      runs: [{ name: "Release", jobs: fiveJobs({ name, ...current }) }],
+    }),
+  ]);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys");
+  for (const number of queue.entries.map(({ number }) => number!)) {
+    const row = entryRow(page, number);
+    const line = row.locator(".deploy-steps-line");
+    const { cutOff } = await inkOf(row.locator(".deploy-step.current"), line);
+    expect(cutOff, `${number}`).toBeLessThanOrEqual(0.5);
+
+    const { steps } = await stepsOf(row);
+    const drawings = steps.map(({ drawing }) => drawing);
+    for (const [index, one] of drawings.entries()) {
+      expect(one.width).toBe(one.height);
+      expect(one.left).toBeGreaterThanOrEqual(-0.5);
+      for (const other of drawings.slice(index + 1))
+        expect(
+          other.left - one.right > 1 ||
+            one.left - other.right > 1 ||
+            Math.abs(other.top - one.top) > one.height,
+          `the marks of ${number} are apart`,
+        ).toBe(true);
+    }
+  }
+  for (const number of [42, 52]) {
+    const current = entryRow(page, number).locator(".deploy-step.current");
+    const words = current.getByText("awaiting approval: production", {
+      exact: true,
+    });
+    const gate = await rectangleOf(words);
+    const above = await rectangleOf(current.locator(".deploy-step-name"));
+    expect(gate.top).toBeGreaterThanOrEqual(above.bottom - 1);
+    expect(gate.height, "the gate is one line").toBeLessThan(30);
+  }
   await expectNoSidewaysScrolling(page);
 });
 
@@ -705,12 +880,120 @@ test("where GitHub contradicts the hub or is not read, the row says so and keeps
   await expect(entryRow(page, 41)).toContainText(
     /The hub says deploying · GitHub: all runs succeeded .*\d\d:\d\d/,
   );
-  await expect(entryRow(page, 42)).toContainText(
+  await expect(place(page)).toContainText(
     /GitHub is not read until .*\d\d:\d\d: the hourly limit is nearly used\./,
   );
   await expect(
     entryRow(page, 42).locator(".deploy-step.current"),
   ).toContainText("Ship");
+});
+
+test("why no entry is read is said once above the lists, and in a row only what is its own", async ({
+  page,
+  queue,
+}) => {
+  const limit = { why: "limit", until: minutesFromNow(20) };
+  queue.entries = [
+    deployEntry(41, { ...HELD, notRead: limit }),
+    deployEntry(42, { notRead: limit }),
+    deployEntry(43, { notRead: { why: "refused" } }),
+    deployEntry(44),
+  ];
+  await page.goto("/#deploys");
+  const above = place(page).locator(".deploys-not-read");
+  await expect(above).toHaveText([/the hourly limit is nearly used\.$/]);
+  await expect(place(page).getByText(/hourly limit/)).toHaveCount(1);
+  const said = await rectangleOf(above);
+  const list = await rectangleOf(page.locator("#deploys-waiting"));
+  expect(said.bottom).toBeLessThanOrEqual(list.top);
+  await expect(place(page).getByText("GitHub refused")).toHaveCount(1);
+  await expect(entryRow(page, 43)).toContainText(
+    "GitHub refused the last read.",
+  );
+
+  await entryButton(page, 42).click();
+  await expect(entrySheet(page)).toContainText("the hourly limit");
+  await page.goBack();
+
+  queue.entries = [
+    deployEntry(43, { notRead: { why: "refused" } }),
+    deployEntry(44),
+  ];
+  await queue.read();
+  await expect(above).toHaveCount(0);
+});
+
+test("the jobs of the sheet have one shape, and a run stands apart from the one before", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  const ended = {
+    startedAt: minutesFromNow(-9),
+    finishedAt: minutesFromNow(-8),
+  };
+  const url = `${runUrl(7)}/job/1`;
+  const jobs = [
+    { name: "Build", state: "succeeded", url, ...ended },
+    { name: "Test", state: "succeeded", ...ended },
+    { name: "Ship", state: "failed", step: "Upload", url, ...ended },
+    { name: "Bay ".repeat(30).trim(), state: "succeeded", url, ...ended },
+    { name: "Smoke", state: "expected" },
+  ];
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      runs: [
+        { url: runUrl(7), name: "Release", jobs },
+        { url: runUrl(8), name: "Docs", jobs: jobs.slice(0, 2) },
+      ],
+    }),
+  ];
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys/ferry-41");
+  const sheet = entrySheet(page);
+  await expect(sheet.getByRole("heading", { level: 4 })).toHaveText([
+    "Release",
+    "Docs",
+  ]);
+  const runs = sheet.locator(".deploy-read-run");
+  const shapes = await runs.first().evaluate((run) =>
+    [...run.querySelectorAll("ul > li")].map((job) => {
+      const [head, words] = job.children;
+      const box = (element: Element) => element.getBoundingClientRect();
+      const [name, chip] = head.children;
+      return {
+        left: box(name).left,
+        wordsLeft: words && box(words.children[0]).left,
+        height: box(head).height,
+        isChipBeside: box(chip).left >= box(name).right,
+        areWordsBelow: !words || box(words).top >= box(head).bottom,
+        width: box(job).right - box(chip).right,
+      };
+    }),
+  );
+  expect(shapes).toHaveLength(jobs.length);
+  const [{ left, height }] = shapes;
+  for (const [index, shape] of shapes.entries()) {
+    const { name, state } = jobs[index];
+    expect(shape.left, name).toBeCloseTo(left, 0);
+    if (state !== "expected")
+      expect(shape.wordsLeft, name).toBeCloseTo(left, 0);
+    if (name.length < 10) expect(shape.height, name).toBeCloseTo(height, 0);
+    expect(shape.isChipBeside, name).toBe(true);
+    expect(shape.areWordsBelow, name).toBe(true);
+    expect(shape.width, name).toBeGreaterThanOrEqual(0);
+  }
+  const before = await rectangleOf(
+    runs.first().locator("ul > li").last().locator(".deploy-job-head"),
+  );
+  const heading = await rectangleOf(runs.nth(1).locator("h4"));
+  const betweenJobs = await rectangleOf(runs.nth(1).locator("ul > li").first());
+  expect(heading.top - before.bottom).toBeGreaterThan(
+    betweenJobs.top - heading.bottom,
+  );
+  const { width, visibleWidth } = await scrollOf(sheet.locator(".pane-body"));
+  expect(width).toBeLessThanOrEqual(visibleWidth);
 });
 
 test("the sheet shows the jobs of each run, with the texts of a repository as they are", async ({

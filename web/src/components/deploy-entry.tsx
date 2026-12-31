@@ -270,7 +270,9 @@ function ReadRun({
   return (
     <li class="deploy-read-run">
       <div class="row">
-        <GithubLink url={url} label={name} />
+        <h4>
+          <GithubLink url={url} label={name} />
+        </h4>
         {!jobs && <RunState run={run} />}
         {!jobs && stage && <span class="hint">{stage}</span>}
       </div>
@@ -290,13 +292,20 @@ function Job({ job, entry }: { job: DeployJob; entry: DeployEntry }) {
   const { name, state, url } = job;
   const words = jobWords(job, entry, Date.now());
   const isFailed = state === "failed";
+  const isOpenedBelow = isFailed && !!githubUrl(url);
   return (
-    <li class="row">
-      {isFailed ? <span>{name}</span> : <GithubLink url={url} label={name} />}
-      <ChipOf chip={jobChip(job)} />
-      {words && <span class="hint">{words}</span>}
-      {isFailed && githubUrl(url) && (
-        <GithubLink url={url} label="Open the failed job" />
+    <li>
+      <div class="deploy-job-head">
+        {isFailed ? <span>{name}</span> : <GithubLink url={url} label={name} />}
+        <ChipOf chip={jobChip(job)} />
+      </div>
+      {(words || isOpenedBelow) && (
+        <div class="row">
+          {words && <span class="hint">{words}</span>}
+          {isOpenedBelow && (
+            <GithubLink url={url} label="Open the failed job" />
+          )}
+        </div>
       )}
     </li>
   );

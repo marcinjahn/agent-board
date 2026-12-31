@@ -30,6 +30,8 @@ import {
   noteCount,
   noteFits,
   noteSent,
+  notReadOfAll,
+  notReadOfRow,
   notReadWords,
   pressesOf,
   resendable,
@@ -332,7 +334,7 @@ describe("the steps of a deployment", () => {
       ["Ship", "disc", "40s", ""],
     ]);
     assert.deepStrictEqual(drawn(line.after), [
-      ["Check", "dotted", "", "(expected)"],
+      ["Check", "dotted", "", "expected"],
     ]);
     assert.strictEqual(
       line.sentence,
@@ -350,13 +352,13 @@ describe("the steps of a deployment", () => {
     const gate = { ...SHIP, state: "waiting_approval" };
     const line = lineOf([{ ...gate, environment: "production" }]);
     assert.ok(line);
-    assert.strictEqual(line.current.note, "(awaiting approval: production)");
+    assert.strictEqual(line.current.note, "awaiting approval: production");
     assert.strictEqual(line.current.time, "");
     assert.strictEqual(
       line.sentence,
       "Steps: Ship, awaiting approval of production.",
     );
-    assert.strictEqual(lineOf([gate])?.current.note, "(awaiting approval)");
+    assert.strictEqual(lineOf([gate])?.current.note, "awaiting approval");
   });
 
   test("are those of the run that tells most, and the others are counted", () => {
@@ -403,14 +405,27 @@ describe("the steps of a deployment", () => {
     assert.strictEqual(line.current.mark.drawing, "minus");
   });
 
-  test("have their names cut by characters", () => {
+  test("have their names cut by characters, but for the current one", () => {
     assert.strictEqual(cutTo("harbour", 7), "harbour");
     assert.strictEqual(cutTo("harbours", 7), "harbou…");
     const ships = "\u{1F6A2}".repeat(4);
     assert.strictEqual(cutTo(ships, 4), ships);
     assert.strictEqual(cutTo(ships, 3), "\u{1F6A2}\u{1F6A2}…");
-    const long = lineOf([{ ...SHIP, name: "x".repeat(300) }]);
-    assert.strictEqual(long?.current.name.length, 40);
+    const long = "x".repeat(300);
+    const gate = { state: "waiting_approval", environment: long };
+    const line = lineOf([
+      { ...BUILD, name: long },
+      { name: long, ...gate },
+      { ...CHECK, name: long },
+    ]);
+    assert.ok(line);
+    assert.strictEqual(line.before[0].name.length, 40);
+    assert.strictEqual(line.after[0].name.length, 40);
+    assert.strictEqual(line.current.name, long);
+    assert.strictEqual(line.current.note, "awaiting approval: " + long);
+    assert.ok(
+      line.sentence.includes(`; ${long}, awaiting approval of ${long}; `),
+    );
   });
 
   test("are told in the sheet with their times, their step and their gate", () => {
@@ -554,6 +569,39 @@ describe("where an entry stands on GitHub", () => {
     [{ why: "resting" }, "GitHub could not be read."],
   ])("says why it is not read: %j", (notRead, words) => {
     assert.strictEqual(notReadWords(entry({ notRead }), NOW), words);
+  });
+
+  test.each<[NonNullable<DeployEntry["notRead"]>, boolean]>([
+    [{ why: "limit", until: at }, true],
+    [{ why: "no_login" }, true],
+    [{ why: "slowed", until: at }, true],
+    [{ why: "slowed" }, false],
+    [{ why: "refused" }, false],
+    [{ why: "timeout" }, false],
+    [{ why: "failed" }, false],
+    [{ why: "resting" }, false],
+  ])(
+    "says in one place that it is not read, for %j above the lists: %s",
+    (notRead, isAbove) => {
+      const stopped = entry({ notRead });
+      const words = notReadWords(stopped, NOW);
+      assert.deepStrictEqual(
+        [notReadOfAll([stopped], NOW), notReadOfRow(stopped, NOW)],
+        isAbove ? [[words], null] : [[], words],
+      );
+    },
+  );
+
+  test("says above the lists each cause once, whoever carries it", () => {
+    const limit = entry({ notRead: { why: "limit", until: at } });
+    const login = entry({ notRead: { why: "no_login" } });
+    const refused = entry({ notRead: { why: "refused" } });
+    assert.deepStrictEqual(notReadOfAll([], NOW), []);
+    assert.deepStrictEqual(notReadOfAll([entry(), refused], NOW), []);
+    assert.deepStrictEqual(
+      notReadOfAll([entry(), limit, refused, login, limit], NOW),
+      [notReadWords(limit, NOW), notReadWords(login, NOW)],
+    );
   });
 });
 

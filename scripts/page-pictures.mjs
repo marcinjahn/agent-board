@@ -1958,7 +1958,9 @@ function followedRows(now) {
             jobs: [
               step(141, "Build", "succeeded", [52, 51]),
               step(142, "Test", "succeeded", [51, 49]),
-              step(143, "Deploy to production", "succeeded", [37, 34]),
+              step(143, "Deploy to staging", "succeeded", [49, 44]),
+              step(144, "Smoke test", "succeeded", [44, 43]),
+              step(145, "Deploy to production", "succeeded", [37, 34]),
             ],
           }),
         ],
@@ -2030,6 +2032,12 @@ function followedAgainstTheHub(now) {
       ),
     ),
   ];
+}
+
+/* What the hub calls finished: one that is, and one that GitHub says failed. */
+function followedDeployed(now) {
+  const finished = ({ entry }) => entry.state === "succeeded";
+  return [...followedRows(now), ...followedAgainstTheHub(now)].filter(finished);
 }
 
 /* Entries whose sheets are opened: two runs of which one failed, a job with a long name, and a
@@ -2211,6 +2219,7 @@ function followedReadings(now, deployments, counts = []) {
 const FOLLOWED_BOARDS = {
   "deploys-followed": { of: followedRows, github: "silent" },
   "deploys-followed-disagrees": { of: followedAgainstTheHub, github: "silent" },
+  "deploys-followed-deployed": { of: followedDeployed, github: "silent" },
   "deploys-followed-entries": { of: followedToOpen, github: "silent" },
   // Too little is left of the hourly limit, so the server asks nothing until the reset.
   "deploys-followed-limit": {
@@ -4389,13 +4398,17 @@ const DEPLOYS_SCENES = [
   placeOfDeploys("deploys-followed-no-login", "deploys-followed-no-login", {
     ready: "#deploys-place .hint:has-text('no login')",
   }),
+  placeOfDeploys("deploys-followed-deployed", "deploys-followed-deployed", {
+    steps: [{ click: "#deploys-deployed-toggle" }],
+  }),
   ...[
-    ["runs", "shelf-map", 16],
-    ["long-job", "catalogue-search", 62],
-    ["first", "opening-hours", 3],
-  ].map(([what, repo, number]) => ({
+    ["runs", "shelf-map", 16, "deploys-followed-entries"],
+    ["long-job", "catalogue-search", 62, "deploys-followed-entries"],
+    ["first", "opening-hours", 3, "deploys-followed-entries"],
+    ["guess", "lending-library", 42, "deploys-followed"],
+  ].map(([what, repo, number, board]) => ({
     name: `deploys-followed-entry-${what}`,
-    board: "deploys-followed-entries",
+    board,
     hash: `deploys/${deployId(repo, number)}`,
     ready: "#deploy-entry",
     window: true,
