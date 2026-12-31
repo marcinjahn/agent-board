@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
+import { expectFittingStep } from "./support/fitting-step";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -411,13 +412,14 @@ test("a board without session controls has no Pause all, and the groups it had",
   await expect(button(page)).toHaveCount(0);
 });
 
-/* `words` is what the main part says on the desk, and `onPhone` what it says on a phone. */
+/* `words` is what the main part says on the desk, and `onPhone` what it says on a phone. The page's
+   own font is the machine's, so `onPhone` is null where its width decides the words. */
 for (const { width, font, words, onPhone } of [
   {
     width: 184,
     font: "the page's own font",
     words: "All",
-    onPhone: "Pause all",
+    onPhone: null,
   },
   { width: 184, font: "a wide font", words: "All", onPhone: "All" },
   { width: 236, font: "a wide font", words: "Pause all" },
@@ -430,7 +432,7 @@ for (const { width, font, words, onPhone } of [
   }) => {
     test.skip(isMobile && width !== 184, "a phone's list has one width");
     const { sid } = await sessions.add({ turn: working });
-    const says = isMobile ? onPhone! : words;
+    const says = isMobile ? (onPhone ?? null) : words;
     await expectAllFits(page, sid, { width, font, isMobile, words: says });
   });
 
@@ -463,7 +465,12 @@ async function expectAllFits(
     font,
     isMobile,
     words,
-  }: { width: number; font: string; isMobile: boolean; words: string },
+  }: {
+    width: number;
+    font: string;
+    isMobile: boolean;
+    words: string | null;
+  },
 ): Promise<void> {
   await allowPausing(page, [sid]);
   await takePauses(page, () => ({ json: EVERY_SENTENCE }));
@@ -486,11 +493,12 @@ async function expectAllFits(
   };
   await expect(button(page)).toHaveAccessibleName("Pause all (1)");
   await expect(button(page)).toContainText("(1)");
+  const said = words ?? (await expectFittingStep(button(page), "all"));
   await expect(button(page).locator(".pause-all-verb")).toBeVisible({
-    visible: words.startsWith("Pause"),
+    visible: said.startsWith("Pause"),
   });
   await expect(button(page).locator(".pause-all-words")).toBeVisible({
-    visible: words !== "",
+    visible: said !== "",
   });
   await expectTargets(holder);
   if (isMobile)

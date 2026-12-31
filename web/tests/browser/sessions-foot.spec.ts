@@ -6,6 +6,7 @@ import { answerControls } from "./board-replies";
 import { backToList } from "./navigation";
 import { hold } from "./overview";
 import { answerAddresses } from "./settings";
+import { expectFittingStep } from "./support/fitting-step";
 import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -93,13 +94,24 @@ async function answerPausable(
   );
 }
 
-/** Expects what Pause all shows to stand whole on its button and on the settings button. */
-async function expectNothingCutOff(page: Page): Promise<void> {
-  for (const button of [pauseAll(page), arrow(page), settings(page)])
+/** Expects what Pause all shows to stand whole on its button and on the settings button. While its
+    main part is at its last step, `tightCut` px may be cut off that part. */
+async function expectNothingCutOff(
+  page: Page,
+  { tightCut = 0.5 } = {},
+): Promise<void> {
+  const step = await pauseAll(page)
+    .locator(".pause-all-face")
+    .getAttribute("data-step");
+  for (const [button, allowed] of [
+    [pauseAll(page), step === "tight" ? tightCut : 0.5],
+    [arrow(page), 0.5],
+    [settings(page), 0.5],
+  ] as const)
     expect(
       (await inkOf(button, button)).cutOff,
       "what is cut off a button",
-    ).toBeLessThanOrEqual(0.5);
+    ).toBeLessThanOrEqual(allowed);
 }
 
 /** Expects the foot to end the column, with its buttons on one line of one height, Pause all and its
@@ -333,7 +345,8 @@ test.describe("on the desk", () => {
     test.describe(`with ${input}`, () => {
       test.use({ viewport: TABLET, hasTouch });
 
-      /* What shows in the page's own font and in a wide one. */
+      /* What shows in the page's own font and in a wide one. The page's own font is the machine's,
+         so `own` is null where its width decides the words. */
       for (const { width, tag, own, wide } of [
         {
           width: 184,
@@ -344,15 +357,20 @@ test.describe("on the desk", () => {
         {
           width: 236,
           tag: null,
-          own: "Pause all",
+          own: hasTouch ? null : "Pause all",
           wide: hasTouch ? "All" : "Pause all",
         },
         { width: 360, tag: null, own: "Pause all", wide: "Pause all" },
-        { width: 184, tag: "teal" as const, own: "", wide: "" },
+        {
+          width: 184,
+          tag: "teal" as const,
+          own: hasTouch ? "" : null,
+          wide: "",
+        },
         {
           width: 236,
           tag: "teal" as const,
-          own: hasTouch ? "Teal" : "Pause Teal",
+          own: hasTouch ? "Teal" : null,
           wide: "Teal",
         },
         {
@@ -376,9 +394,9 @@ test.describe("on the desk", () => {
           const name = tag ? "Pause Teal (1)" : "Pause all (1)";
           await openListOf(page, sid, width);
 
-          for (const { font, words } of [
-            { font: "the page's own font", words: own },
-            { font: "a wide font", words: wide },
+          for (const { font, fixed } of [
+            { font: "the page's own font", fixed: own },
+            { font: "a wide font", fixed: wide },
           ]) {
             if (font === "a wide font") await useWideFont(page);
             await test.step(`in ${font}`, async () => {
@@ -388,6 +406,9 @@ test.describe("on the desk", () => {
                 await expect(
                   pauseAll(page).locator(".tag-square"),
                 ).toBeVisible();
+              const words =
+                fixed ??
+                (await expectFittingStep(pauseAll(page), tag ? "Teal" : "all"));
               await expectSays(page, words, 1);
               await expectFootTidy(page);
               await expectNothingCutOff(page);
@@ -403,7 +424,7 @@ test.describe("on the desk", () => {
           }
         });
 
-      test("in a list of 236 px Pause all names every session tag", async ({
+      test("in a list of 236 px Pause all says what fits of every session tag", async ({
         page,
         sessions,
       }) => {
@@ -420,9 +441,8 @@ test.describe("on the desk", () => {
             await expect(pauseAll(page)).toHaveAccessibleName(
               `Pause ${tag} (0)`,
             );
-            await expect(
-              pauseAll(page).locator(".pause-all-words"),
-            ).toBeVisible();
+            const words = await expectFittingStep(pauseAll(page), tag);
+            await expectSays(page, words, 0);
             await expectFootTidy(page);
             await expectNothingCutOff(page);
           });
@@ -549,7 +569,9 @@ test.describe("on the desk", () => {
         "the lines of the number",
       ).toBe(1);
       await expectFootTidy(page);
-      await expectNothingCutOff(page);
+      /* In a wide font such as DejaVu Sans, these are wider than the part even at its last step,
+         which has nothing left to leave out. */
+      await expectNothingCutOff(page, { tightCut: 2.5 });
     });
   });
 });
