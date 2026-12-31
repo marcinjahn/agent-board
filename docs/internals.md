@@ -368,10 +368,11 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
   host: they go by its last answer (`program_checks.rs`), which is asked for again in the background
   once it is 10 seconds old. A program that has not answered yet counts as running, and one whose
   control socket is not there as ended.
-- `offered_locations` is the one place for the session locations: a session of the host is offered
-  the host and a cage, one of a cage the cage alone. A session of the host that ran in the home
-  itself is offered the host alone, since a cage has a scratch directory in its place and would not
-  find the conversation. The offer depends on nothing else.
+- `offered_locations` gives the session locations a request is accepted for: a session of the host
+  is accepted for the host and a cage, one of a cage for the cage alone. A session of the host that
+  ran in the home itself is accepted for the host alone, since a cage has a scratch directory in its
+  place and would not find the conversation. The session controls also leave the cage out for a
+  session of the host where `claude-cage` is not installed; a session of a cage keeps its offer.
 - A start, new or resumed, has a window or has none, and `opens_window()` in `start.rs` is the one
   place that decides it: the request's `window`, else `AGENT_BOARD_START_WINDOW`. With one, the
   launcher runs in the terminal command through the configured placement. Without one, the launcher
