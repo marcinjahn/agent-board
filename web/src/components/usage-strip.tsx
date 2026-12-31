@@ -126,7 +126,9 @@ function Accounts(_: { timeLabels: number }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { line, age, fiveHour, sevenDay } = account;
+  const { isOld, line, age, fiveHour, sevenDay } = account;
+  /* A current reading tells its age only while the host is away, where its times left stood. */
+  const times = !age ? "shown" : isOld ? "none" : "held";
   return (
     <>
       <Said words={accountSpoken(account)} />
@@ -138,10 +140,10 @@ function Account({ account }: { account: AccountView }) {
       ) : (
         <span class="usage-windows" aria-hidden="true">
           {fiveHour && (
-            <TimedWindow name="5 h" window={fiveHour} timed={!age} />
+            <TimedWindow name="5 h" window={fiveHour} times={times} />
           )}
           {sevenDay && (
-            <TimedWindow name="Week" window={sevenDay} timed={!age} />
+            <TimedWindow name="Week" window={sevenDay} times={times} />
           )}
           {age && <span class="usage-age">{age}</span>}
         </span>
@@ -153,17 +155,19 @@ function Account({ account }: { account: AccountView }) {
 function TimedWindow({
   name,
   window,
-  timed,
+  times,
 }: {
   name: string;
   window: WindowView;
-  timed: boolean;
+  times: "shown" | "held" | "none";
 }) {
   return (
     <>
       <WindowParts name={name} window={window} />
-      {timed && window.kind === "current" && window.timeLeft && (
-        <span class="usage-left">{window.timeLeft.short}</span>
+      {times !== "none" && window.kind === "current" && window.timeLeft && (
+        <span class={partClass("usage-left", times === "held")}>
+          {window.timeLeft.short}
+        </span>
       )}
     </>
   );

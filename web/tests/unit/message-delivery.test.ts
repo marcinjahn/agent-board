@@ -92,6 +92,7 @@ async function loaded(...sessions: object[]) {
     hideStartForm: () => {},
     makeRoomForSheet: () => {},
     drawControl: () => {},
+    drawTimeLabels: () => {},
   }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),

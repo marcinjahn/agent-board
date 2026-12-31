@@ -141,6 +141,7 @@ async function loaded(...items: object[]) {
     drawRowValues: () => {},
     drawTogether: (gather: () => void) => gather(),
     closeOverlays: () => {},
+    drawTimeLabels: () => {},
   }));
   vi.doMock("../../src/open-session.ts", () => ({ leaveSession: () => {} }));
   vi.doMock("../../src/needs-you.ts", () => ({

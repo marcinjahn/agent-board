@@ -5284,6 +5284,22 @@
     grid-area: 1 / 4 / span 2;
   }
 
+  /* An age over times left that are held out of sight takes their place and no width of its own, in
+     two lines where it must, so that nothing moves as the one changes for the other. */
+  .usage-windows:has(> .usage-left.is-room-only) {
+    position: relative;
+  }
+
+  .usage-windows > .usage-left.is-room-only {
+    visibility: hidden;
+  }
+
+  .usage-windows > .usage-left.is-room-only ~ .usage-age {
+    position: absolute;
+    inset: 0;
+    white-space: normal;
+  }
+
   /* Two lines at most, in place of the windows of an account or of all accounts. */
   .usage-words {
     display: -webkit-box;
@@ -5619,7 +5635,7 @@
     grid-column: 2 / 4;
   }
 
-  .usage-limit > .usage-left {
+  .usage-limit > :is(.usage-left, .usage-age) {
     grid-column: 4;
     text-align: end;
   }

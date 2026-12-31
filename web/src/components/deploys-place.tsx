@@ -69,7 +69,7 @@ import {
 import { useTrackedRow } from "./tracked-row.ts";
 
 /* `timeLabels` is another number when it is to say anew how long ago something was. */
-export function DeploysPlace(_: { timeLabels: number }) {
+export function DeploysPlace({ timeLabels }: { timeLabels: number }) {
   if (!DeploysStore.chosen.value) return null;
   const answer = DeploysStore.answer.value;
   const queue = queueShown();
@@ -89,7 +89,11 @@ export function DeploysPlace(_: { timeLabels: number }) {
         </NoticeBox>
       )}
       {answer && queue ? (
-        <Queue {...queue} toAccept={answer.hub.toAccept} />
+        <Queue
+          {...queue}
+          toAccept={answer.hub.toAccept}
+          timeLabels={timeLabels}
+        />
       ) : (
         !failed && <NoQueue>{awaitedWords()}</NoQueue>
       )}
@@ -151,7 +155,8 @@ function Queue({
   requested,
   followed = [],
   toAccept,
-}: QueueShown & { toAccept: HubToAccept | undefined }) {
+  timeLabels,
+}: QueueShown & { toAccept: HubToAccept | undefined; timeLabels: number }) {
   const { waiting, underWay, deployed } = sectionsOf({ entries });
   if (
     !entries.length &&
@@ -172,7 +177,12 @@ function Queue({
         <ListGroup id="deploys-waiting" label="Waiting for you">
           {toAccept && <AcceptRow session={toAccept} />}
           {waiting.map((entry) => (
-            <EntryRow key={entry.id} entry={entry} strong />
+            <EntryRow
+              key={entry.id}
+              entry={entry}
+              timeLabels={timeLabels}
+              strong
+            />
           ))}
         </ListGroup>
       )}
@@ -186,7 +196,12 @@ function Queue({
       {underWay.length + requested.length > 0 && (
         <ListGroup id="deploys-under-way" label="Under way">
           {underWay.map((entry, index) => (
-            <EntryRow key={entry.id} entry={entry} number={index + 1} />
+            <EntryRow
+              key={entry.id}
+              entry={entry}
+              timeLabels={timeLabels}
+              number={index + 1}
+            />
           ))}
           {requested.map((request) => (
             <RequestRow key={request.url} request={request} />
@@ -199,11 +214,17 @@ function Queue({
           label="Not queued: followed for a waiting session"
         >
           {followed.map((pull) => (
-            <FollowedRow key={pull.url} followed={pull} />
+            <FollowedRow
+              key={pull.url}
+              followed={pull}
+              timeLabels={timeLabels}
+            />
           ))}
         </ListGroup>
       )}
-      {deployed.length > 0 && <Deployed deployed={deployed} />}
+      {deployed.length > 0 && (
+        <Deployed deployed={deployed} timeLabels={timeLabels} />
+      )}
     </div>
   );
 }
@@ -234,6 +255,7 @@ function EntryRow({
   strong,
 }: {
   entry: DeployEntry;
+  timeLabels: number;
   number?: number;
   strong?: boolean;
 }) {
@@ -326,7 +348,12 @@ function OfferRow({ offer }: { offer: DeployOffer }) {
 }
 
 /* A pull request that is not in the queue, so there is nothing to open or to press. */
-function FollowedRow({ followed }: { followed: DeployFollowed }) {
+function FollowedRow({
+  followed,
+}: {
+  followed: DeployFollowed;
+  timeLabels: number;
+}) {
   const now = deploysNow();
   const steps = stepsLine({ runs: followed.runs ?? [] }, now);
   const standing = followedStanding(followed, now);
@@ -377,7 +404,13 @@ function RequestRow({ request }: { request: DeployRequest }) {
   );
 }
 
-function Deployed({ deployed }: { deployed: DeployEntry[] }) {
+function Deployed({
+  deployed,
+  timeLabels,
+}: {
+  deployed: DeployEntry[];
+  timeLabels: number;
+}) {
   const open = DeploysStore.deployedOpen.value;
   const { shown, more } = deployedShown(
     deployed,
@@ -403,7 +436,7 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
         allOf="deploys-deployed"
       >
         {shown.map((entry) => (
-          <DeployedRow key={entry.id} entry={entry} />
+          <DeployedRow key={entry.id} entry={entry} timeLabels={timeLabels} />
         ))}
         {more > 0 && (
           <MoreRow
@@ -418,7 +451,7 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
   );
 }
 
-function DeployedRow({ entry }: { entry: DeployEntry }) {
+function DeployedRow({ entry }: { entry: DeployEntry; timeLabels: number }) {
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, deployRowId(entry.id));
   const contradicted = disagreement(entry, deploysNow());

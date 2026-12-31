@@ -133,6 +133,28 @@ const rectanglesOf = async (parts: Locator[]) =>
       .map(rectangleOf),
   );
 
+/** What stands in a row of the phone's line, in the order it is in. */
+const PARTS_OF_ROW =
+  ":scope > .usage-name, :scope > .usage-values > :not(.visually-hidden)";
+
+/** The parts of the row follow one another within it, and the last of them holds what it says. */
+async function expectSideBySideWithin(row: Locator) {
+  const room = await rectangleOf(row);
+  let end = room.left;
+  for (const { left, right } of await rectanglesOf([
+    row.locator(PARTS_OF_ROW),
+  ])) {
+    expect(left).toBeGreaterThanOrEqual(end);
+    end = right;
+  }
+  expect(end).toBeLessThanOrEqual(room.right);
+  expect(
+    await row
+      .locator(".usage-rest")
+      .evaluate((rest) => rest.scrollWidth - rest.clientWidth),
+  ).toBe(0);
+}
+
 /** The state's line and its parts as they lie under the title of the session. The page's note, which
  * says that the host is away, stands over both and takes them down with it. */
 async function stateLineUnderTitle(page: Page) {
@@ -207,15 +229,24 @@ for (const where of ["the list", "a session"] as const)
     };
     await expectFigures(OLD, "62%");
 
+    /* A desk's strip has no rows: there these find nothing. */
+    const rows = part.locator(".usage-row");
+    const accountRow = rows.first();
     const standing = async () => ({
       list: onList
         ? await rectanglesOf([
             part,
+            rows,
+            page.locator("#tabs [id^='tab-']"),
+            page.locator("#tabs .grouped-title"),
+          ])
+        : null,
+      account: onList
+        ? await rectanglesOf([
             part.locator(
               ".usage-name:not(.usage-host), .usage-active, .usage-windows, .usage-bar",
             ),
-            page.locator("#tabs [id^='tab-']"),
-            page.locator("#tabs .grouped-title"),
+            accountRow.locator(PARTS_OF_ROW),
           ])
         : null,
       bar:
@@ -224,12 +255,28 @@ for (const where of ["the list", "a session"] as const)
           : null,
       head: isMobile ? null : await stateLineUnderTitle(page),
     });
+    /* On a phone the age takes the place of the count of the other accounts and is wider, which
+       narrows the column of the names: within the account's row, and only there, `left`, `right`
+       and `width` may differ. */
+    const comparedWhileAway = ({
+      account,
+      ...others
+    }: Awaited<ReturnType<typeof standing>>) => ({
+      ...others,
+      account: isMobile
+        ? account?.map(({ top, bottom, height }) => ({ top, bottom, height }))
+        : account,
+    });
     const before = await standing();
+    if (isMobile && onList) await expectSideBySideWithin(accountRow);
 
     host.stop();
     await poll(page);
     await expect.poll(() => inSight(page, OLD)).toEqual([]);
-    expect(await standing(), "the host is away").toEqual(before);
+    expect(comparedWhileAway(await standing()), "the host is away").toEqual(
+      comparedWhileAway(before),
+    );
+    if (isMobile && onList) await expectSideBySideWithin(accountRow);
     if (onList) await expect(part).not.toContainText(NOT_REACHED);
     const asked = { ...resources.asked };
     await page.clock.runFor(30 * SECOND);
@@ -258,8 +305,10 @@ test("the usage tells its age while the host is away, and no more once it is bac
   /* The phone's line has the age in the place of the count of the other accounts. */
   const age = part.locator(isMobile ? ".usage-rest" : ".usage-age").first();
   const AGE = /just now|\sago/;
+  /* Not the whole part, whose unseen words tell that the use rose just now. */
+  const told = part.locator(".usage-rest, .usage-age").filter({ hasText: AGE });
   await expect(part).toContainText("62%");
-  await expect(part).not.toContainText(AGE);
+  await expect(told).toHaveCount(0);
   await page.clock.pauseAt(Date.now() + 60_000);
 
   host.stop();
@@ -273,7 +322,7 @@ test("the usage tells its age while the host is away, and no more once it is bac
 
   host.start();
   await poll(page);
-  await expect(part).not.toContainText(AGE);
+  await expect(told).toHaveCount(0);
 });
 
 test("a proxy's 404 in the host's place does not outlast the host's return", async ({

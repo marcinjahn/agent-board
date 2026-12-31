@@ -89,7 +89,20 @@ function Accounts({ part }: { part: UsagePart }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { label, activity, line, age, fiveHour, sevenDay } = account;
+  const { label, isOld, activity, line, age, fiveHour, sevenDay } = account;
+  /* A current reading tells its age only while the host is away. It then stands where the first time
+     left stood, for the head to take no further line and nothing below to move. */
+  const inPlaceOfTime = isOld ? null : age;
+  const first = fiveHour ?? sevenDay;
+  const window = (name: string, told: WindowView | null) =>
+    told && (
+      <Window
+        name={name}
+        window={told}
+        timed={!age}
+        age={told === first ? inPlaceOfTime : null}
+      />
+    );
   return (
     <div class="usage-account">
       <div class="usage-account-head">
@@ -100,11 +113,13 @@ function Account({ account }: { account: AccountView }) {
             {activity.words}
           </span>
         )}
-        {age && <span class="usage-age">{age}</span>}
+        {age && !(inPlaceOfTime && first) && (
+          <span class="usage-age">{age}</span>
+        )}
       </div>
       {line && <p class="usage-quiet">{line}</p>}
-      {fiveHour && <Window name="5 hours" window={fiveHour} timed={!age} />}
-      {sevenDay && <Window name="Week" window={sevenDay} timed={!age} />}
+      {window("5 hours", fiveHour)}
+      {window("Week", sevenDay)}
     </div>
   );
 }
@@ -113,10 +128,12 @@ function Window({
   name,
   window,
   timed,
+  age,
 }: {
   name: string;
   window: WindowView;
   timed: boolean;
+  age: string | null;
 }) {
   return (
     <div class="usage-limit">
@@ -124,6 +141,7 @@ function Window({
       {timed && window.kind === "current" && window.timeLeft && (
         <span class="usage-left">{window.timeLeft.long}</span>
       )}
+      {age && <span class="usage-age">{age}</span>}
     </div>
   );
 }

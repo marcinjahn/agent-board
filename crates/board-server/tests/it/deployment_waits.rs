@@ -8,18 +8,15 @@ use serde_json::{Value, json};
 
 use crate::common::Reply;
 use crate::common::deploy_hub::{
-    DeployHub, HubDesk, Keys, PULL, assert_refused, done, mark_of, running_board, without_marks,
+    DeployHub, ENTRY, HubDesk, Keys, PULL, assert_refused, done, mark_of, running_board,
+    without_marks,
 };
-use crate::common::followed_desk::{FollowedDesk, runs_address};
+use crate::common::followed_desk::{FollowedDesk, jobs_address, runs_address};
 use crate::common::github::until;
 
 const SWEEP: Duration = Duration::from_millis(20);
 const A_FORTNIGHT: Duration = Duration::from_hours(14 * 24);
 const FIVE_MINUTES: Duration = Duration::from_mins(5);
-/// Past the slowest pace of the follower.
-const A_ROUND: Duration = Duration::from_secs(61);
-/// More than it takes until the runs that succeeded count as done.
-const LOOKS: usize = 6;
 
 fn address(number: u64) -> String {
     format!("https://github.com/example-org/shop/pull/{number}")
@@ -67,16 +64,9 @@ fn serve_merged(site: &FollowedDesk, state: &str) {
     site.serve_jobs(9, &[site.job(1, "Build", state)]);
 }
 
-/// Has the pull request 42 looked at again until something was typed into `hub`.
-async fn looks_until_typed(site: &FollowedDesk, hub: &DeployHub) {
-    for _ in 0..LOOKS {
-        site.until_taken_in().await;
-        let before = site.reads_of(&runs_address(42));
-        site.advance(A_ROUND).await;
-        let moved = || !hub.typed().is_empty() || site.reads_of(&runs_address(42)) > before;
-        until(moved, "another look, or an answer").await;
-    }
-    until(|| !hub.typed().is_empty(), "an answer").await;
+/// How the pull request 42 is shown to stand, which is outside the queue.
+async fn followed_standing(site: &FollowedDesk) -> Value {
+    site.desk.deploys().await["followed"][0]["standing"]["kind"].clone()
 }
 
 #[tokio::test]
@@ -390,7 +380,8 @@ async fn a_pull_request_outside_the_queue_is_followed_from_its_merge_to_its_depl
     assert_eq!(deploys["followed"][0]["waiting"][0]["sid"], "s");
 
     serve_merged(&site, "success");
-    looks_until_typed(&site, &hub).await;
+    site.looks_until("an answer", || !hub.typed().is_empty())
+        .await;
 
     assert_eq!(
         without_marks(&hub.typed()),
@@ -398,6 +389,81 @@ async fn a_pull_request_outside_the_queue_is_followed_from_its_merge_to_its_depl
     );
     assert_eq!(site.desk.stored_queue(), None);
     assert_eq!(site.desk.deploys().await["followed"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_run_that_takes_back_a_done_of_an_entry_leaves_nothing_typed() {
+    let mut site = FollowedDesk::refreshing_often();
+    site.desk = site.desk.sweeping_every(SWEEP);
+    site.start();
+    site.learn().await;
+    let hub = site.desk.accepted_for_lines("hub").await;
+    let waiter = site.desk.session("s");
+    site.serve_unsettled_done(42);
+    site.request_from(&hub, 42).await;
+    wait_for(&site.desk, &waiter, 42, "deployed").await;
+    let finished = format!("Board: finished: {PULL} (deployment {ENTRY})");
+    let is_told_finished = || without_marks(&hub.typed()).contains(&finished.as_str());
+
+    let shown = site.until_done(42).await;
+    assert_eq!(shown["state"], "requested", "the hub has not said so");
+    site.serve_expected_run(42, 90, "in_progress");
+    site.looks_again_after(FIVE_MINUTES, &site.next_runs_address(8, 0))
+        .await;
+    site.until_entry(42, "with its done taken back", |entry| {
+        entry["standing"]["kind"] != "done"
+    })
+    .await;
+    site.looks_again(&jobs_address(90)).await;
+    site.until_taken_in().await;
+
+    assert!(!is_told_finished(), "{:?}", hub.typed());
+    assert_eq!(waiter.typed(), [""; 0]);
+
+    site.serve_expected_run(42, 90, "success");
+    site.looks_until("both told", || {
+        is_told_finished() && !waiter.typed().is_empty()
+    })
+    .await;
+    assert_eq!(
+        without_marks(&waiter.typed()),
+        [format!("Board: deployed: {PULL}")]
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_takes_back_a_done_outside_the_queue_leaves_nothing_typed() {
+    let mut site = FollowedDesk::refreshing_often();
+    site.desk = site.desk.sweeping_every(SWEEP);
+    site.start();
+    site.learn().await;
+    let waiter = site.desk.session("s");
+    site.gh
+        .answers(42, &json!({"state": "MERGED", "title": "A title"}));
+    site.serve_unsettled_done(42);
+    wait_for(&site.desk, &waiter, 42, "deployed").await;
+    let next_runs = site.next_runs_address(8, 0);
+    until(|| site.reads_of(&next_runs) > 0, "the next run looked for").await;
+
+    site.looks_again_after(FIVE_MINUTES, &next_runs).await;
+    site.until_taken_in().await;
+    assert_eq!(followed_standing(&site).await, "done");
+    assert_eq!(waiter.typed(), [""; 0]);
+    site.serve_expected_run(42, 90, "in_progress");
+    site.looks_again_after(FIVE_MINUTES, &next_runs).await;
+    site.looks_again(&jobs_address(90)).await;
+    site.until_taken_in().await;
+    assert_ne!(followed_standing(&site).await, "done");
+
+    assert_eq!(waiter.typed(), [""; 0]);
+
+    site.serve_expected_run(42, 90, "success");
+    site.looks_until("an answer", || !waiter.typed().is_empty())
+        .await;
+    assert_eq!(
+        without_marks(&waiter.typed()),
+        [format!("Board: deployed: {PULL}")]
+    );
 }
 
 #[tokio::test]

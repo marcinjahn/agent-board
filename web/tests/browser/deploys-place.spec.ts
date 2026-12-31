@@ -598,6 +598,11 @@ async function expectNoSidewaysScrollOf(page: Page, ...parts: string[]) {
   }
 }
 
+/* At a desk the groups reach past the place into the padding of the pane, to end where the header
+   does, so only at a phone does the place itself hold them. */
+const placeAtPhone = (isMobile: boolean) =>
+  isMobile ? ["#deploys-place"] : [];
+
 const RUN_URL = "https://github.com/harbour/ferry-times/actions/runs/9";
 
 test("the sheet lists the lines about GitHub, and who waits as the way to the session", async ({
@@ -669,7 +674,7 @@ test("an entry that needs a hub says for what, with the start of one at hand", a
   await expect(
     place(page).getByRole("button", { name: "Start a hub" }),
   ).toBeVisible();
-  await expectNoSidewaysScrollOf(page, "#deploys-place");
+  await expectNoSidewaysScrollOf(page, ...placeAtPhone(isMobile));
 });
 
 test("a followed pull request is listed under the queue, with no press", async ({
@@ -709,7 +714,7 @@ test("a followed pull request is listed under the queue, with no press", async (
   await expect(followed).toContainText("GitHub: Build is running");
   await expect(followed).toContainText("waits for deployed");
   await expect(followed.getByRole("button")).toHaveText([title]);
-  await expectNoSidewaysScrollOf(page, "#deploys-place");
+  await expectNoSidewaysScrollOf(page, ...placeAtPhone(isMobile));
 
   await followed.getByRole("button", { name: title, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#${sid}$`));

@@ -364,6 +364,13 @@ fn a_hub_that_does_not_take_the_lines_is_typed_none() {
         [line("deploy requested", PULL), line("ready to merge", PULL)]
     );
     assert!(board.answer(RUNNING, 4).hub.lines);
+
+    board.lines.declare(HUB, false);
+    board.update(5);
+    for (second, github) in [(6, gated()), (201, failed()), (401, deployed())] {
+        board.follow(&github, second..=second + 190);
+        assert_eq!(board.waiting(), [line("deploy requested", PULL)]);
+    }
 }
 
 #[test]

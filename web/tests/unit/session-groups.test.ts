@@ -610,7 +610,10 @@ test("a silenced session keeps its group and number, and nothing of its marks is
 
 test("a row reads as one line in the order of what matters", () => {
   const read = (row: SessionRow) =>
-    row.parts.map(partWords).join(" · ").replaceAll("\u00a0", " ");
+    row.parts
+      .map((part) => partWords(part, Date.now()))
+      .join(" · ")
+      .replaceAll("\u00a0", " ");
   vi.useFakeTimers({ now: Date.parse("2026-01-01T10:04:00Z") });
   assert.strictEqual(
     read(

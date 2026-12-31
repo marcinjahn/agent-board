@@ -308,7 +308,7 @@ function accountView(account: UsageAccount, answer: ShownAnswer): AccountView {
     fiveHour: windowView(account.fiveHour, now, counted),
     sevenDay: windowView(account.sevenDay, now, counted),
     line: null,
-    age: ago === null ? null : unbroken("read ") + ago,
+    age: ago === null ? null : "read " + ago,
     ago,
     activity: activity(account, reply.activeWithinMinutes, since, countedSince),
   };

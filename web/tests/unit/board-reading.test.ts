@@ -104,6 +104,7 @@ async function loaded(hash = "") {
     closeOverlays: () => {},
     drawControl: () => {},
     hideStartForm: () => {},
+    drawTimeLabels: () => void log.push("times drawn"),
   }));
   vi.doMock("../../src/open-session.ts", () => ({
     leaveSession: () => void log.push("session left"),
@@ -449,6 +450,9 @@ test("a lost server is said once and asked again, until it answers", async () =>
     "count hidden",
     "note The board server is not running. St",
     "host drawn as away",
+    "place {",
+    "times drawn",
+    "}",
   ]);
   assert.notStrictEqual(page.notifications.switchFacts.value, null);
 
@@ -463,6 +467,7 @@ test("a lost server is said once and asked again, until it answers", async () =>
   assert.deepStrictEqual(page.log, [
     "place {",
     "note ",
+    "times drawn",
     "}",
     "count 0",
     "notices",

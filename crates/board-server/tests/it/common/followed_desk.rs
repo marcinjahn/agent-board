@@ -19,6 +19,8 @@ const POLL: Duration = Duration::from_millis(10);
 
 /// Longer than the slowest pace of the reads.
 const A_ROUND: Duration = Duration::from_secs(61);
+/// More than it takes until the runs that succeeded count as done.
+const LOOKS: usize = 6;
 
 const REPOSITORY: &str = "repos/example-org/shop";
 
@@ -146,9 +148,14 @@ impl FollowedDesk {
 
     /// Lets the slowest pace pass and waits until `address` was asked for again.
     pub async fn looks_again(&self, address: &str) {
+        self.looks_again_after(A_ROUND, address).await;
+    }
+
+    /// As [`FollowedDesk::looks_again`], for what is read less often than the rest.
+    pub async fn looks_again_after(&self, time: Duration, address: &str) {
         self.until_taken_in().await;
         let before = self.reads_of(address);
-        self.advance(A_ROUND).await;
+        self.advance(time).await;
         until(|| self.reads_of(address) > before, address).await;
     }
 
@@ -251,12 +258,56 @@ impl FollowedDesk {
 
     /// Serves the runs of a workflow since the second.
     pub fn serve_next_runs(&self, workflow: u64, since: i64, runs: &[Value]) {
+        self.gh
+            .serves(&self.next_runs_address(workflow, since), &listed(runs));
+    }
+
+    pub fn next_runs_address(&self, workflow: u64, since: i64) -> String {
         let since = self.time(since);
-        let address = format!(
+        format!(
             "{REPOSITORY}/actions/workflows/{workflow}/runs?created=>={since}&per_page=100\
              &exclude_pull_requests=true"
-        );
-        self.gh.serves(&address, &listed(runs));
+        )
+    }
+
+    /// Once [`FollowedDesk::learn`] ran: serves the pull request `number` as merged, its own run as
+    /// succeeded, and of the runs among which the next one is expected only a part, which holds
+    /// none. So it comes to be shown as done, and a run found later can still take that back.
+    pub fn serve_unsettled_done(&self, number: u64) {
+        self.serve_pull(number, Some(0));
+        self.serve_runs(number, &[self.own_run(number)]);
+        self.serve_jobs(number, &[self.job(1, "Test", "success")]);
+        let part = json!({"total_count": 101, "workflow_runs": []});
+        self.gh.serves(&self.next_runs_address(8, 0), &part);
+    }
+
+    fn own_run(&self, number: u64) -> Value {
+        self.run(number, 1, number, "success")
+    }
+
+    /// Serves the run that was expected next after [`FollowedDesk::serve_unsettled_done`], in the
+    /// whole list of its workflow and among the runs of the merge commit.
+    pub fn serve_expected_run(&self, number: u64, id: u64, state: &str) {
+        let mut run = self.run(id, 8, number, state);
+        run["event"] = "workflow_run".into();
+        self.serve_next_runs(8, 0, std::slice::from_ref(&run));
+        self.serve_runs(number, &[self.own_run(number), run]);
+        self.serve_jobs(id, &[self.job(3, "Ship", state)]);
+    }
+
+    /// Lets the slowest pace pass, again and again, until `holds`, and at most about as often as it
+    /// takes until runs that succeeded count as done.
+    pub async fn looks_until(&self, what: &str, holds: impl Fn() -> bool) {
+        for _ in 0..LOOKS {
+            self.until_taken_in().await;
+            if holds() {
+                return;
+            }
+            let before = self.gh.reads().len();
+            self.advance(A_ROUND).await;
+            until(|| holds() || self.gh.reads().len() > before, what).await;
+        }
+        until(holds, what).await;
     }
 
     /// Serves a run by itself.
