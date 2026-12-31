@@ -98,9 +98,9 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   activity in memory, `report_wishes.rs` keeps which sessions may be asked for a registration
   report, `program_checks.rs` keeps the session hosts' last answers on whether a session's program
   runs (see [Resumed start](#resumed-start)), `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
-  into the session route, so not into `agent-board show`), `github.rs` runs `gh`, and
+  into the session route, so not into `agent-board show`), `github.rs` runs `gh`,
   `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
-  items current.
+  items current, and `deploy_follow.rs` [follows the deploys on GitHub](#following-the-deploys-on-github).
 - `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per
   session, whatever the session is doing. `prompt_turns.rs` lets either one delivery or the pages
   that hold the prompt write to a session, so everything new that types a message takes a turn there
@@ -534,8 +534,9 @@ another session is selected; "Completed" is a fold of the view `initiative`, sto
 
 The `deploy queue` (`board_core::deploy_queue`) is one list for the whole board of what is to go to
 production, is on its way there or got there lately. There is one queue entry for each address. The
-module holds the rules and reads no clock and no disk; what the owner is shown and called for is
-decided by `DeployQueue::answer` alone.
+module holds the rules and reads no clock and no disk; what the owner is shown of the queue and
+called for is decided by `DeployQueue::answer` alone. What
+[GitHub says of an entry](#following-the-deploys-on-github) is added to that answer.
 
 ### The store and its lock
 
@@ -622,6 +623,82 @@ the mode. They never hold a deploy note, a title or a path.
 
 An entry that is finished, and has been for 30 days, is dropped when the server starts
 (`drop_old`). The `cleanup` command does not touch the queue.
+
+## Following the deploys on GitHub
+
+The server follows the queue's entries on GitHub, whether or not a session is alive. The rules are
+`board_core::deploy_follow`, which reads no clock, no disk and no network.
+`crates/board-server/src/deploy_follow.rs` and its modules make the reads and keep the file, and
+`github.rs` and its modules run `gh`. Every read is a `GET` through `gh api` against `github.com`,
+run from a directory that is in no repository. The README's "What it reads of a deployment" says
+what is read, how often and within which limits.
+
+The follower goes in rounds. It asks the rules what is due, makes those reads, at most 4 at a time
+together with the reads of pull requests, records each answer or failure, and then has the rules
+draw the conclusions. A round is served only when all its reads are done. A change of the queue
+starts a round at once. A repeated read sends the entity tag of the last answer, which is kept in
+memory only, so the first reads after a restart are full ones.
+
+### The readings and their file
+
+The readings are each entry's pull request, the runs found for it, their jobs and gates, and the
+`run templates`. They only add to the answer of the queue. They change nothing that the hub or the
+owner wrote, and nothing that is decided from it: who is called for, and what is typed into the hub.
+The runs that the hub wrote stay as they are stored, and what was read of them is joined to them in
+the answer, by their address.
+
+They are one file, `deploy-readings.json` in the private directory, with a format version of its
+own, written whole and atomically. A file that cannot be read, or that a newer version wrote, is left
+as it is: the server starts, logs a warning and keeps the readings in memory only, as it does on a
+board with no private directory. A round that changed nothing but the time of a reading writes
+nothing, so after a restart that time can be an older one.
+
+A `run template` is the jobs that succeeded in a workflow's last run of a deployment that ended well:
+their names, how long each took, which ran beside each other, and which waited at a gate. It gives
+the expected steps and the time left of the next deployment, and it names the workflows that a guess
+looks for. What belonged to an entry goes with the entry. A template that nothing used for 90 days is
+forgotten.
+
+With `AGENT_BOARD_DEPLOY_FOLLOW` off the server opens no file, reads nothing and serves no reading,
+and the file stays where it is.
+
+### How runs are tied to an entry
+
+An entry that is a workflow run has that run only. An entry that is a pull request gets
+(`belonging.rs`):
+
+1. once it is merged, the runs of its merge commit that a push started;
+2. the runs that the hub attached;
+3. for a run that was cancelled before it started, the next run of its workflow on the base branch
+   whose commit contains the merge commit;
+4. for a workflow of the repository's templates that has no run by then, its first run after the
+   merge that a `workflow_run`, `workflow_dispatch`, `repository_dispatch`, `release` or
+   `deployment` event started and whose commit contains the merge commit. This is a guess, since
+   GitHub does not say what started a run.
+
+Runs of other events are found only through the hub.
+
+### Beside the hub's state
+
+The readings give an entry a standing of their own, beside the queue's state, which stays the hub's.
+Where the runs differ, a failed one decides before one that waits at a gate, and that before one that
+runs. When standing and state contradict each other for more than 2 minutes, which leaves the hub
+time to catch up, the entry says both.
+
+### Limits
+
+- A guess can be wrong: a run that a person started after the merge fits as well as the one that the
+  deployment started.
+- Two merges that build at once can have the same guess. Each of their entries then gets as many of
+  the fitting runs as there are such entries, and says that one of them may belong to another
+  deployment.
+- A first deployment has no template: no expected steps and no time left, and runs that other runs
+  start are missing until the hub attaches them.
+- Merge queues are not handled. A push that lands several pull requests starts its runs for the last
+  commit only, which is not the merge commit of the others.
+- Pipelines outside GitHub Actions are not seen.
+- A gate is read only once its run says that it waits, so it can be seen one round late.
+- Following has not been tried with a real deployment.
 
 ## The live board
 

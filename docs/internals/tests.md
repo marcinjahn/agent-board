@@ -123,6 +123,13 @@ else.
   (`Harness::with_pull_request_refresh` takes a stand-in), and every process of a test that is or
   may start a server has a stand-in first on its `PATH` (`write_failing_programs` of
   `crates/board-cli/tests/it/common/`) or a `PATH` without any `gh`.
+- The stand-in `gh` of the server tests is `crates/board-server/tests/it/common/github.rs`. It is a
+  program whose answers a test changes at any time, and its `gh api` reads go to a small server in
+  the test, which keeps the arguments of each. `crates/board-server/tests/it/github.rs` covers how
+  the board calls `gh` and reads what it says. `crates/board-server/tests/it/deploy_follow.rs` covers
+  following the deploys, on the board of `common/followed_desk.rs`, whose clock a test advances.
+  The page's fixture of a followed queue, `web/tests/fixtures/payloads/deploys-followed.ts`, is a
+  sample of `samples/deploys.rs`.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
 - The name check runs whenever the machine has a local name, which the binary takes from the kernel

@@ -27,6 +27,13 @@ const FAILING_PROGRAMS = [
   "umbriel",
 ];
 
+/* A `gh` of one board's own, for a board whose server reads GitHub. `silent` answers no read before
+   the server gives up on it, so for that long the page shows the readings as they were seeded. */
+const GITHUB_STAND_INS = {
+  silent: "exec sleep 20",
+  "no-login": "exit 4",
+};
+
 /**
  * What a hook of a session said, `minutes` ago. Its other keys are the fields of the event as the
  * server takes them.
@@ -167,16 +174,25 @@ function minutesBefore(now, minutes) {
 
 /* The environment of everything a board starts: nothing of the caller's is passed on. It names no
    listen address, so the server is on loopback alone. */
-function boardEnvironment(root, bin, port) {
+function writeProgram(file, script) {
+  writeFile(file, `#!/bin/sh\n${script}\n`);
+  fs.chmodSync(file, 0o755);
+}
+
+function boardEnvironment(root, bin, port, { github, followsDeployments }) {
   if (port === LIVE_PORT)
     throw new Error(`port ${LIVE_PORT} belongs to the user's own board`);
-  for (const name of FAILING_PROGRAMS) {
-    const program = path.join(bin, name);
-    writeFile(program, "#!/bin/sh\nexit 1\n");
-    fs.chmodSync(program, 0o755);
+  for (const name of FAILING_PROGRAMS)
+    writeProgram(path.join(bin, name), "exit 1");
+  const programs = [bin, "/usr/bin", "/bin"];
+  if (github) {
+    const own = path.join(root, "bin");
+    writeProgram(path.join(own, "gh"), GITHUB_STAND_INS[github]);
+    programs.unshift(own);
   }
   return {
-    PATH: [bin, "/usr/bin", "/bin"].join(path.delimiter),
+    ...(!followsDeployments && { AGENT_BOARD_DEPLOY_FOLLOW: "0" }),
+    PATH: programs.join(path.delimiter),
     LANG: "C.UTF-8",
     HOME: path.join(root, "home"),
     AGENT_BOARD_STATE: path.join(root, "state"),
@@ -194,18 +210,29 @@ function boardEnvironment(root, bin, port) {
  * Starts a board server that ends with `run`.
  *
  * @param {ThrowawayRun} run
- * @param {{binary: string, name?: string, startsDeployHubs?: boolean}} options `name` tells the
+ * @param {{binary: string, name?: string, startsDeployHubs?: boolean,
+ *   github?: keyof typeof GITHUB_STAND_INS, followsDeployments?: boolean}} options `name` tells the
  *   boards of one run apart; `startsDeployHubs` names a directory to start a deploy hub in, so that
- *   the page offers to start one
+ *   the page offers to start one; `github` is the stand-in the board has for `gh`, else one that
+ *   fails
  * @returns {Promise<ThrowawayBoard>}
  */
 export async function startBoard(
   run,
-  { binary, name = "board", startsDeployHubs = false },
+  {
+    binary,
+    name = "board",
+    startsDeployHubs = false,
+    github,
+    followsDeployments = true,
+  },
 ) {
   const root = path.join(run.directory, name);
   const port = await freePort();
-  const env = boardEnvironment(root, path.join(run.directory, "bin"), port);
+  const env = boardEnvironment(root, path.join(run.directory, "bin"), port, {
+    github,
+    followsDeployments,
+  });
   for (const part of ["home", "state", "private", "run", "projects"])
     fs.mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
   if (startsDeployHubs)
@@ -274,12 +301,13 @@ class ThrowawayBoard {
    * starts, and then drops a hub whose session has no board, so the sessions are added first.
    *
    * @param {object} queue as the file holds it
+   * @param {object} [readings] what was read of GitHub, as its file holds it
    */
-  async restartWithDeployQueue(queue) {
+  async restartWithDeployQueue(queue, readings) {
     await this.stopServer();
-    const file = path.join(this.#root, "private", "deploy-queue.json");
-    writeFile(file, JSON.stringify({ version: 1, queue }));
-    fs.chmodSync(file, 0o600);
+    this.#writePrivate("deploy-queue.json", { version: 1, queue });
+    if (readings)
+      this.#writePrivate("deploy-readings.json", { version: 1, readings });
     await this.startServer();
     await this.#untilTitled();
   }
@@ -406,6 +434,12 @@ class ThrowawayBoard {
    */
   cli(...args) {
     return runProgram(this.#binary, args, { env: this.#env, cwd: this.#root });
+  }
+
+  #writePrivate(name, content) {
+    const file = path.join(this.#root, "private", name);
+    writeFile(file, JSON.stringify(content));
+    fs.chmodSync(file, 0o600);
   }
 
   #boardFile(sid) {

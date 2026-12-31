@@ -783,7 +783,11 @@ What browsers do, as read on 2026-12-30:
 - `web/src/deploys-presses.ts` sends the presses, each of which stays under way until a read shows
   its outcome, and `web/src/deploy-form.ts` has the form that asks for a deploy, from an offer, an
   entry or a pull request's item. `components/deploys-place.tsx`, `deploy-entry.tsx`,
-  `deploy-form.tsx` and `deploy-parts.tsx` draw them.
+  `deploy-form.tsx`, `deploy-steps.tsx` and `deploy-parts.tsx` draw them.
+- What GitHub says of an entry comes with the queue, already decided: its standing, its runs and
+  jobs, the expected steps, the time left and why GitHub was not read. `rules/deploys.ts` words it. A
+  row shows the time left, the steps of one run of the entry (`deploy-steps.tsx`), a standing that
+  contradicts the hub and why GitHub was not read; the entry's sheet has the rest.
 
 ## Items, lists and views
 

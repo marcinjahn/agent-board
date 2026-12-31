@@ -1722,6 +1722,510 @@ const DEPLOY_QUEUES = {
     deployQueue({ entries: deployedEntries(now, 1) }),
 };
 
+/* ---------- the deploys as GitHub has them ---------- */
+
+/* A followed deployment is an entry of the queue with what was read of it from GitHub: `pull`,
+   `runs` with how each was attached, and further fields of its reading. */
+
+const repositoryNamed = (name) => ({ owner: DEPLOY_OWNER, name });
+const commitOf = (number) => number.toString(16).padStart(2, "0").repeat(20);
+
+/* A job that started, and ended, `minutes` before `now`. */
+function readJob(now, id, name, state, [started, ended] = [], fields) {
+  return {
+    id,
+    name,
+    state,
+    ...(started !== undefined && { startedAt: before(now, started) }),
+    ...(ended !== undefined && { finishedAt: before(now, ended) }),
+    hasRun: started !== undefined,
+    hasWaited: false,
+    ...fields,
+  };
+}
+
+/* A run of the commit `commit`, created `created` minutes before `now`. */
+function readRun(now, repo, id, fields) {
+  const { created, finished, attachedBy = "commit", ...rest } = fields;
+  const hasEnded = finished !== undefined;
+  return {
+    attachedBy,
+    run: {
+      key: { repository: repositoryNamed(repo), id },
+      event: "push",
+      branch: "main",
+      attempt: 1,
+      createdAt: before(now, created),
+      startedAt: before(now, created),
+      ...(hasEnded && { finishedAt: before(now, finished) }),
+      jobsAreFinal: hasEnded,
+      gates: [],
+      hasWaited: false,
+      ...rest,
+    },
+  };
+}
+
+/* The pull request of a followed deployment, merged `minutes` before `now`. */
+const mergedPull = (now, number, minutes) => ({
+  state: "merged",
+  base: "main",
+  merge: { commit: commitOf(number), at: before(now, minutes) },
+});
+
+const followed = (now, order, minutes, entry, reading) => ({
+  entry: queueEntry(now, order, minutes, entry),
+  ...reading,
+});
+
+/* One before the merge, one running with expected steps, one at a gate, one failed at a job, one
+   with three runs of which one is a guess, and one done. */
+function followedRows(now) {
+  const run = (repo, id, fields) => readRun(now, repo, id, fields);
+  const step = (...fields) => readJob(now, ...fields);
+  return [
+    followed(
+      now,
+      1,
+      25,
+      {
+        repo: "lending-library",
+        number: 44,
+        title: "Renew a loan from the shelf page",
+        state: "queued",
+      },
+      { pull: { state: "open", base: "main" }, runs: [] },
+    ),
+    followed(
+      now,
+      2,
+      20,
+      {
+        repo: "lending-library",
+        number: 43,
+        title: "Send the overdue notice by post",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 43, 5),
+        runs: [
+          run("lending-library", 8001, {
+            workflow: 11,
+            name: "Release",
+            commit: commitOf(43),
+            state: "running",
+            created: 5,
+            jobs: [
+              step(101, "Build", "succeeded", [5, 4]),
+              step(102, "Test", "succeeded", [4, 2]),
+              step(103, "Deploy to staging", "running", [2]),
+            ],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      3,
+      35,
+      {
+        repo: "catalogue-search",
+        number: 61,
+        title: "Index the shelf codes",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 61, 14),
+        runs: [
+          run("catalogue-search", 8101, {
+            workflow: 21,
+            name: "Deploy",
+            commit: commitOf(61),
+            state: "waiting_approval",
+            created: 14,
+            gates: ["production"],
+            hasWaited: true,
+            jobs: [
+              step(201, "Build", "succeeded", [14, 11]),
+              step(202, "Deploy to production", "waiting_approval", [], {
+                environment: "production",
+                hasWaited: true,
+              }),
+            ],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      4,
+      55,
+      {
+        repo: "shelf-map",
+        number: 15,
+        title: "Colour the map by floor",
+        state: "failed",
+      },
+      {
+        pull: mergedPull(now, 15, 32),
+        runs: [
+          run("shelf-map", 8201, {
+            workflow: 31,
+            name: "Release",
+            commit: commitOf(15),
+            state: "failed",
+            created: 32,
+            finished: 27,
+            jobs: [
+              step(301, "Build", "succeeded", [32, 30]),
+              step(302, "Migrate the data", "failed", [30, 27], {
+                step: "Apply the changes",
+              }),
+              step(303, "Deploy", "skipped"),
+            ],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      5,
+      45,
+      {
+        repo: "lending-library",
+        number: 42,
+        title: "Print slips for loans between libraries",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 42, 18),
+        runs: [
+          run("lending-library", 8002, {
+            workflow: 11,
+            name: "Release",
+            commit: commitOf(42),
+            state: "succeeded",
+            created: 18,
+            finished: 9,
+            jobs: [
+              step(111, "Build", "succeeded", [18, 17]),
+              step(112, "Test", "succeeded", [17, 15]),
+              step(113, "Deploy to staging", "succeeded", [15, 9]),
+            ],
+          }),
+          run("lending-library", 8003, {
+            workflow: 12,
+            name: "Publish the guide",
+            commit: commitOf(42),
+            state: "succeeded",
+            created: 18,
+            finished: 16,
+            jobs: [step(121, "Publish", "succeeded", [18, 16])],
+          }),
+          run("lending-library", 8004, {
+            workflow: 13,
+            name: "Shelf screens",
+            event: "workflow_dispatch",
+            commit: commitOf(42),
+            attachedBy: "guess",
+            state: "running",
+            created: 8,
+            jobs: [step(131, "Build the screens", "running", [8])],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      6,
+      30,
+      {
+        repo: "lending-library",
+        number: 39,
+        title: "Let a hold be called off",
+        state: "succeeded",
+      },
+      {
+        pull: mergedPull(now, 39, 52),
+        runs: [
+          run("lending-library", 8005, {
+            workflow: 11,
+            name: "Release",
+            commit: commitOf(39),
+            state: "succeeded",
+            created: 52,
+            finished: 34,
+            jobs: [
+              step(141, "Build", "succeeded", [52, 51]),
+              step(142, "Test", "succeeded", [51, 49]),
+              step(143, "Deploy to production", "succeeded", [37, 34]),
+            ],
+          }),
+        ],
+      },
+    ),
+  ];
+}
+
+/* Two entries of which GitHub has said otherwise than the hub for long enough to show. */
+function followedAgainstTheHub(now) {
+  const run = (repo, id, fields) => readRun(now, repo, id, fields);
+  const step = (...fields) => readJob(now, ...fields);
+  const reading = (number, merged, state, jobs, finished) => ({
+    pull: mergedPull(now, number, merged),
+    differsSince: before(now, 6),
+    runs: [
+      run("lending-library", 8300 + number, {
+        workflow: 11,
+        name: "Release",
+        commit: commitOf(number),
+        state,
+        created: merged,
+        finished,
+        jobs,
+      }),
+    ],
+  });
+  return [
+    followed(
+      now,
+      1,
+      40,
+      {
+        repo: "lending-library",
+        number: 37,
+        title: "Show the queue of holds",
+        state: "deploying",
+      },
+      reading(
+        37,
+        22,
+        "succeeded",
+        [
+          step(401, "Build", "succeeded", [22, 20]),
+          step(402, "Deploy to production", "succeeded", [20, 12]),
+        ],
+        12,
+      ),
+    ),
+    followed(
+      now,
+      2,
+      28,
+      {
+        repo: "lending-library",
+        number: 35,
+        title: "Charge no fee on a holiday",
+        state: "succeeded",
+      },
+      reading(
+        35,
+        48,
+        "failed",
+        [
+          step(411, "Build", "succeeded", [48, 46]),
+          step(412, "Smoke test", "failed", [46, 41]),
+        ],
+        41,
+      ),
+    ),
+  ];
+}
+
+/* Entries whose sheets are opened: two runs of which one failed, a job with a long name, and a
+   first deployment. */
+function followedToOpen(now) {
+  const run = (repo, id, fields) => readRun(now, repo, id, fields);
+  const step = (...fields) => readJob(now, ...fields);
+  return [
+    followed(
+      now,
+      1,
+      50,
+      {
+        repo: "shelf-map",
+        number: 16,
+        title: "Mark the shelves that are closed",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 16, 24),
+        runs: [
+          run("shelf-map", 8401, {
+            workflow: 31,
+            name: "Release",
+            commit: commitOf(16),
+            state: "succeeded",
+            created: 24,
+            finished: 15,
+            jobs: [
+              step(501, "Build", "succeeded", [24, 22]),
+              step(502, "Deploy to production", "succeeded", [22, 15]),
+            ],
+          }),
+          run("shelf-map", 8402, {
+            workflow: 32,
+            name: "Check the site",
+            commit: commitOf(16),
+            state: "failed",
+            created: 24,
+            finished: 19,
+            jobs: [
+              step(511, "Read every page", "failed", [24, 19], {
+                step: "Follow the links",
+              }),
+              step(512, "Send the report", "skipped"),
+            ],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      2,
+      30,
+      {
+        repo: "catalogue-search",
+        number: 62,
+        title: "Rebuild the search index",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 62, 9),
+        runs: [
+          run("catalogue-search", 8501, {
+            workflow: 22,
+            name: "Rebuild the index of the whole catalogue",
+            commit: commitOf(62),
+            state: "running",
+            created: 9,
+            jobs: [
+              step(601, "Build", "succeeded", [9, 7]),
+              step(
+                602,
+                "Rebuild the index of every branch library and compare it with the card index (production, europe)",
+                "running",
+                [7],
+              ),
+            ],
+          }),
+        ],
+      },
+    ),
+    followed(
+      now,
+      3,
+      15,
+      {
+        repo: "opening-hours",
+        number: 3,
+        title: "Publish the hours of each branch",
+        state: "deploying",
+      },
+      {
+        pull: mergedPull(now, 3, 4),
+        isFirst: true,
+        runs: [
+          run("opening-hours", 8601, {
+            workflow: 41,
+            name: "Release",
+            commit: commitOf(3),
+            state: "running",
+            created: 4,
+            jobs: [
+              step(701, "Build", "succeeded", [4, 2]),
+              step(702, "Deploy to production", "running", [2]),
+            ],
+          }),
+        ],
+      },
+    ),
+  ];
+}
+
+/* What the workflows of the last deployments were made of: their jobs, with seconds each. */
+function runTemplates(now) {
+  const template = (repo, workflow, jobs) => ({
+    repository: repositoryNamed(repo),
+    workflow,
+    jobs: jobs.map(([name, seconds], wave) => ({
+      name,
+      seconds,
+      wave,
+      hasGate: false,
+    })),
+    usedAt: before(now, 60),
+  });
+  return [
+    template("lending-library", 11, [
+      ["Build", 60],
+      ["Test", 120],
+      ["Deploy to staging", 300],
+      ["Smoke test", 60],
+      ["Deploy to production", 180],
+    ]),
+    template("lending-library", 13, [
+      ["Build the screens", 600],
+      ["Switch the screens over", 60],
+    ]),
+  ];
+}
+
+/* The queue and the file of the readings that say what `deployments` says. `counts` is what the
+   last answers said was left of the hourly limit. */
+function followedQueue(now, deployments) {
+  return deployQueue({
+    hub: acceptedHub(now, 90),
+    entries: deployments.map(({ entry }) => entry),
+  });
+}
+
+function followedReadings(now, deployments, counts = []) {
+  const entries = deployments.map(({ entry, runs, ...reading }) => [
+    entry.id,
+    {
+      repository: repositoryNamed(entry.repo),
+      number: entry.number,
+      requestedAt: entry.requestedAt,
+      runs: runs.map(({ run: { key }, attachedBy }) => ({ key, attachedBy })),
+      questions: { nextRuns: [], contains: [] },
+      contains: {},
+      grewAt: before(now, 10),
+      lookedAt: before(now, 0.1),
+      readAt: before(now, 0.1),
+      isAmbiguous: false,
+      hasTaught: false,
+      ...reading,
+    },
+  ]);
+  return {
+    entries: Object.fromEntries(entries),
+    runs: deployments.flatMap(({ runs }) => runs.map(({ run }) => run)),
+    templates: runTemplates(now),
+    marks: [],
+    counts,
+  };
+}
+
+/* By board, what its deployments are and which stand-in it has for `gh`. */
+const FOLLOWED_BOARDS = {
+  "deploys-followed": { of: followedRows, github: "silent" },
+  "deploys-followed-disagrees": { of: followedAgainstTheHub, github: "silent" },
+  "deploys-followed-entries": { of: followedToOpen, github: "silent" },
+  // Too little is left of the hourly limit, so the server asks nothing until the reset.
+  "deploys-followed-limit": {
+    of: followedRows,
+    github: "silent",
+    counts: (now) => [{ remaining: 120, reset: before(now, -40) }],
+  },
+  "deploys-followed-no-login": { of: followedRows, github: "no-login" },
+};
+
+for (const [name, { of }] of Object.entries(FOLLOWED_BOARDS))
+  DEPLOY_QUEUES[name] = (now) => followedQueue(now, of(now));
+// The queue of `deploys-full`, to be compared with its pictures from before GitHub was read.
+DEPLOY_QUEUES["deploys-followed-off"] = DEPLOY_QUEUES["deploys-full"];
+
 /* The boards whose server offers to start a deploy hub. No scene presses it. */
 const STARTS_A_HUB = new Set([
   ...Object.keys(DEPLOY_QUEUES).filter((name) => name !== "deploys-hub-cannot"),
@@ -1756,6 +2260,11 @@ const DEPLOY_BOARDS = {
     hub: { ...HUB_SESSION, views: [], link: { location: "cage" } },
   },
   "deploys-hub-cannot": DEPLOY_SESSIONS,
+  // Started anew for each picture: a silent `gh` holds the seeded readings for a few seconds only.
+  ...Object.fromEntries(
+    Object.keys(FOLLOWED_BOARDS).map((name) => [name, () => HUB_BOARD]),
+  ),
+  "deploys-followed-off": HUB_BOARD,
   // No queue and no offer: the pull requests are of an owner whose repositories are not deployed
   // from the board. A server of before the deploys were a place takes this board too.
   "deploys-unchanged": {
@@ -3874,6 +4383,24 @@ const DEPLOYS_SCENES = [
     hash: "loans",
     ready: SESSION_SHOWN,
   },
+  placeOfDeploys("deploys-followed-rows", "deploys-followed"),
+  placeOfDeploys("deploys-followed-disagrees", "deploys-followed-disagrees"),
+  placeOfDeploys("deploys-followed-limit", "deploys-followed-limit"),
+  placeOfDeploys("deploys-followed-no-login", "deploys-followed-no-login", {
+    ready: "#deploys-place .hint:has-text('no login')",
+  }),
+  ...[
+    ["runs", "shelf-map", 16],
+    ["long-job", "catalogue-search", 62],
+    ["first", "opening-hours", 3],
+  ].map(([what, repo, number]) => ({
+    name: `deploys-followed-entry-${what}`,
+    board: "deploys-followed-entries",
+    hash: `deploys/${deployId(repo, number)}`,
+    ready: "#deploy-entry",
+    window: true,
+  })),
+  placeOfDeploys("deploys-followed-off", "deploys-followed-off"),
 ];
 
 const CONTROL_FIELD = '.message-box[data-place="control"] .message-text';
@@ -4698,14 +5225,21 @@ async function startMadeUpBoard(run, binary, name, now) {
     binary,
     name,
     startsDeployHubs: STARTS_A_HUB.has(name),
+    github: FOLLOWED_BOARDS[name]?.github,
+    followsDeployments: name !== "deploys-followed-off",
   });
   await board.addSessions(sessions, now);
   for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
   for (const [sid, note] of Object.entries(FINISHED[name] ?? {}))
     await board.cli("finished", "--session", sid, note);
   for (const sid of DAMAGED_PLANS[name] ?? []) await board.damagePlan(sid);
-  if (DEPLOY_QUEUES[name])
-    await board.restartWithDeployQueue(DEPLOY_QUEUES[name](now));
+  if (DEPLOY_QUEUES[name]) {
+    const { of, counts } = FOLLOWED_BOARDS[name] ?? {};
+    await board.restartWithDeployQueue(
+      DEPLOY_QUEUES[name](now),
+      of && followedReadings(now, of(now), counts?.(now)),
+    );
+  }
   return { board, sessions, now };
 }
 

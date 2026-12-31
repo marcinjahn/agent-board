@@ -1383,6 +1383,9 @@ for a pull request address that is not one of GitHub. The answers are kept in me
 restart a plan's addresses are asked again once the plan has been read, because a page asked for the
 board or a session named the directory, so for a moment they are not known.
 
+The server also reads GitHub for the deploy queue, with a budget of its own:
+[What it reads of a deployment](#what-it-reads-of-a-deployment).
+
 #### The files it reads
 
 Only these fields are read, and anything else in the files is ignored:
@@ -1497,8 +1500,10 @@ The place starts with a line on the hub, followed by:
 - "Deployed": the finished ones, the cancelled among them. It is folded, shows the newest five and
   has "Show more".
 
-A deployment opens in a sheet with your note, what the hub says, the workflow runs, your signals and
-what was typed to the hub. What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
+A row of a deployment whose runs were read from GitHub shows their jobs as steps, with what is still
+expected and, where the board can estimate it, the time left. A deployment opens in a sheet with your
+note, what the hub says, where it stands on GitHub, the workflow runs with their jobs, your signals
+and what was typed to the hub. What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
 and in the browser tab's title, and notifies under "Something needs you", even while the hub's
 session is silenced.
 
@@ -1534,6 +1539,48 @@ A request, a note, a signal or a call-off reaches the hub as a short message `Bo
 the pull request and the deployment, typed while its session runs; the hub reads the note itself from
 the queue. A paused hub gets nothing typed: the messages wait, and no second hub is started.
 
+#### What it reads of a deployment
+
+The server follows each deployment of the queue on GitHub, whether or not a hub works on it. It asks
+through `gh`, with `gh`'s own login and nothing else, and only reads:
+
+- the pull request of the deployment, once a minute until it is merged;
+- the workflow runs of its merge commit;
+- each run it knows, its jobs, and, while a job waits for approval, what it waits for; afterwards,
+  who of the environments was approved;
+- the later runs of a workflow that was part of the last deployment of the repository, and whether
+  their commit contains the merge commit.
+
+A run belongs to a deployment when a push of the merge commit started it, or the hub attached it. A
+run started by another run, by hand, by a dispatch, a release or a deployment counts only as a guess,
+through the workflows of the last deployment, and the sheet says so. So at a repository's first
+deployment such runs are missing until the hub attaches them, and the board words the end "all runs
+found succeeded". Where what GitHub says contradicts the hub for more than two minutes, the row shows
+both.
+
+The same thing is read at most every 20 seconds, at most 20 reads start in a minute, and at most 4
+run at once, together with those of the plans. A repeated read tells GitHub what it last answered, so
+that an unchanged answer is not sent again. The hourly limit is shared with every other `gh` of your
+login: with fewer than 2000 calls left the server reads at most once a minute, and with fewer than 500
+it reads nothing until the reset. The reading of a deployment ends once all its runs succeeded. After
+the hub or you finished it, the runs already known are read for at most five more minutes.
+
+While GitHub is not read, the row of a deployment that is not finished says why:
+
+- "GitHub is not read until 11:05: the hourly limit is nearly used."
+- "GitHub is not read until 11:05: it turned the last read away." GitHub asked for a pause, or
+  refused a read although calls were left, as it does for a right the login lacks.
+- "GitHub refused the last read."
+- "GitHub did not answer the last read in time."
+- "GitHub is not read: the board has no login for it."
+- "The last read of GitHub failed."
+- "GitHub could not be read."
+
+What was read is kept in [`deploy-readings.json`](#what-the-board-writes) and shown after a restart,
+where the time of the last reading can be older than it was. `AGENT_BOARD_DEPLOY_FOLLOW=0` switches
+all of this off: nothing is read and no reading is shown, and the file stays. Deployments by
+pipelines outside GitHub Actions and through a merge queue are not followed.
+
 #### The hub
 
 A session says that it is the hub with `agent-board deployment hub --notes` (without `--notes` it
@@ -1543,17 +1590,19 @@ before.
 
 "Deploy", "Deploy again", "Go on" and "Start a hub" start a hub when no accepted hub lives, none is
 starting or waits to be accepted, and `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` names a directory. It runs
-in a cage without a terminal window, with `/deploy-hub` as its first prompt. **Starting a hub in a
-cage without a window has not been tried on a real cage.** If it does not come up, set
-`AGENT_BOARD_DEPLOY_HUB_WINDOW=on` to watch it in a window, or
-`AGENT_BOARD_DEPLOY_HUB_LOCATION=host` to run it on the host. A hub that has not said within 3
-minutes that it is one counts as not started. With nothing to start it with, the hub's line says what
-is missing, a request is kept, and its sender is told that no hub can be started.
+in a cage without a terminal window, with `/deploy-hub` as its first prompt. Starting a hub in a cage
+without a window has been tried on a real cage and works: the hub was running after 40 s, with no
+"Accept" needed. A hub needs a working `gh`: where the cage has none,
+`AGENT_BOARD_DEPLOY_HUB_LOCATION=host` starts it outside the cage. If a hub does not come up, set
+`AGENT_BOARD_DEPLOY_HUB_WINDOW=on` to watch it in a window. A hub that has not said within 3 minutes
+that it is one counts as not started. With nothing to start it with, the hub's line says what is
+missing, a request is kept, and its sender is told that no hub can be started.
 
 #### Settings of the deploys
 
 In the environment file (see [The board service](#the-board-service)). A wrong value of a hub's
-directory, location, mode or window stops the server with a configuration error.
+directory, location, mode or window, or of `AGENT_BOARD_DEPLOY_FOLLOW`, stops the server with a
+configuration error.
 
 | Setting                            | What it says                                                                             | Default                 |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------- |
@@ -1563,6 +1612,7 @@ directory, location, mode or window stops the server with a configuration error.
 | `AGENT_BOARD_DEPLOY_HUB_MODE`      | The mode of its cage: `auto`, `default`, `accept-edits`, `plan`, `dont-ask` or `bypass`. | `auto`                  |
 | `AGENT_BOARD_DEPLOY_HUB_PROMPT`    | Its first prompt.                                                                        | `/deploy-hub`           |
 | `AGENT_BOARD_DEPLOY_HUB_WINDOW`    | `on` or `off`: whether it opens in a window, whatever `AGENT_BOARD_START_WINDOW` says.   | `off`                   |
+| `AGENT_BOARD_DEPLOY_FOLLOW`        | `1` or `0`: whether the deployments of the queue are followed on GitHub.                 | `1`                     |
 
 #### Who may do what
 
@@ -4048,6 +4098,7 @@ something is written there.
 | Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](#push-notifications).                                                               | No.                                                  |
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Deploy queue          | `<private>/deploy-queue.json`                                                                                            | The server's start removes deployments finished for more than 30 days.                                                  | No.                                                  |
+| Deploy readings       | `<private>/deploy-readings.json`                                                                                         | A reading goes with its entry; a workflow's jobs are forgotten after 90 days unused.                                    | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Timeline files        | `<private>/timelines/<sid>.jsonl`                                                                                        | 5,000 entries. The server's start removes those without a board, and all with the setting off.                          | Yes, with the session's board.                       |
 | Repository reads      | `<private>/repository-reads/read-<random>/`                                                                              | One a running read, removed after it; the server's start removes what was left.                                         | No.                                                  |
@@ -4323,9 +4374,14 @@ runs as can read it.
 The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
 reaches GitHub with that user's access. It only reads: `gh pr view`, for the state, draft, review
 decision and checks of a pull request, and `gh api graphql`, with a query and never a mutation, for
-the checks of a commit. Which pull requests it reads follows from the board's open `pr` items and
-from the `prUrl` of the planning files that sessions name, and which commits from their
-`commitUrl`. So whoever can reach the board can add an item and read on the page the state and
+the checks of a commit. [Following the deploy queue](#what-it-reads-of-a-deployment) adds
+`gh api --method GET` reads of pull requests, workflow runs, their jobs and approvals, and
+comparisons of commits. The board holds no token of its own, and starts no program that a repository
+names. So whoever can reach the board can queue a pull request of an owner of
+`AGENT_BOARD_DEPLOY_OWNERS` and read the names of the workflows, jobs, steps and environments that
+your login can see of it. Which pull requests `gh pr view` reads follows from the board's open `pr`
+items and from the `prUrl` of the planning files that sessions name, and which commits are checked
+from their `commitUrl`. So whoever can reach the board can add an item and read on the page the state and
 checks of any pull request your login can see, in private repositories too, and can likewise have
 the checks of a commit named in a planning file read with that login. The server's log names the
 address of a pull request or commit that cannot be read, never what `gh` printed.
