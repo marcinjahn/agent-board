@@ -122,7 +122,11 @@ export function isUsageMissing(held: Answered<UsageReply>): boolean {
   );
 }
 
-export function usagePart(held: Answered<UsageReply>, now: number): UsagePart {
+export function usagePart(
+  held: Answered<UsageReply>,
+  now: number,
+  isFromBeforeAbsence = false,
+): UsagePart {
   if (held.kind !== "answered" || !held.reply.enabled)
     return { kind: "nothing" };
   const { reply, at } = held;
@@ -138,7 +142,8 @@ export function usagePart(held: Answered<UsageReply>, now: number): UsagePart {
       (state === "stale" || state === "ok" ? NO_ACCOUNTS : UNAVAILABLE);
     return { kind: "quiet", words, reason };
   }
-  const answer = { reply, since: sinceAnswer(at, now), now };
+  const since = sinceAnswer(at, now);
+  const answer = { reply, since, now, isFromBeforeAbsence };
   return {
     kind: "accounts",
     accounts: inOrder(accounts, answer).map((account) =>
@@ -256,10 +261,15 @@ function standing(
 
 function accountView(
   account: UsageAccount,
-  answer: { reply: UsageTold; since: number; now: number },
+  answer: {
+    reply: UsageTold;
+    since: number;
+    now: number;
+    isFromBeforeAbsence: boolean;
+  },
 ): AccountView {
   const { label, status } = account;
-  const { reply, since, now } = answer;
+  const { reply, since, now, isFromBeforeAbsence } = answer;
   const isOld = status !== "ok" || reply.state === "stale";
   if (status !== "ok" && status !== "stale")
     return {
@@ -274,7 +284,7 @@ function accountView(
     };
   const ageSeconds = account.ageSeconds ?? reply.readSecondsAgo;
   const ago =
-    isOld && ageSeconds !== undefined
+    (isOld || isFromBeforeAbsence) && ageSeconds !== undefined
       ? agoAfter(ageSeconds * 1000 + since)
       : null;
   return {
@@ -283,7 +293,7 @@ function accountView(
     fiveHour: windowView(account.fiveHour, now),
     sevenDay: windowView(account.sevenDay, now),
     line: null,
-    age: ago === null ? null : unbroken("read ") + ago,
+    age: ago === null ? null : "read " + ago,
     ago,
     activity: activity(account, reply.activeWithinMinutes, since),
   };

@@ -539,6 +539,70 @@ test("a server that does not say how active is measured gets no words about it",
   assert.strictEqual(account!.activity, null);
 });
 
+function accountsAfter(
+  reply: Partial<UsageTold>,
+  minutes: number,
+  isFromBeforeAbsence: boolean,
+) {
+  const now = NOW + minutes * MINUTE;
+  const part = usagePart(answered(reply), now, isFromBeforeAbsence);
+  assert.ok(part.kind === "accounts");
+  return part.accounts;
+}
+
+test("a current reading from before an absence of the host tells its age, which grows", () => {
+  const reply = {
+    readSecondsAgo: 40,
+    accounts: [used("north", 5), used("south", 50)],
+  };
+  const ages = (minutes: number, isFromBeforeAbsence: boolean) =>
+    plain(
+      accountsAfter(reply, minutes, isFromBeforeAbsence).map(({ age }) => age),
+    );
+  assert.deepStrictEqual(ages(30, false), [null, null]);
+  assert.deepStrictEqual(ages(0, true), [
+    "read just now",
+    "read just now",
+  ]);
+  assert.deepStrictEqual(ages(30, true), [
+    "read 30 min ago",
+    "read 30 min ago",
+  ]);
+});
+
+test("an absence of the host changes nothing of a current account but its age", () => {
+  const reply = {
+    readSecondsAgo: 40,
+    accounts: [
+      used("north", 5, { active: true, roseSecondsAgo: 4 * 60 }),
+      used("south", 50),
+    ],
+  };
+  const rest = (minutes: number, isFromBeforeAbsence: boolean) =>
+    accountsAfter(reply, minutes, isFromBeforeAbsence).map((account) => ({
+      ...account,
+      age: null,
+      ago: null,
+    }));
+  for (const minutes of [0, 30, 135])
+    assert.deepStrictEqual(rest(minutes, true), rest(minutes, false));
+});
+
+test("old, unreadable and unlimited accounts are as they were after an absence", () => {
+  const reply = {
+    readSecondsAgo: 40,
+    accounts: [
+      used("old", 95, { status: "stale", ageSeconds: 600 }),
+      row("broken", { status: "error" }),
+      row("key", { status: "api_key" }),
+    ],
+  };
+  assert.deepStrictEqual(
+    accountsAfter(reply, 30, true),
+    accountsAfter(reply, 30, false),
+  );
+});
+
 test("the server's own sample is drawn in the order of its readings", () => {
   const part = usagePart({ kind: "answered", reply: told, at: NOW }, NOW);
   assert.ok(part.kind === "accounts");

@@ -5087,8 +5087,9 @@
      takes what is left, then by how strongly they shrink the graph lines, then the bars and the top
      sessions, and the names last. No figure is ever cut. */
   .usage-strip {
+    --usage-gap: 6px;
     container: usage-strip / inline-size;
-    gap: 6px;
+    gap: var(--usage-gap);
     height: var(--strip-height);
     padding: 0 var(--space-4) 0 var(--space-1);
     overflow: hidden;
@@ -5097,6 +5098,14 @@
 
   .usage-strip > * {
     flex: none;
+  }
+
+  /* The narrowest screens, where the lines between the groups take their room from the gaps within
+     them: the strip has no more to give once its bars and graphs are at their least. */
+  @media (width < 960px) {
+    .usage-strip {
+      --usage-gap: 4px;
+    }
   }
 
   .usage-line {
@@ -5158,6 +5167,30 @@
     min-width: 40px;
     max-width: 104px;
     margin-left: var(--space-3);
+  }
+
+  /* With the strip's gap, each side of the line has at least twice the room of any gap within an
+     account, and more the wider the strip is. */
+  .usage-strip > .usage-rule {
+    width: 1px;
+    height: 32px;
+    margin-inline: clamp(var(--usage-gap), 2.5cqw - 18px, 26px);
+    background: var(--line);
+  }
+
+  /* No line ends the strip. */
+  .usage-strip > .usage-rule:not(:has(~ :is(.usage-name, .usage-more, .usage-meter))) {
+    display: none;
+  }
+
+  /* Nor is one seen before parts that only hold their room. */
+  .usage-strip > .usage-rule:has(+ .is-room-only) {
+    visibility: hidden;
+  }
+
+  /* A name after the line has the line's room. */
+  .usage-strip > .usage-rule ~ .usage-name {
+    margin-left: 0;
   }
 
   .usage-row > .usage-name {
@@ -5269,6 +5302,7 @@
 
   .usage-strip > .usage-windows {
     flex-shrink: 1000000;
+    column-gap: var(--usage-gap);
   }
 
   @media (min-width: 1300px) {
@@ -5300,6 +5334,20 @@
 
   .usage-windows > .usage-age {
     grid-area: 1 / 4 / span 2;
+  }
+
+  /* An age over times left that are held out of sight stands in their place, in two lines, and widens
+     the column only where its longer line is wider than they are, so that nothing moves as the one
+     changes for the other. */
+  .usage-windows > .usage-left.is-room-only {
+    grid-row: 1;
+    visibility: hidden;
+  }
+
+  .usage-windows > .usage-left.is-room-only ~ .usage-age {
+    width: min-content;
+    justify-self: start;
+    white-space: normal;
   }
 
   /* Two lines at most, in place of the windows of an account or of all accounts. */
@@ -5343,7 +5391,6 @@
   }
 
   .usage-more {
-    margin-left: var(--space-3);
     padding-inline: 6px;
     border-radius: var(--r-x);
     background: var(--fill);
@@ -5358,6 +5405,10 @@
   /* The first of the meters takes them all to the right. */
   .usage-strip > .usage-meter:not(.usage-meter ~ .usage-meter) {
     margin-left: auto;
+  }
+
+  .usage-strip > .usage-rule ~ .usage-meter:not(.usage-meter ~ .usage-meter) {
+    padding-left: 0;
   }
 
   .usage-strip > .usage-figure {
@@ -5399,7 +5450,7 @@
   /* The narrowest widths that have the strip, where a wide font leaves no room for the space between
      its parts. A query reads the room inside the padding of the strip, 20 px less than its width. */
   @container usage-strip (width < 920px) {
-    .usage-strip > :is(.usage-name, .usage-more, .usage-words) {
+    .usage-strip > :is(.usage-name, .usage-words) {
       margin-left: var(--space-1);
     }
 
@@ -5637,7 +5688,7 @@
     grid-column: 2 / 4;
   }
 
-  .usage-limit > .usage-left {
+  .usage-limit > :is(.usage-left, .usage-age) {
     grid-column: 4;
     text-align: end;
   }

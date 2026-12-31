@@ -5,7 +5,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import type { UsageReply } from "../../src/payloads";
 import { openAgain, openFirst } from "./kept-page";
 import { backToList } from "./navigation";
-import { poll, rowOf } from "./overview";
+import { boardRead, poll, rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import {
   account,
@@ -133,6 +133,28 @@ const rectanglesOf = async (parts: Locator[]) =>
       .map(rectangleOf),
   );
 
+/** What stands in a row of the phone's line, in the order it is in. */
+const PARTS_OF_ROW =
+  ":scope > .usage-name, :scope > .usage-values > :not(.visually-hidden)";
+
+/** The parts of the row follow one another within it, and the last of them holds what it says. */
+async function expectSideBySideWithin(row: Locator) {
+  const room = await rectangleOf(row);
+  let end = room.left;
+  for (const { left, right } of await rectanglesOf([
+    row.locator(PARTS_OF_ROW),
+  ])) {
+    expect(left).toBeGreaterThanOrEqual(end);
+    end = right;
+  }
+  expect(end).toBeLessThanOrEqual(room.right);
+  expect(
+    await row
+      .locator(".usage-rest")
+      .evaluate((rest) => rest.scrollWidth - rest.clientWidth),
+  ).toBe(0);
+}
+
 /** The state's line and its parts as they lie under the title of the session. The page's note, which
  * says that the host is away, stands over both and takes them down with it. */
 async function stateLineUnderTitle(page: Page) {
@@ -207,15 +229,24 @@ for (const where of ["the list", "a session"] as const)
     };
     await expectFigures(OLD, "62%");
 
+    /* A desk's strip has no rows: there these find nothing. */
+    const rows = part.locator(".usage-row");
+    const accountRow = rows.first();
     const standing = async () => ({
       list: onList
         ? await rectanglesOf([
             part,
+            rows,
+            page.locator("#tabs [id^='tab-']"),
+            page.locator("#tabs .grouped-title"),
+          ])
+        : null,
+      account: onList
+        ? await rectanglesOf([
             part.locator(
               ".usage-name:not(.usage-host), .usage-active, .usage-windows, .usage-bar",
             ),
-            page.locator("#tabs [id^='tab-']"),
-            page.locator("#tabs .grouped-title"),
+            accountRow.locator(PARTS_OF_ROW),
           ])
         : null,
       bar:
@@ -224,12 +255,28 @@ for (const where of ["the list", "a session"] as const)
           : null,
       head: isMobile ? null : await stateLineUnderTitle(page),
     });
+    /* On a phone the age takes the place of the count of the other accounts and is wider, which
+       narrows the column of the names: within the account's row, and only there, `left`, `right`
+       and `width` may differ. */
+    const comparedWhileAway = ({
+      account,
+      ...others
+    }: Awaited<ReturnType<typeof standing>>) => ({
+      ...others,
+      account: isMobile
+        ? account?.map(({ top, bottom, height }) => ({ top, bottom, height }))
+        : account,
+    });
     const before = await standing();
+    if (isMobile && onList) await expectSideBySideWithin(accountRow);
 
     host.stop();
     await poll(page);
     await expect.poll(() => inSight(page, OLD)).toEqual([]);
-    expect(await standing(), "the host is away").toEqual(before);
+    expect(comparedWhileAway(await standing()), "the host is away").toEqual(
+      comparedWhileAway(before),
+    );
+    if (isMobile && onList) await expectSideBySideWithin(accountRow);
     if (onList) await expect(part).not.toContainText(NOT_REACHED);
     const asked = { ...resources.asked };
     await page.clock.runFor(30 * SECOND);
@@ -245,6 +292,98 @@ for (const where of ["the list", "a session"] as const)
     expect(resources.asked.usage).toBe(asked.usage + 1);
     expect(await standing(), "the host is back").toEqual(before);
   });
+
+/** The usage part of a page that has its answer, and the ages of it: those on the strip or the line,
+ *  and those in the view of all usage. The page's clock stands. */
+async function openForAges(
+  context: BrowserContext,
+  sessions: TestSessions,
+  isMobile: boolean,
+) {
+  const { page, resources } = await openWithFigures(context, sessions);
+  if (isMobile) await backToList(page);
+  const part = partOf(page, isMobile);
+  await expect(part).toContainText("62%");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  /* The phone's line has the age in the place of the count of the other accounts. Not the whole
+     part, whose unseen words tell that the use rose just now. */
+  const age = /just\snow|\sago/;
+  const onPart = part
+    .locator(isMobile ? ".usage-rest" : ".usage-age")
+    .filter({ hasText: age });
+  const inView = page
+    .locator("#usage-details .usage-age")
+    .filter({ hasText: age });
+  return { page, resources, part, onPart, inView };
+}
+
+test("the usage tells its age while the host is away, and no more once it is back", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  const { page, part, onPart, inView } = await openForAges(
+    context,
+    sessions,
+    isMobile,
+  );
+  await expect(onPart).toHaveCount(0);
+
+  host.stop();
+  await poll(page);
+  await expect(onPart.first()).toBeVisible();
+  await page.clock.fastForward("05:00");
+  await page.clock.runFor(30 * SECOND);
+  await expect(onPart.first()).toHaveText(/[5-9]\smin\sago/);
+  await part.click();
+  await expect(inView.first()).toHaveText(/[5-9]\smin\sago/);
+  await page.clock.fastForward("05:00");
+  await page.clock.runFor(30 * SECOND);
+  await expect(inView.first()).toHaveText(/1\d\smin\sago/);
+  await expect(onPart.first()).toHaveText(/1\d\smin\sago/);
+
+  const read = boardRead(page);
+  host.start();
+  await poll(page);
+  await read;
+  /* The page's clock stands: the request that the return brings waits for it. */
+  await page.clock.runFor(SECOND);
+  await expect(inView).toHaveCount(0);
+  await expect(onPart).toHaveCount(0);
+});
+
+test("the age stays after the host is back until the usage is answered anew", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  const { page, resources, onPart } = await openForAges(
+    context,
+    sessions,
+    isMobile,
+  );
+  host.stop();
+  await poll(page);
+  await expect(onPart.first()).toBeVisible();
+
+  const release = host.hold(/\/api\/usage$/);
+  const asked = resources.asked.usage;
+  const read = boardRead(page);
+  host.start();
+  await poll(page);
+  await read;
+  await expect(page.locator("#host-away")).toBeHidden();
+  /* The page's clock stands: the request that the return brings waits for it. The page has then
+     heard of its host again, and nothing of the usage. */
+  await page.clock.runFor(SECOND);
+  await expect.poll(() => resources.asked.usage).toBeGreaterThan(asked);
+  await expect(onPart.first()).toBeVisible();
+
+  release();
+  await expect(onPart).toHaveCount(0);
+});
 
 test("a proxy's 404 in the host's place does not outlast the host's return", async ({
   context,

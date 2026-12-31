@@ -140,8 +140,11 @@
     from a host that is reached. The times left and the ages are said anew with `timeLabels`. What these
     parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
     `rules/usage-strip.ts`. The order of the accounts, by their use and then by their shares, is
-    `usagePart()`'s. Where the account on the usage line has an old reading, its age stands in the
-    place of "+N more". The place Deploys is no session, so a phone's bar has no figure over it.
+    `usagePart()`'s. Where the account on the usage line has an age to tell, it stands in the place
+    of "+N more". A current reading tells its age from when the host is lost until a usage answer
+    that came after is held (`isUsageFromBeforeAbsence`), in the place of the times left on the strip and
+    in the view of all usage, and nothing else of the account changes. The place Deploys is no
+    session, so a phone's bar has no figure over it.
 
   A press on the strip or on the line opens the view of all usage and of this PC: every account,
   the last five minutes of CPU and memory, and the sessions by use. It follows the same signals
@@ -166,6 +169,8 @@
   sight, never cut. A live session has the slot, empty at first, unless the server is known to tell
   nothing of the machine.
 
+  A line stands between each account or "+N" of the strip and what follows it, with at least twice
+  the room of any gap within an account on each side; its room comes from the bars and graphs.
   Where the accounts of the strip have less room than they ask for, the word "active" goes first and
   leaves its dot, then the graphs narrow, then the bars and the top sessions, and the names last; a
   name longer than 104 px is cut even where there is room. On the usage line the two labels are a

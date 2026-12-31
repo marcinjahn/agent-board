@@ -41,6 +41,8 @@ export const ONE_ACTIVE = usageOf([
   account("harbour", 8, 12),
 ]);
 
+export const TWO_ACCOUNTS = usageOf(ONE_ACTIVE.accounts.slice(0, 2));
+
 export const TWO_ACTIVE = usageOf([
   account("north", 100, 86, inUse(30)),
   account("pier-two", 73, 64, inUse(200)),

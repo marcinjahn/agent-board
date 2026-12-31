@@ -31,7 +31,7 @@ import {
 import { displayedTitle, sessionOf } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import { machine } from "../stores/machine.ts";
-import { usage } from "../stores/usage.ts";
+import { isUsageFromBeforeAbsence, usage } from "../stores/usage.ts";
 import { AccountName, GraphLine, Said, WindowParts } from "./usage-parts.tsx";
 import { useMedia } from "./use-media.ts";
 
@@ -95,7 +95,7 @@ function HostAway() {
 /* Says its times anew whenever `timeLabels` is another. */
 function Accounts(_: { timeLabels: number }) {
   const places = useMedia(THREE_ACCOUNTS) ? 3 : 2;
-  const part = usagePart(usage.value, Date.now());
+  const part = usagePart(usage.value, Date.now(), isUsageFromBeforeAbsence.value);
   if (part.kind === "nothing") return null;
   if (part.kind === "quiet")
     return (
@@ -118,6 +118,7 @@ function Accounts(_: { timeLabels: number }) {
             +{more}
           </span>
           <Said words={moreAccountsSpoken(more)} />
+          <Rule />
         </>
       )}
     </>
@@ -125,7 +126,10 @@ function Accounts(_: { timeLabels: number }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { line, age, fiveHour, sevenDay } = account;
+  const { isOld, line, age, fiveHour, sevenDay } = account;
+  /* A current reading with an age is from before an absence of the host: the age stands where the
+     times left stood. */
+  const times = !age ? "shown" : isOld ? "none" : "held";
   return (
     <>
       <Said words={accountSpoken(account)} />
@@ -137,32 +141,41 @@ function Account({ account }: { account: AccountView }) {
       ) : (
         <span class="usage-windows" aria-hidden="true">
           {fiveHour && (
-            <TimedWindow name="5 h" window={fiveHour} timed={!age} />
+            <TimedWindow name="5 h" window={fiveHour} times={times} />
           )}
           {sevenDay && (
-            <TimedWindow name="Week" window={sevenDay} timed={!age} />
+            <TimedWindow name="Week" window={sevenDay} times={times} />
           )}
           {age && <span class="usage-age">{age}</span>}
         </span>
       )}
+      <Rule />
     </>
   );
+}
+
+/* Ends an account and "+N", so that it stands between each of them and what follows. It is a part of
+   the strip like any other, which leaves the parts of an account to give way as they do. */
+function Rule() {
+  return <span class="usage-rule" aria-hidden="true" />;
 }
 
 function TimedWindow({
   name,
   window,
-  timed,
+  times,
 }: {
   name: string;
   window: WindowView;
-  timed: boolean;
+  times: "shown" | "held" | "none";
 }) {
   return (
     <>
       <WindowParts name={name} window={window} />
-      {timed && window.kind === "current" && window.timeLeft && (
-        <span class="usage-left">{window.timeLeft.short}</span>
+      {times !== "none" && window.kind === "current" && window.timeLeft && (
+        <span class={partClass("usage-left", times === "held")}>
+          {window.timeLeft.short}
+        </span>
       )}
     </>
   );

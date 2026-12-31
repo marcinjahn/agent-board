@@ -15,7 +15,7 @@ import { isUsageReply } from "./rules/usage-accounts.ts";
 import { getForReply } from "./server.ts";
 import type { Reply } from "./server.ts";
 import { machine } from "./stores/machine.ts";
-import { usage } from "./stores/usage.ts";
+import { isUsageFromBeforeAbsence, usage } from "./stores/usage.ts";
 
 const GIVEN_UP_AFTER_MS = 20000;
 
@@ -37,6 +37,8 @@ type Route<Body> = {
   keepsSame?: boolean;
   /** Whether what is held is let go when the host is no longer reached. */
   isOnlyTrueNow?: (held: Answered<Body>) => boolean;
+  /** Says that the host was lost after what is held arrived, until an answer is taken. */
+  isFromBeforeAbsence?: Signal<boolean>;
 };
 
 const isReached = computed(hostReached);
@@ -45,6 +47,7 @@ export function followResources(): void {
   follow({
     path: "usage",
     held: usage,
+    isFromBeforeAbsence: isUsageFromBeforeAbsence,
     isReply: isUsageReply,
     pace: (held) => {
       if (held.kind === "absent") return null;
@@ -70,7 +73,8 @@ export function followResources(): void {
 /* One request of a route at a time, the next one timed from the end of the last, and none while the
    host is not reached. */
 function follow<Body>(route: Route<Body>): void {
-  const { path, held, isReply, pace, keepsSame = false, isOnlyTrueNow } = route;
+  const { path, held, isReply, pace, keepsSame = false } = route;
+  const { isOnlyTrueNow, isFromBeforeAbsence } = route;
   let underWay: AbortController | null = null;
   let startedAt = -Infinity;
   let next: ReturnType<typeof setTimeout> | undefined;
@@ -105,6 +109,7 @@ function follow<Body>(route: Route<Body>): void {
     else if (!(keepsSame && saysWhatIsHeld(body)))
       held.value = { kind: "answered", reply: body, at: Date.now() };
     hasAnswered = true;
+    if (isFromBeforeAbsence) isFromBeforeAbsence.value = false;
   }
 
   function startOver(): void {
@@ -117,6 +122,8 @@ function follow<Body>(route: Route<Body>): void {
     clearTimeout(next);
     underWay?.abort();
     underWay = null;
+    if (isFromBeforeAbsence && held.peek().kind === "answered")
+      isFromBeforeAbsence.value = true;
     if (isOnlyTrueNow?.(held.peek())) held.value = { kind: "awaited" };
   }
 

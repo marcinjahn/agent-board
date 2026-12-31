@@ -24,7 +24,7 @@ import {
 } from "../rules/usage-strip.ts";
 import * as BoardStore from "../stores/board.ts";
 import { machine } from "../stores/machine.ts";
-import { usage } from "../stores/usage.ts";
+import { isUsageFromBeforeAbsence, usage } from "../stores/usage.ts";
 import { Icon } from "./marks.tsx";
 import { GraphLine, Said, WindowParts } from "./usage-parts.tsx";
 
@@ -84,7 +84,7 @@ function Rows({ timeLabels }: { timeLabels: number }) {
 function FirstAccount(_: { timeLabels: number }) {
   const held = usage.value;
   if (isUsageMissing(held)) return null;
-  const part = usagePart(held, Date.now());
+  const part = usagePart(held, Date.now(), isUsageFromBeforeAbsence.value);
   if (part.kind === "nothing") return <span class="usage-row" />;
   if (part.kind === "quiet")
     return (

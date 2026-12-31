@@ -11,8 +11,9 @@ import type {
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl, resizeWindowTo, runUntil } from "./control-view";
 import { deployEntry, deployOffer, DeployQueue } from "./deploy-queue";
+import { openFirst } from "./kept-page";
 import { backButton, backToList } from "./navigation";
-import { rowOf, scrollRowTo, shelves } from "./overview";
+import { poll, rowOf, scrollRowTo, shelves } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { giveTag } from "./tagged-sessions";
 import { rectangleOf, scrollOf } from "./support/geometry";
@@ -31,9 +32,15 @@ import {
   windowOf,
 } from "./support/resources";
 import { suiteFont } from "./support/suite-font";
-import { expect, test, type TestSessions } from "./support/test";
+import {
+  expect,
+  test,
+  testOnStandInHost as hostTest,
+  type TestSessions,
+} from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
+const WIDE = { width: 1920, height: 1080 };
 const DESK = { width: 1400, height: 900 };
 const THREE_PLACES = { width: 1300, height: 800 };
 const TABLET = { width: 1133, height: 744 };
@@ -334,6 +341,73 @@ function lastInUse(count: number): UsageAccount[] {
   );
 }
 
+/* The largest gap within an account on the strip, and the room before and after each line that
+   parts the strip's groups. */
+function partings(strip: Locator) {
+  return strip.evaluate((element) => {
+    const box = (part: Element) => part.getBoundingClientRect();
+    const isSeen = (part: Element) =>
+      !part.matches(".visually-hidden") &&
+      part.checkVisibility({ visibilityProperty: true }) &&
+      box(part).width > 0;
+    const isLine = (part: Element) => part.matches(".usage-rule");
+    /* A line out of sight still ends its account. */
+    const parts = [...element.children].filter(
+      (part) => isSeen(part) || isLine(part),
+    );
+    const between = (left: Element, right: Element) =>
+      box(right).left - box(left).right;
+    const inner: number[] = [];
+    let isAccount = false;
+    for (const [index, part] of parts.entries()) {
+      if (part.matches(".usage-name")) isAccount = true;
+      if (isLine(part)) isAccount = false;
+      if (!isAccount) continue;
+      const before = parts[index - 1];
+      if (before && !isLine(before) && !part.matches(".usage-name"))
+        inner.push(between(before, part));
+      if (!part.matches(".usage-windows")) continue;
+      const cells = [...part.children].filter(isSeen);
+      for (const cell of cells) {
+        const rowMates = cells.filter(
+          (other) =>
+            box(other).left > box(cell).left &&
+            box(other).top < box(cell).bottom &&
+            box(other).bottom > box(cell).top,
+        );
+        if (rowMates.length)
+          inner.push(
+            Math.min(...rowMates.map((other) => between(cell, other))),
+          );
+      }
+    }
+    return {
+      inner: Math.max(...inner),
+      lines: parts.flatMap((part, index) =>
+        isLine(part) && isSeen(part)
+          ? [
+              {
+                before: between(parts[index - 1]!, part),
+                after: between(part, parts[index + 1]!),
+                height: box(part).height,
+              },
+            ]
+          : [],
+      ),
+    };
+  });
+}
+
+async function expectParted(strip: Locator, lines: number, where: string) {
+  const parted = await partings(strip);
+  expect(parted.lines, where).toHaveLength(lines);
+  for (const { before, after, height } of parted.lines) {
+    expect.soft(before, where).toBeGreaterThanOrEqual(2 * parted.inner);
+    expect.soft(after, where).toBeGreaterThanOrEqual(2 * parted.inner);
+    expect.soft(height, where).toBe(32);
+  }
+}
+
 async function cutSides(page: Page, inset: number) {
   return page.addStyleTag({
     content: `:root{--inset-left:${inset}px;--inset-right:${inset}px}`,
@@ -432,6 +506,47 @@ test.describe("the usage strip", () => {
     }
   });
 
+  test("parts each account from what follows it by a line with twice the room of any gap within one", async ({
+    page,
+  }) => {
+    const active = { active: true, roseSecondsAgo: 30 };
+    const two = [account("north", active), account("south")];
+    const three = [
+      account("breakwater-and-harbour", active),
+      account("lighthouse-keepers", { status: "sign_in_needed" }),
+      account("north-boathouse", active),
+    ];
+    const resources = await open(page, "/", { usage: usageReply(two) });
+    const strip = page.locator("#usage-strip");
+    await expect(strip).toContainText("42%");
+
+    for (const font of ["the usual font", "the wide font"]) {
+      if (font === "the wide font") await useWideFont(page);
+      for (const listed of [two, three]) {
+        resources.usage = usageReply(listed);
+        await page.clock.runFor(MINUTE);
+        await expect(strip).toContainText(listed[1]!.label);
+        for (const size of [NARROWEST, TABLET, DESK, WIDE]) {
+          await resizeTo(page, size);
+          const where = `${listed.length} accounts at ${size.width} px in ${font}`;
+          /* The minutes run through at once may have left the host looking away for a moment. */
+          await expect(strip.locator(".usage-figure").first()).toBeVisible();
+          /* One after each account that stands, and one after "+1". */
+          await expectParted(strip, listed.length, where);
+          expect(await crowding(strip), where).toEqual([]);
+          expect((await rectangleOf(strip)).height, where).toBe(56);
+        }
+        await resizeTo(page, DESK);
+      }
+    }
+
+    resources.machine = UNMETERED_MACHINE;
+    await page.reload();
+    await expect(strip).toContainText("north-boathouse");
+    await expect(strip).not.toContainText("CPU");
+    await expect(strip.locator(".usage-rule").last()).toBeHidden();
+  });
+
   test("cuts no name of an account while a bar beside it is wider than its least", async ({
     page,
   }) => {
@@ -451,6 +566,55 @@ test.describe("the usage strip", () => {
     }
   });
 });
+
+hostTest(
+  "keeps the accounts parted, and each age within its own, while the host is away",
+  async ({ context, host, isMobile }) => {
+    hostTest.skip(isMobile, "a phone has the usage line");
+    /* Times left so short that an age is wider than they are. */
+    const soon = (minutes: number) => ({
+      percent: 38,
+      resetsAt: new Date(Date.now() + minutes * MINUTE).toISOString(),
+    });
+    const listed = ["north", "south"].map((label) =>
+      account(label, { fiveHour: soon(20), sevenDay: soon(30) }),
+    );
+    await Resources.answerWithHost(context, {
+      usage: usageReply(listed),
+      machine: machineReply(),
+    });
+    const { page } = await openFirst(context);
+    const strip = page.locator("#usage-strip");
+    await expect(strip).toContainText("38%");
+    await page.clock.pauseAt(Date.now() + MINUTE);
+    host.stop();
+    await poll(page);
+    const ages = strip.locator(".usage-age");
+    await expect(ages.first()).toBeVisible();
+    await page.clock.fastForward("11:00");
+    await page.clock.runFor(30_000);
+    await expect(ages.first()).toHaveText(/\d+\smin\sago/);
+
+    for (const size of [NARROWEST, TABLET, DESK, WIDE]) {
+      /* The page's clock stands, so no frame is awaited. */
+      await page.setViewportSize(size);
+      const where = `${size.width} px`;
+      /* The machine's figures are let go with the host: nothing follows the last account. */
+      await expectParted(strip, 1, where);
+      await expect(strip.locator(".usage-rule").last()).toBeHidden();
+      for (const age of await ages.all()) {
+        const outside = await age.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const words = range.getBoundingClientRect();
+          const room = element.parentElement!.getBoundingClientRect();
+          return words.right - room.right;
+        });
+        expect(outside, where).toBeLessThanOrEqual(0.5);
+      }
+    }
+  },
+);
 
 test("puts the account in use first on the strip and in the view of all usage", async ({
   page,

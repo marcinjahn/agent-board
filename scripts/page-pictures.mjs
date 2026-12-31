@@ -31,6 +31,7 @@ import {
   OLD_READING,
   ONE_ACTIVE,
   SIGN_IN_NEEDED,
+  TWO_ACCOUNTS,
   TWO_ACTIVE,
 } from "./lib/usage-answers.mjs";
 
@@ -4751,7 +4752,29 @@ function tightestScene(name, more) {
   });
 }
 
+/* Each form of the usage with `count` subscriptions, with the host reachable and then away, which
+   the page learns once it holds their usage. */
+const subscriptionScenes = (count, usage) =>
+  [false, true].flatMap((isAway) => {
+    const name = (form) =>
+      `usage-${form}-${count}-subscriptions${isAway ? "-away" : ""}`;
+    const away = isAway ? [{ lose: true }] : [];
+    return [
+      usageScene(name("strip"), usage, {
+        arrangements: ["desk"],
+        steps: away,
+      }),
+      usageScene(name("line"), usage, {
+        arrangements: ["phone"],
+        steps: [TO_THE_LIST, ...away],
+      }),
+      usageDetailsScene(name("details"), usage, { steps: away }),
+    ];
+  });
+
 const USAGE_SCENES = [
+  ...subscriptionScenes("two", TWO_ACCOUNTS),
+  ...subscriptionScenes("three", ONE_ACTIVE),
   ...[3, 5].map((count) =>
     usageScene(`usage-strip-${count}-active`, fullAccounts(count), {
       arrangements: ["desk"],
