@@ -48,6 +48,17 @@ export const TWO_ACTIVE = usageOf([
   account("harbour", 8, 12),
 ]);
 
+/** `count` accounts, two to four: the one in use is the furthest from a limit and the last. */
+export const leastUsedActive = (count) =>
+  usageOf([
+    ...[
+      account("north", 100, 86),
+      account("south", 73, 64),
+      account("harbour", 41, 57),
+    ].slice(0, count - 1),
+    account("pier-two", 8, 12, inUse(30)),
+  ]);
+
 /** `count` accounts with the longest figures, the first three of them active. */
 export const fullAccounts = (count) =>
   usageOf(

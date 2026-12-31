@@ -215,6 +215,139 @@ test("a window that passes while the page is open ends, also for the order", () 
   });
 });
 
+const inUse = (roseSecondsAgo?: number): Partial<UsageAccount> => ({
+  active: true,
+  roseSecondsAgo,
+});
+
+test("an active account stands before a fuller one that is not active", () => {
+  const accounts = [used("north", 90), used("south", 10, inUse(30))];
+  assert.deepStrictEqual(labels({ accounts }), ["south", "north"]);
+});
+
+test("of active accounts the one whose use rose last is first, one without a known rise last", () => {
+  const accounts = [
+    used("north", 40, inUse()),
+    used("south", 90, inUse(200)),
+    used("harbour", 10, inUse(30)),
+    used("pier-two", 99),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), [
+    "harbour",
+    "south",
+    "north",
+    "pier-two",
+  ]);
+});
+
+test("active accounts that the rise does not tell apart stand as the server has them", () => {
+  for (const rose of [30, undefined]) {
+    const accounts = [
+      used("north", 10, inUse(rose)),
+      used("south", 90, inUse(rose)),
+    ];
+    assert.deepStrictEqual(labels({ accounts }), ["north", "south"], `${rose}`);
+  }
+});
+
+test("with no account active the one whose rise was seen last is first and unmarked", () => {
+  const accounts = [
+    used("north", 90),
+    used("harbour", 20, { roseSecondsAgo: 7200 }),
+    used("south", 10, { active: false, roseSecondsAgo: 3600 }),
+    used("pier-two", 50),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), [
+    "south",
+    "north",
+    "pier-two",
+    "harbour",
+  ]);
+  assert.strictEqual(
+    accountsOf({ accounts })[0]!.activity?.state,
+    "not_active",
+  );
+});
+
+test("of equal last rises only the first in the server's order goes before the fuller ones", () => {
+  const accounts = [
+    used("north", 90),
+    used("south", 10, { roseSecondsAgo: 3600 }),
+    used("harbour", 20, { roseSecondsAgo: 3600 }),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), ["south", "north", "harbour"]);
+});
+
+test("with no rise known the accounts stand by their shares", () => {
+  const accounts = [used("north", 10, { active: false }), used("south", 90)];
+  assert.deepStrictEqual(labels({ accounts }), ["south", "north"]);
+});
+
+test("a mark that lapses with the page's clock leaves the account in its place", () => {
+  const accounts = [used("north", 90), used("south", 10, inUse(4 * 60))];
+  const later = NOW + 17 * MINUTE;
+  for (const now of [NOW, later])
+    assert.deepStrictEqual(labels({ accounts }, now), ["south", "north"]);
+  assert.strictEqual(
+    accountsOf({ accounts }, later)[0]!.activity?.state,
+    "not_known",
+  );
+});
+
+test("an account whose mark has lapsed stands by its share while another is active", () => {
+  const accounts = [
+    used("north", 90),
+    used("south", 10, inUse(4 * 60)),
+    used("harbour", 5, inUse()),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), ["south", "harbour", "north"]);
+  assert.deepStrictEqual(labels({ accounts }, NOW + 17 * MINUTE), [
+    "harbour",
+    "north",
+    "south",
+  ]);
+});
+
+test("an account without a current reading is not moved by its use", () => {
+  const accounts = [
+    used("signed-out", 99, { status: "sign_in_needed", ...inUse(1) }),
+    used("old", 95, { status: "stale", ...inUse(1) }),
+    row("ended", { fiveHour: { ended: true }, ...inUse(1) }),
+    used("north", 90),
+    used("south", 10, { roseSecondsAgo: 3600 }),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), [
+    "south",
+    "north",
+    "old",
+    "ended",
+    "signed-out",
+  ]);
+});
+
+test("where the answer does not say how active is measured, the use moves nobody", () => {
+  const accounts = [used("north", 90), used("south", 10, inUse(30))];
+  assert.deepStrictEqual(labels({ activeWithinMinutes: undefined, accounts }), [
+    "north",
+    "south",
+  ]);
+});
+
+test("a short form of one place shows the account in use and counts the others", () => {
+  const accounts = accountsOf({
+    accounts: [
+      used("north", 100),
+      used("harbour", 50),
+      used("south", 10, inUse(30)),
+    ],
+  });
+  const { shown, more } = shortForm(accounts, 1);
+  assert.deepStrictEqual(
+    [shown.map(({ label }) => label), more],
+    [["south"], 2],
+  );
+});
+
 test("a short form shows its places and counts the other accounts the server sent", () => {
   const form = (count: number, places: number) => {
     const accounts = Array.from({ length: count }, (_, index) =>
@@ -412,8 +545,8 @@ test("the server's own sample is drawn in the order of its readings", () => {
   assert.deepStrictEqual(
     part.accounts.map(({ label }) => label),
     [
-      "south",
       "north",
+      "south",
       "pier-two",
       "harbour",
       "boathouse",

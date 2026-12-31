@@ -231,6 +231,13 @@ async function named(part: Locator): Promise<string[]> {
   return part.locator(".usage-name, .usage-more").allTextContents();
 }
 
+/* The account in use is the one furthest from a limit, and the last as the server has them. */
+function lastInUse(count: number): UsageAccount[] {
+  return accounts(count).map((one, index) =>
+    index < count - 1 ? one : { ...one, active: true, roseSecondsAgo: 30 },
+  );
+}
+
 async function cutSides(page: Page, inset: number) {
   return page.addStyleTag({
     content: `:root{--inset-left:${inset}px;--inset-right:${inset}px}`,
@@ -328,6 +335,27 @@ test.describe("the usage strip", () => {
       }
     }
   });
+});
+
+test("puts the account in use first on the strip and in the view of all usage", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has the usage line");
+  await open(page, "/", { usage: usageReply(lastInUse(4)) });
+  const strip = page.locator("#usage-strip");
+  await expect
+    .poll(() => named(strip))
+    .toEqual(["pier-two", "north", "south", "+1"]);
+  await strip.click();
+  await expect(page.locator("#usage-details h4")).toHaveText([
+    "pier-two",
+    "north",
+    "south",
+    "harbour",
+    "CPU",
+    "Memory",
+  ]);
 });
 
 test.describe("the usage strip on a tablet", () => {
@@ -520,6 +548,34 @@ test.describe("the usage line", () => {
     await rowOfSession(page, sid).click();
     await expect(backButton(page)).toBeVisible();
     await expect(part).toBeHidden();
+  });
+
+  test("shows the account in use, however far it is from its limits, and counts the others", async ({
+    page,
+    sessions,
+  }) => {
+    const { resources, part } = await openResources(page, sessions, true);
+    await resizeTo(page, SMALL_PHONE);
+    await expect(part).toContainText("north");
+    const height = (await rectangleOf(part)).height;
+    resources.usage = usageReply(lastInUse(2));
+    await page.clock.runFor(MINUTE);
+
+    for (const font of ["the usual font", "the wide font"]) {
+      if (font === "the wide font") await useWideFont(page);
+      await expect(
+        part.locator(".usage-name:not(.usage-host)"),
+        font,
+      ).toHaveText("south");
+      await expect(part.locator(".usage-dot"), font).toBeVisible();
+      await expect(part.locator(".usage-rest"), font).toHaveText("+1 more");
+      await expect(part, font).toHaveAccessibleName(
+        /^Usage\. south: active, .*\. 1 more account\./,
+      );
+      expect((await rectangleOf(part)).height, font).toBe(height);
+      expect(await crowding(part), font).toEqual([]);
+      expect.soft(await cutBesideBars(part, 12), font).toEqual([]);
+    }
   });
 
   test("stands above the row of the deploys, whose own page has no session's figure", async ({

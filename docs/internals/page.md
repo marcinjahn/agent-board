@@ -135,8 +135,9 @@
     an answer of `/api/machine` that says all that the last one said is not taken at all
     (`resource-reading.ts`). The times left and the ages are said anew with `timeLabels`. What these
     parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
-    `rules/usage-strip.ts`. Where the account on the usage line has an old reading, its age stands in
-    the place of "+N more". The place Deploys is no session, so a phone's bar has no figure over it.
+    `rules/usage-strip.ts`. The order of the accounts, by their use and then by their shares, is
+    `usagePart()`'s. Where the account on the usage line has an old reading, its age stands in the
+    place of "+N more". The place Deploys is no session, so a phone's bar has no figure over it.
 
   A press on the strip or on the line opens the view of all usage and of this PC: every account,
   the last five minutes of CPU and memory, and the sessions by use. It follows the same signals

@@ -139,14 +139,11 @@ export function usagePart(held: Answered<UsageReply>, now: number): UsagePart {
     return { kind: "quiet", words, reason };
   }
   const answer = { reply, since: sinceAnswer(at, now), now };
-  const ranked = accounts.map((account) => ({
-    account,
-    ...standing(account, state === "stale", now),
-  }));
-  ranked.sort((one, other) => one.group - other.group || other.most - one.most);
   return {
     kind: "accounts",
-    accounts: ranked.map(({ account }) => accountView(account, answer)),
+    accounts: inOrder(accounts, answer).map((account) =>
+      accountView(account, answer),
+    ),
     leftOut: reply.accountsLeftOut ?? 0,
     reason,
   };
@@ -191,7 +188,51 @@ function sinceAnswer(at: number, now: number): number {
   return Math.max(0, now - at);
 }
 
-/* The group in which an account stands, and by what it is ordered within it. */
+/* By group and, within the current readings, those that their use puts first and then by the higher
+   share. Sorting is stable, so every tie stands as the server has it. */
+function inOrder(
+  accounts: UsageAccount[],
+  { reply, since, now }: { reply: UsageTold; since: number; now: number },
+): UsageAccount[] {
+  const ranked = accounts.map((account) => ({
+    account,
+    ...standing(account, reply.state === "stale", now),
+  }));
+  const first = putFirstByUse(
+    ranked
+      .filter(({ group }) => group === GROUPS.current)
+      .map(({ account }) => account),
+    reply.activeWithinMinutes,
+    since,
+  );
+  ranked.sort((one, other) => one.group - other.group || other.most - one.most);
+  return [...new Set([...first, ...ranked.map(({ account }) => account)])];
+}
+
+/* The active accounts, the one whose use rose last before the others, or with none active the one
+   whose rise was seen last. */
+function putFirstByUse(
+  current: UsageAccount[],
+  withinMinutes: number | undefined,
+  since: number,
+): UsageAccount[] {
+  if (withinMinutes === undefined) return [];
+  /* One without a known time of its rise comes after those with one. */
+  const roseAgo = ({ roseSecondsAgo }: UsageAccount) =>
+    roseSecondsAgo ?? Number.MAX_VALUE;
+  const lastRoseFirst = (one: UsageAccount, other: UsageAccount) =>
+    roseAgo(one) - roseAgo(other);
+  const active = current.filter((account) =>
+    isActive(account, withinMinutes, since),
+  );
+  if (active.length > 0) return active.sort(lastRoseFirst);
+  return current
+    .filter(({ roseSecondsAgo }) => roseSecondsAgo !== undefined)
+    .sort(lastRoseFirst)
+    .slice(0, 1);
+}
+
+/* The group in which an account stands, and its higher share. */
 function standing(
   account: UsageAccount,
   isStale: boolean,
@@ -282,19 +323,35 @@ function percentText(percent: number): string {
   return (percent < 100 ? Math.min(whole, 99) : whole) + "%";
 }
 
+/* How long ago the use rose, `since` milliseconds after the answer. */
+function risen({ roseSecondsAgo }: UsageAccount, since: number): number | null {
+  return roseSecondsAgo === undefined ? null : roseSecondsAgo * 1000 + since;
+}
+
+/* Whether the account is in use `since` milliseconds after the answer: a rise that is by then older
+   than the window has lapsed. */
+function isActive(
+  account: UsageAccount,
+  withinMinutes: number,
+  since: number,
+): boolean {
+  const rose = risen(account, since);
+  return (
+    account.active === true && (rose === null || rose <= withinMinutes * 60000)
+  );
+}
+
 /* What can be said of the account being in use, `since` milliseconds after the answer. A use that
    has lapsed since is not known rather than over: a later reading may show another. */
 function activity(
-  { active, roseSecondsAgo }: UsageAccount,
+  account: UsageAccount,
   withinMinutes: number | undefined,
   since: number,
 ): Activity | null {
   if (withinMinutes === undefined) return null;
-  const rose =
-    roseSecondsAgo === undefined ? null : roseSecondsAgo * 1000 + since;
+  const rose = risen(account, since);
   const lastRose = rose === null ? null : "last rose " + agoAfter(rose);
-  const hasLapsed = rose !== null && rose > withinMinutes * 60000;
-  if (active === false) {
+  if (account.active === false) {
     const none = "no rise in the last " + withinMinutes + " min";
     return {
       state: "not_active",
@@ -302,7 +359,7 @@ function activity(
       spoken: null,
     };
   }
-  if (active && !hasLapsed)
+  if (isActive(account, withinMinutes, since))
     return {
       state: "active",
       words: lastRose ? "active · use " + lastRose : "active",

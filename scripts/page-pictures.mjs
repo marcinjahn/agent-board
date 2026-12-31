@@ -24,6 +24,7 @@ import {
 } from "./lib/throwaway-board.mjs";
 import {
   fullAccounts,
+  leastUsedActive,
   machineOf,
   MEASURING_MACHINE,
   NO_READING,
@@ -4064,6 +4065,14 @@ const USAGE_SCENES = [
     arrangements: ["phone"],
     steps: [TO_THE_LIST],
   }),
+  usageScene("usage-strip-least-used-active", leastUsedActive(4), {
+    arrangements: ["desk"],
+  }),
+  usageScene("usage-line-least-used-active", leastUsedActive(2), {
+    arrangements: ["phone"],
+    steps: [TO_THE_LIST],
+  }),
+  usageDetailsScene("usage-details-least-used-active", leastUsedActive(2)),
   pauseScene("usage-rows", {
     answers: groupsUsage(),
     steps: TO_THE_SESSIONS,

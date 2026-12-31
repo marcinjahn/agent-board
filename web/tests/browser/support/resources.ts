@@ -103,7 +103,8 @@ export const NAMES = [
   "boathouse",
 ];
 
-/** Accounts in the order in which they are shown: each nearer to a limit than the next. */
+/** Accounts of which none is in use, in the order in which they are shown: each nearer to a limit
+ *  than the next. */
 export function accounts(count: number): UsageAccount[] {
   return NAMES.slice(0, count).map((label, index) =>
     account(label, {
