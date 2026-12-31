@@ -57,6 +57,42 @@ async function rememberTarget(page: Page, tag: string): Promise<void> {
   }, tag);
 }
 
+/** Expects Pause all to show `words` between its drawings and its number of `count`, where "" is
+    no word at all. */
+async function expectSays(
+  page: Page,
+  words: string,
+  count: number,
+): Promise<void> {
+  const button = pauseAll(page);
+  await expect(
+    button.locator(".pause-all-verb"),
+    "the verb of Pause all",
+  ).toBeVisible({ visible: words.startsWith("Pause") });
+  await expect(
+    button.locator(".pause-all-words"),
+    "the words of Pause all",
+  ).toBeVisible({ visible: words !== "" });
+  await expect(button.getByText(`(${count})`)).toBeVisible();
+}
+
+/** Has every one of `added` take a pause, up to the number `count` answers when asked. */
+async function answerPausable(
+  page: Page,
+  added: { sid: string }[],
+  count: () => number = () => added.length,
+): Promise<void> {
+  await page.route(CONTROLS, (route) =>
+    route.fulfill({
+      json: {
+        sessions: Object.fromEntries(
+          added.slice(0, count()).map(({ sid }) => [sid, { pausable: true }]),
+        ),
+      },
+    }),
+  );
+}
+
 /** Expects what Pause all shows to stand whole on its button and on the settings button. */
 async function expectNothingCutOff(page: Page): Promise<void> {
   for (const button of [pauseAll(page), arrow(page), settings(page)])
@@ -297,15 +333,36 @@ test.describe("on the desk", () => {
     test.describe(`with ${input}`, () => {
       test.use({ viewport: TABLET, hasTouch });
 
-      for (const { width, words, tag } of [
-        { width: 184, words: false, tag: null },
-        { width: 236, words: !hasTouch, tag: null },
-        { width: 360, words: true, tag: null },
-        { width: 184, words: false, tag: "teal" as const },
-        { width: 236, words: false, tag: "teal" as const },
-        { width: 360, words: true, tag: "teal" as const },
+      /* What shows in the page's own font and in a wide one. */
+      for (const { width, tag, own, wide } of [
+        {
+          width: 184,
+          tag: null,
+          own: hasTouch ? "" : "All",
+          wide: hasTouch ? "" : "All",
+        },
+        {
+          width: 236,
+          tag: null,
+          own: "Pause all",
+          wide: hasTouch ? "All" : "Pause all",
+        },
+        { width: 360, tag: null, own: "Pause all", wide: "Pause all" },
+        { width: 184, tag: "teal" as const, own: "", wide: "" },
+        {
+          width: 236,
+          tag: "teal" as const,
+          own: hasTouch ? "Teal" : "Pause Teal",
+          wide: "Teal",
+        },
+        {
+          width: 360,
+          tag: "teal" as const,
+          own: "Pause Teal",
+          wide: "Pause Teal",
+        },
       ])
-        test(`in a list of ${width} px Pause ${tag ?? "all"} is its bars and its number, ${words ? "with" : "without"} its words`, async ({
+        test(`in a list of ${width} px Pause ${tag ?? "all"} says what fits beside its number`, async ({
           page,
           board,
           sessions,
@@ -319,18 +376,19 @@ test.describe("on the desk", () => {
           const name = tag ? "Pause Teal (1)" : "Pause all (1)";
           await openListOf(page, sid, width);
 
-          for (const font of ["the page's own font", "a wide font"]) {
+          for (const { font, words } of [
+            { font: "the page's own font", words: own },
+            { font: "a wide font", words: wide },
+          ]) {
             if (font === "a wide font") await useWideFont(page);
             await test.step(`in ${font}`, async () => {
               await expect(pauseAll(page)).toHaveAccessibleName(name);
+              await expect(pauseAll(page)).toHaveAttribute("title", name);
               if (tag)
                 await expect(
                   pauseAll(page).locator(".tag-square"),
                 ).toBeVisible();
-              await expect(pauseAll(page).getByText("(1)")).toBeVisible();
-              await expect(
-                pauseAll(page).locator(".pause-all-words"),
-              ).toBeVisible({ visible: words });
+              await expectSays(page, words, 1);
               await expectFootTidy(page);
               await expectNothingCutOff(page);
               if (words) return;
@@ -344,6 +402,59 @@ test.describe("on the desk", () => {
             });
           }
         });
+
+      test("in a list of 236 px Pause all names every session tag", async ({
+        page,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add({ turn: working });
+        await answerControls(page, sid, { pausable: true });
+        await openListOf(page, sid, 236);
+
+        for (const tag of ["Sky", "Teal", "Lime", "Pink", "Purple"])
+          await test.step(tag, async () => {
+            await arrow(page).click();
+            await foot(page)
+              .getByRole("radio", { name: new RegExp(`^${tag}`) })
+              .click();
+            await expect(pauseAll(page)).toHaveAccessibleName(
+              `Pause ${tag} (0)`,
+            );
+            await expect(
+              pauseAll(page).locator(".pause-all-words"),
+            ).toBeVisible();
+            await expectFootTidy(page);
+            await expectNothingCutOff(page);
+          });
+      });
+
+      test("a number that grows to two digits moves nothing on Pause all", async ({
+        page,
+        sessions,
+      }) => {
+        const added = await sessions.addAll(
+          Array.from({ length: 10 }, () => ({ turn: working })),
+        );
+        let count = 9;
+        await answerPausable(page, added, () => count);
+
+        for (const width of [184, 236, 360])
+          await test.step(`in a list of ${width} px`, async () => {
+            const drawn = async (atWork: number) => {
+              count = atWork;
+              await openListOf(page, added[0].sid, width);
+              await expect(pauseAll(page)).toHaveAccessibleName(
+                `Pause all (${atWork})`,
+              );
+              return Promise.all(
+                [".icon", ".pause-all-number"].map((part) =>
+                  rectangleOf(pauseAll(page).locator(part)),
+                ),
+              );
+            };
+            expect(await drawn(10)).toEqual(await drawn(9));
+          });
+      });
 
       test("the question and the report end 12 px above the buttons", async ({
         page,
@@ -389,34 +500,25 @@ test.describe("on the desk", () => {
   test.describe("with a finger", () => {
     test.use({ viewport: TABLET, hasTouch: true });
 
-    test("Pause all has its words from a list of 265 px on, also in a wide font with a number of three digits", async ({
+    test("in a wide font Pause all says what fits beside a number of three digits", async ({
       page,
       sessions,
     }) => {
       const added = await sessions.addAll(
         Array.from({ length: 100 }, () => ({ turn: working })),
       );
-      await page.route(CONTROLS, (route) =>
-        route.fulfill({
-          json: {
-            sessions: Object.fromEntries(
-              added.map(({ sid }) => [sid, { pausable: true }]),
-            ),
-          },
-        }),
-      );
+      await answerPausable(page, added);
 
       for (const { width, words } of [
-        { width: 265, words: true },
-        { width: 264, words: false },
+        { width: 265, words: "Pause all" },
+        { width: 236, words: "All" },
+        { width: 184, words: "" },
       ])
         await test.step(`in a list of ${width} px`, async () => {
           await openListOf(page, added[0].sid, width);
           await useWideFont(page);
           await expect(pauseAll(page)).toHaveAccessibleName("Pause all (100)");
-          await expect(pauseAll(page).locator(".pause-all-words")).toBeVisible({
-            visible: words,
-          });
+          await expectSays(page, words, 100);
           await expectFootTidy(page);
           await expectNothingCutOff(page);
         });
@@ -431,19 +533,12 @@ test.describe("on the desk", () => {
         Array.from({ length: 100 }, () => ({ turn: working })),
       );
       for (const { sid } of added) await giveTag(board, sid, "teal");
-      await page.route(CONTROLS, (route) =>
-        route.fulfill({
-          json: {
-            sessions: Object.fromEntries(
-              added.map(({ sid }) => [sid, { pausable: true }]),
-            ),
-          },
-        }),
-      );
+      await answerPausable(page, added);
       await rememberTarget(page, "teal");
       await openListOf(page, added[0].sid, 184);
 
       await expect(pauseAll(page)).toHaveAccessibleName("Pause Teal (100)");
+      await expectSays(page, "", 100);
       const number = pauseAll(page).getByText("(100)");
       expect(
         await number.evaluate((element) => {

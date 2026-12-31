@@ -927,26 +927,37 @@
     flex: 1 1 0;
   }
 
-  /* The main part takes the room beside the arrow whatever its words are, which are hidden where they
-     do not fit, so that they never push a button to a line of its own. */
+  /* The main part takes the room beside the arrow whatever its face holds, of which it leaves out
+     what does not fit, so that the words never push a button to a line of its own. */
   :is(.sessions-foot, .list-foot) #pause-all-open {
-    container: pause-main / inline-size;
+    contain: inline-size;
     flex: 1 1 0;
     padding: 0;
   }
 
-  /* The room that the words and a number of three digits take in a wide font. */
-  @container pause-main (width < 142px) {
-    .pause-all-words {
-      display: none;
-    }
+  .pause-all-face {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+    white-space: nowrap;
   }
 
-  /* The name of a session tag and its square need more. */
-  @container pause-main (width < 182px) {
-    .tagged > .pause-all-words {
-      display: none;
-    }
+  /* "All", where it stands without the verb. */
+  .pause-all-words::first-letter {
+    text-transform: uppercase;
+  }
+
+  .pause-all-face[data-step="object"] .pause-all-verb,
+  .pause-all-face:is([data-step="number"], [data-step="tight"]) .pause-all-words {
+    display: none;
+  }
+
+  /* The bars, the square of a session tag and a number of three digits in the narrowest list. */
+  .pause-all-face[data-step="tight"] {
+    gap: 0;
+    padding-inline: 0;
   }
 
   :is(.sessions-foot, .list-foot) .pause-all > :not(.pause-all-buttons) {
@@ -956,14 +967,6 @@
 
   .sessions-foot .pause-all > :not(.pause-all-buttons) {
     margin-bottom: var(--space-1);
-  }
-
-  /* The bars, the square of a session tag and a number of three digits, which stand closer where they
-     have no room otherwise. */
-  @container pause-main (width < 65px) {
-    .tagged > .tag-square {
-      margin-inline: -2px;
-    }
   }
 
   /* As wide as two digits from the start, so that the button keeps its box when the number comes. */
@@ -1021,21 +1024,44 @@
     border-end-end-radius: var(--r-s);
   }
 
+  /* One card with a line between its entries, as a list of rows is. */
   .pause-targets {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
     min-width: 0;
-    /* The outline of an entry is drawn outside its box, which the scrolling would cut off. */
-    padding: 1px;
     /* Scrolls in a low window. */
     max-height: 40dvh;
     overflow-y: auto;
+    border-radius: var(--r);
+    background: var(--bg);
+    box-shadow: var(--shadow-1);
   }
 
   .btn.pause-target-choice {
+    position: relative;
     justify-content: flex-start;
     gap: var(--space-2);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .pause-target-choice + .pause-target-choice::before {
+    content: "";
+    position: absolute;
+    inset: -1px 0 auto var(--space-2);
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+
+  /* Inside the entry, as the scrolling would cut off what is drawn outside it. The line would cut
+     the ring. */
+  .btn.pause-target-choice:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .pause-target-choice:focus-visible::before {
+    visibility: hidden;
   }
 
   .pause-target-choice[aria-checked="true"] {

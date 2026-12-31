@@ -59,6 +59,8 @@ const JOINED = [
   ".pause-all-buttons > .btn.pause-target-open",
   ".on-rail #pause-all-open",
   ".on-rail .pause-all-buttons > .btn.pause-target-open",
+  /* The entries of one list, which the list's own corners bound. */
+  ".btn.pause-target-choice",
 ];
 
 /* Every declaration of a corner outside the tokens, with the selector of its rule. */

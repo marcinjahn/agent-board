@@ -411,11 +411,17 @@ test("a board without session controls has no Pause all, and the groups it had",
   await expect(button(page)).toHaveCount(0);
 });
 
-for (const { width, font } of [
-  { width: 184, font: "the page's own font" },
-  { width: 184, font: "a wide font" },
-  { width: 236, font: "a wide font" },
-  { width: 360, font: "a wide font" },
+/* `words` is what the main part says on the desk, and `onPhone` what it says on a phone. */
+for (const { width, font, words, onPhone } of [
+  {
+    width: 184,
+    font: "the page's own font",
+    words: "All",
+    onPhone: "Pause all",
+  },
+  { width: 184, font: "a wide font", words: "All", onPhone: "All" },
+  { width: 236, font: "a wide font", words: "Pause all" },
+  { width: 360, font: "a wide font", words: "Pause all" },
 ])
   test(`Pause all, its question and its report fit a phone or a list of ${width} px in ${font}`, async ({
     page,
@@ -424,21 +430,26 @@ for (const { width, font } of [
   }) => {
     test.skip(isMobile && width !== 184, "a phone's list has one width");
     const { sid } = await sessions.add({ turn: working });
-    await expectAllFits(page, sid, { width, font, isMobile });
+    const says = isMobile ? onPhone! : words;
+    await expectAllFits(page, sid, { width, font, isMobile, words: says });
   });
 
 test.describe("by touch on the desk", () => {
   test.skip(({ isMobile }) => isMobile, "a phone is touched in every case");
   test.use({ viewport: { width: 1133, height: 744 }, hasTouch: true });
 
-  for (const width of [184, 236, 360])
+  for (const { width, words } of [
+    { width: 184, words: "" },
+    { width: 236, words: "All" },
+    { width: 360, words: "Pause all" },
+  ])
     test(`Pause all, its question and its report fit a list of ${width} px in a wide font`, async ({
       page,
       sessions,
     }) => {
       const { sid } = await sessions.add({ turn: working });
       const font = "a wide font";
-      const by = { width, font, isMobile: false, touch: true };
+      const by = { width, font, isMobile: false, words };
       await expectAllFits(page, sid, by);
     });
 });
@@ -451,8 +462,8 @@ async function expectAllFits(
     width,
     font,
     isMobile,
-    touch = isMobile,
-  }: { width: number; font: string; isMobile: boolean; touch?: boolean },
+    words,
+  }: { width: number; font: string; isMobile: boolean; words: string },
 ): Promise<void> {
   await allowPausing(page, [sid]);
   await takePauses(page, () => ({ json: EVERY_SENTENCE }));
@@ -475,9 +486,12 @@ async function expectAllFits(
   };
   await expect(button(page)).toHaveAccessibleName("Pause all (1)");
   await expect(button(page)).toContainText("(1)");
-  const words = button(page).locator(".pause-all-words");
-  const narrow = isMobile || width === 184 || (touch && width === 236);
-  await expect(words).toBeVisible({ visible: !narrow });
+  await expect(button(page).locator(".pause-all-verb")).toBeVisible({
+    visible: words.startsWith("Pause"),
+  });
+  await expect(button(page).locator(".pause-all-words")).toBeVisible({
+    visible: words !== "",
+  });
   await expectTargets(holder);
   if (isMobile)
     expect((await rectangleOf(arrow(page))).width).toBeGreaterThanOrEqual(44);
@@ -592,8 +606,7 @@ test.describe("at the foot of the sessions", () => {
     await expect(targets(page)).toBeInViewport({ ratio: 1 });
     const { height, visibleHeight } = await scrollOf(targets(page));
     expect(height).toBeGreaterThan(visibleHeight);
-    for (let step = 0; step < 5; step++)
-      await page.keyboard.press("ArrowDown");
+    for (let step = 0; step < 5; step++) await page.keyboard.press("ArrowDown");
     await expect(target(page, "Purple")).toBeFocused();
     await expect(target(page, "Purple")).toBeInViewport({ ratio: 1 });
   });

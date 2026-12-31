@@ -20,10 +20,12 @@ import type { PauseTarget } from "../rules/pause-target.ts";
 import {
   CHOOSE_PAUSE_TARGET,
   noneAtWork,
+  PAUSE_VERB,
   pauseAllName,
+  pauseAllObject,
   pauseAllQuestion,
-  pauseAllWords,
 } from "../rules/pausing-words.ts";
+import { useFittingStep } from "./fitting-step.ts";
 import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
 import { focusPauseTargetList, PauseTargetList } from "./pause-target.tsx";
@@ -33,6 +35,12 @@ const buttons = createRef<HTMLDivElement>();
 const button = createRef<HTMLButtonElement>();
 const arrow = createRef<HTMLButtonElement>();
 const question = createRef<HTMLDivElement>();
+const face = createRef<HTMLSpanElement>();
+const number = createRef<HTMLSpanElement>();
+
+/* What the main part shows where its room narrows: all of it, then without the verb, then the
+   drawings and the number, and those closer together. */
+const FACE_STEPS = ["full", "object", "number", "tight"];
 
 const focusButton = () => button.current?.focus({ preventScroll: true });
 const focusArrow = () => arrow.current?.focus({ preventScroll: true });
@@ -42,7 +50,7 @@ function closeToArrow(): void {
   focusArrow();
 }
 
-/* The foot of a narrow sessions list hides the words by its style, so the name never depends on it. */
+/* The foot of a narrow sessions list leaves words out, so the name never depends on them. */
 export function PauseAll({
   pauseAll,
   iconOnly = false,
@@ -58,6 +66,13 @@ export function PauseAll({
   const { target, atWork, pausing, asking, report, targets } = pauseAll;
   const name = pauseAllName(atWork, target);
   const usable = !!atWork && !pausing && hostReached();
+  useFittingStep(button, face, number, FACE_STEPS);
+  const drawing = (
+    <>
+      <Icon name="pause" />
+      {target && <span class={"tag-square tag-" + target} />}
+    </>
+  );
   const said = (
     <>
       {targets && (
@@ -94,10 +109,7 @@ export function PauseAll({
         <button
           ref={button}
           type="button"
-          class={
-            (iconOnly ? "btn quiet icon-only" : "btn small") +
-            (target ? " tagged" : "")
-          }
+          class={iconOnly ? "btn quiet icon-only" : "btn small"}
           id="pause-all-open"
           aria-label={name}
           title={atWork === 0 ? noneAtWork(target) : name}
@@ -114,15 +126,19 @@ export function PauseAll({
           }}
           {...hostHeld()}
         >
-          <Icon name="pause" />
-          {target && <span class={"tag-square tag-" + target} />}
-          {!iconOnly && (
-            <>
-              <span class="pause-all-words">{pauseAllWords(target)}</span>{" "}
-              <span class="pause-all-number">
+          {iconOnly ? (
+            drawing
+          ) : (
+            <span ref={face} class="pause-all-face">
+              {drawing}
+              <span class="pause-all-words">
+                <span class="pause-all-verb">{PAUSE_VERB} </span>
+                {pauseAllObject(target)}
+              </span>{" "}
+              <span ref={number} class="pause-all-number">
                 {atWork === null ? "" : `(${atWork})`}
               </span>
-            </>
+            </span>
           )}
         </button>
         <button

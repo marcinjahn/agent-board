@@ -97,9 +97,16 @@ export function pauseTargetName(target: PauseTarget): string {
   return target === null ? "All sessions" : tagName(target);
 }
 
-/* The words of the button without its number. */
+/* The words of the button without its number: the verb, and what it pauses, which is all that a
+   narrow button says of them. */
+export const PAUSE_VERB = "Pause";
+
+export function pauseAllObject(target: PauseTarget): string {
+  return target === null ? "all" : tagName(target);
+}
+
 export function pauseAllWords(target: PauseTarget): string {
-  return `Pause ${target === null ? "all" : tagName(target)}`;
+  return `${PAUSE_VERB} ${pauseAllObject(target)}`;
 }
 
 /* Without a number while it is not known. */

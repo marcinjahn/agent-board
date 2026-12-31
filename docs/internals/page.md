@@ -42,7 +42,7 @@
   | `opened.ts`           | the row that is open by itself                                                  |
   | `rows.ts`             | what the user has begun, changed or copied in the rows, and what is asked again |
   | `selection.ts`        | the selected session and what of it is shown                                    |
-  | `session-controls.ts` | what can be done with sessions, presses, Pause all, its target and resuming    |
+  | `session-controls.ts` | what can be done with sessions, presses, Pause all, its target and resuming     |
   | `start-form.ts`       | the form that starts a session, and the starts this page made                   |
   | `step-work.ts`        | what the server has told of the work on the step whose sheet is open            |
   | `tap.ts`              | a tap on a notification: awaited, where it lands and the row it points at       |
@@ -79,7 +79,8 @@
   with the warnings folded at the head of `#main-scroll`), Pause all with the arrow that chooses what
   it pauses, its question and report (`pause-all.tsx`, in the sessions foot, the rail or the foot of
   a phone's list, with the list of targets in `pause-target.tsx`, whose arrow keys are those of the
-  tags, from `radio-focus.ts`), the sheet to
+  tags, from `radio-focus.ts`; `fitting-step.ts` picks how much its main part says by the room it
+  has), the sheet to
   resume a session (`resume-sheet.tsx`, with the choices and failures of `start-controls.tsx`, which
   the start form draws too), the
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
@@ -476,11 +477,13 @@
   under `agent-board.split`. The sessions pane has a handle of its own, with the same keys
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
   236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
-  in whole px under `agent-board.sessions`. Two container rules hold in any font: with a mouse the
+  in whole px under `agent-board.sessions`. A container rule holds in any font: with a mouse the
   head is one line from 268 px on. Pause all in the sessions foot and in the foot of a phone's list
-  drops its words, and keeps its icon, the square of a session tag and its number, where its main
-  part is narrower than 142 px, or 182 px with a session tag as the target. The foot has one height
-  with and without Pause all and with either target, so nothing moves when the session controls are read. The column scrolls as a whole in a low window, and a question or a
+  says what fits its main part, which `components/fitting-step.ts` measures: "Pause all (3)", then
+  "All (3)", then its icon and number alone; with a session tag as the target, "Pause Teal (2)",
+  then "Teal (2)", then the number, each with the icon and the tag's square. Its name and tip stay
+  whole. The foot has one height with and without Pause all and with either target, so nothing
+  moves when the session controls are read. The column scrolls as a whole in a low window, and a question or a
   report that opens in the foot is brought into sight by scrolling it (`showInColumn()` of
   `components/page.tsx`): to the foot's end where it and the two buttons below it fit in the column
   together, and else just far enough for the question or the report, to its beginning where it is
