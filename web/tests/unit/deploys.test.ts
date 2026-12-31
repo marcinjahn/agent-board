@@ -318,9 +318,9 @@ describe("what an entry waits for", () => {
 });
 
 test.each([
-  ["merged", "waits for merged"],
-  ["deployed", "waits for deployed"],
-  ["resting", "waits for resting"],
+  ["merged", "waits until it is merged"],
+  ["deployed", "waits until it is deployed"],
+  ["resting", "waits until it is resting"],
 ])("a session that waits for %s is told as that", (point, words) => {
   const waiter = { sid: "a", for: point, since: "2026-03-04T11:00:00Z" };
   assert.strictEqual(waitsForWords(waiter), words);
@@ -792,19 +792,19 @@ describe("the presses of an entry", () => {
   });
 });
 
-test.each<[DeployLine["kind"], DeployLine["state"], string, string]>([
-  ["requested", "due", "Request", "not sent yet"],
-  ["note_changed", "sent", "Changed note", "sent, not confirmed yet"],
-  ["go_on", "confirmed", "Go on", "received"],
-  ["called_off", "unconfirmed", "Call off", "sent, but not confirmed"],
-  ["ready_to_merge", "confirmed", "Ready to merge", "received"],
-  ["gate_waiting", "sent", "Gate waiting", "sent, not confirmed yet"],
-  ["run_failed", "unconfirmed", "Run failed", "sent, but not confirmed"],
-  ["finished", "due", "Finished", "not sent yet"],
-  ["resting", "lost", "resting", "lost"],
-])("a line %s that is %s is worded", (kind, state, what, delivery) => {
+test.each<[DeployLine["kind"], DeployLine["state"], string, string, string]>([
+  ["requested", "due", "Request", "not sent yet", ""],
+  ["note_changed", "sent", "Changed note", "sent", ", not confirmed yet"],
+  ["go_on", "confirmed", "Go on", "received", ""],
+  ["called_off", "unconfirmed", "Call off", "sent", ", not confirmed"],
+  ["ready_to_merge", "confirmed", "Ready to merge", "received", ""],
+  ["gate_waiting", "sent", "Gate waiting", "sent", ", not confirmed yet"],
+  ["run_failed", "unconfirmed", "Run failed", "sent", ", not confirmed"],
+  ["finished", "due", "Finished", "not sent yet", ""],
+  ["resting", "lost", "resting", "lost", ""],
+])("a line %s that is %s is worded", (kind, state, what, before, after) => {
   const line = { kind, state, at: "2026-03-04T11:00:00Z" };
-  assert.deepStrictEqual(lineWords(line), { what, delivery });
+  assert.deepStrictEqual(lineWords(line), { what, before, after });
 });
 
 describe("a note", () => {

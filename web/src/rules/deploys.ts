@@ -853,27 +853,32 @@ const LINE_KIND: Record<string, string> = {
   finished: "Finished",
 };
 
-const LINE_STATE: Record<string, string> = {
-  due: "not sent yet",
-  sent: "sent, not confirmed yet",
-  confirmed: "received",
-  unconfirmed: "sent, but not confirmed",
+/* The words before and after the time of the line. */
+type Delivery = { before: string; after: string };
+
+const LINE_STATE: Record<string, Delivery> = {
+  due: { before: "not sent yet", after: "" },
+  sent: { before: "sent", after: ", not confirmed yet" },
+  confirmed: { before: "received", after: "" },
+  unconfirmed: { before: "sent", after: ", not confirmed" },
 };
 
-export function lineWords({ kind, state }: DeployLine): {
-  what: string;
-  delivery: string;
-} {
+export function lineWords({
+  kind,
+  state,
+}: DeployLine): Delivery & { what: string } {
   return {
     what: Object.hasOwn(LINE_KIND, kind) ? LINE_KIND[kind] : kind,
-    delivery: Object.hasOwn(LINE_STATE, state) ? LINE_STATE[state] : state,
+    ...(Object.hasOwn(LINE_STATE, state)
+      ? LINE_STATE[state]
+      : { before: state, after: "" }),
   };
 }
 
 /* ---------- the sessions that wait ---------- */
 
 export function waitsForWords(waiter: DeployWaiter): string {
-  return "waits for " + waiter.for;
+  return "waits until it is " + waiter.for;
 }
 
 /* ---------- the note ---------- */

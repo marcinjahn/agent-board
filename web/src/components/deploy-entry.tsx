@@ -357,16 +357,17 @@ function Lines({ entry }: { entry: DeployEntry }) {
   return (
     <Part title="Typed to the hub">
       {lines.map((line, index) => {
-        const { what, delivery } = lineWords(line);
+        const { what, before, after } = lineWords(line);
         return (
           <li key={index}>
-            <GithubLink url={line.url} label={what} />: {delivery}{" "}
+            <GithubLink url={line.url} label={what} />: {before}{" "}
             <Since iso={line.at} />
+            {after}
           </li>
         );
       })}
       {resendable(entry) && (
-        <li>
+        <li class="deploy-resend">
           <button
             type="button"
             class="btn quiet"

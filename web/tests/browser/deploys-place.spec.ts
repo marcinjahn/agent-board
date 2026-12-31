@@ -583,7 +583,9 @@ test("the sheet of an entry shows its runs and lines, and sends a line again", a
   await expect(sheet.getByRole("link", { name: "Release" })).toBeVisible();
   await expect(sheet).toContainText("Go on, before: the staging deploy");
   await expect(sheet).toContainText("Request: received");
-  await expect(sheet).toContainText("Go on: sent, but not confirmed");
+  await expect(sheet).toContainText(
+    /Go on: sent \d+\sd\sago, not confirmed(?! yet)/,
+  );
 
   await sheet.getByRole("button", { name: "Send again", exact: true }).click();
   await expect
@@ -646,7 +648,9 @@ test("the sheet lists the lines about GitHub, and who waits as the way to the se
 
   const sheet = entrySheet(page);
   await expect(sheet).toContainText("Ready to merge: received");
-  await expect(sheet).toContainText("Gate waiting: sent, but not confirmed");
+  await expect(sheet).toContainText(
+    /Gate waiting: sent \d+\sd\sago, not confirmed(?! yet)/,
+  );
   await expect(
     sheet.getByRole("link", { name: "Gate waiting" }),
   ).toHaveAttribute("href", RUN_URL);
@@ -656,11 +660,16 @@ test("the sheet lists the lines about GitHub, and who waits as the way to the se
   await expect(
     sheet.getByRole("button", { name: "Send again", exact: true }),
   ).toHaveCount(1);
-  await expect(sheet).toContainText("waits for deployed");
+  await expect(sheet).toContainText("waits until it is deployed");
+  await expect(sheet).toContainText("waits until it is merged");
   await expectNoSidewaysScrollOf(page, "#deploy-entry");
   await expectRoomBetween(
     sheet.getByRole("button", { name: title, exact: true }),
     sheet.getByRole("button", { name: "Quay survey", exact: true }),
+  );
+  await expectRoomBetween(
+    sheet.getByRole("listitem").filter({ hasText: "Gate waiting" }),
+    sheet.getByRole("button", { name: "Send again", exact: true }),
   );
 
   await sheet.getByRole("button", { name: title, exact: true }).click();
@@ -728,7 +737,7 @@ test("a followed pull request is listed under the queue, with no press", async (
   await expect(followed).toContainText("Add a quay");
   await expect(followed).toContainText("ferry-times#47");
   await expect(followed).toContainText("GitHub: Build is running");
-  await expect(followed).toContainText("waits for deployed");
+  await expect(followed).toContainText("waits until it is deployed");
   await expect(followed.getByRole("button")).toHaveText([title]);
   await expectNoSidewaysScrollOf(page, ...placeAtPhone(isMobile));
   await expectRoomBetween(

@@ -1580,7 +1580,7 @@ hub says, where it stands on GitHub, the workflow runs, your signals and what wa
 Under each run stand its jobs, each with its state and, below, its times and the step at which it
 failed. What was typed to the hub stands with its time and whether the hub received it; a line about
 a gate or a failed run links the run. Under "Who waits" stand the sessions that wait for the pull
-request, such as "checkout-redesign waits for deployed", and the name opens that session.
+request, such as "checkout-redesign waits until it is deployed", and the name opens that session.
 
 What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
 and in the browser tab's title, and notifies under "Something needs you", even while the hub's
