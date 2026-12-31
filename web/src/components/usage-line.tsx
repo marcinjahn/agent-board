@@ -22,7 +22,7 @@ import {
 import { machine } from "../stores/machine.ts";
 import { usage } from "../stores/usage.ts";
 import { Icon } from "./marks.tsx";
-import { AccountName, GraphLine, Said, WindowParts } from "./usage-parts.tsx";
+import { GraphLine, Said, WindowParts } from "./usage-parts.tsx";
 
 const GRAPH = { width: 44, height: 16 };
 
@@ -77,22 +77,25 @@ function FirstAccount(_: { timeLabels: number }) {
   return (
     <span class="usage-row">
       {shown.map((account) => (
-        <Account key={account.label} account={account} />
+        <Account key={account.label} account={account} more={more} />
       ))}
-      <Rest ago={shown[0]?.ago ?? null} more={more} />
     </span>
   );
 }
 
 /* The end of the row. An old reading's age takes the place of the count of the other accounts; it
-   is already spoken with the account. */
+   is already spoken with the account. The word of the count stands apart, for a narrow row to leave
+   it out. */
 function Rest({ ago, more }: { ago: string | null; more: number }) {
-  const seen = ago ?? (more > 0 ? `+${more} more` : null);
   return (
     <>
-      {seen && (
+      {(ago || more > 0) && (
         <span class="usage-rest" aria-hidden="true">
-          {seen}
+          {ago ?? (
+            <>
+              <span>+{more}</span> <span class="usage-rest-word">more</span>
+            </>
+          )}
         </span>
       )}
       {more > 0 && <Said words={moreAccountsSpoken(more)} />}
@@ -100,19 +103,32 @@ function Rest({ ago, more }: { ago: string | null; more: number }) {
   );
 }
 
-function Account({ account }: { account: AccountView }) {
-  const { line, fiveHour, sevenDay } = account;
+/* Not `AccountName`, whose two boxes would be two cells of the row: here the name is a cell of its
+   own, and its mark stands with what follows it. */
+function Account({ account, more }: { account: AccountView; more: number }) {
+  const { label, activity, line, fiveHour, sevenDay, ago } = account;
   return (
     <>
       <Said words={accountSpoken(account)} />
-      <AccountName account={account} />
-      {line && (
-        <span class="usage-words" aria-hidden="true">
-          {line}
-        </span>
-      )}
-      {fiveHour && <Window name="5 h" window={fiveHour} />}
-      {sevenDay && <Window name="Week" window={sevenDay} />}
+      <span class="usage-name" aria-hidden="true">
+        {label}
+      </span>
+      <span class="usage-values">
+        {activity?.state === "active" && (
+          <span class="usage-active" aria-hidden="true">
+            <span class="usage-dot" />
+            <span>active</span>
+          </span>
+        )}
+        {line && (
+          <span class="usage-words" aria-hidden="true">
+            {line}
+          </span>
+        )}
+        {fiveHour && <Window name="5 h" window={fiveHour} />}
+        {sevenDay && <Window name="Week" window={sevenDay} />}
+        <Rest ago={ago} more={more} />
+      </span>
     </>
   );
 }
@@ -138,19 +154,21 @@ function Machine() {
       <span class="usage-name usage-host" aria-hidden="true">
         This PC
       </span>
-      <span class="usage-window" aria-hidden="true">
-        <span class="usage-label">CPU</span>
-        {cpu.state !== "not_available" && (
-          <GraphLine
-            graph={cpuGraph(held, GRAPH.width, GRAPH.height)}
-            {...GRAPH}
-          />
-        )}
-        <span class="usage-figure">{cpu.percent ?? cpu.words}</span>
-      </span>
-      <span class="usage-window" aria-hidden="true">
-        <span class="usage-label">Memory</span>
-        <span class="usage-figure">{memory.percent ?? memory.words}</span>
+      <span class="usage-values">
+        <span class="usage-window" aria-hidden="true">
+          <span class="usage-label">CPU</span>
+          {cpu.state !== "not_available" && (
+            <GraphLine
+              graph={cpuGraph(held, GRAPH.width, GRAPH.height)}
+              {...GRAPH}
+            />
+          )}
+          <span class="usage-figure">{cpu.percent ?? cpu.words}</span>
+        </span>
+        <span class="usage-window" aria-hidden="true">
+          <span class="usage-label">Memory</span>
+          <span class="usage-figure">{memory.percent ?? memory.words}</span>
+        </span>
       </span>
     </span>
   );

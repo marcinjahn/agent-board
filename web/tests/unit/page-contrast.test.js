@@ -660,6 +660,7 @@ test("the words and figures of the usage parts are plain on their grounds", () =
     [".usage-use-head", "ink-3", ["bg-raised"]],
     [".usage-use-words", "ink-3", ["bg-raised"]],
     [".usage-use-other", "ink-2", ["bg-raised"]],
+    [".usage-scale", "ink-2", ["bg-raised"]],
   ]) {
     const rules = RULES.filter(({ selector }) =>
       selector.split(", ").includes(rule),
@@ -680,11 +681,10 @@ test("the words and figures of the usage parts are plain on their grounds", () =
 });
 
 /* The fill under a large plot is the line's own colour, thinned, on the sheet. */
-test("a plot's line and scale marks are plain on the fill under the line", () => {
+test("a plot's line is plain on the fill under it", () => {
   assertSets(".usage-graph > polygon", "accent", (rule) =>
     coloursSet(rule, ["fill"]),
   );
-  assertSets(".usage-scale", "ink-2", inksSet);
   const share = RULES.filter(
     ({ selector }) => selector === ".usage-graph > polygon",
   )
@@ -697,16 +697,14 @@ test("a plot's line and scale marks are plain on the fill under the line", () =>
       ...theme,
       "plot-fill": `rgb(${red} ${green} ${blue} / ${share})`,
     };
-    for (const [ink, least] of [
-      ["accent", LEAST_FOR_MARKS],
-      ["ink-2", LEAST_FOR_TEXT],
-    ]) {
-      const figure = contrast(filled, ink, {
-        token: "plot-fill",
-        over: "bg-raised",
-      });
-      assert.ok(figure >= least, `${name}: --${ink} on the fill is ${figure}`);
-    }
+    const figure = contrast(filled, "accent", {
+      token: "plot-fill",
+      over: "bg-raised",
+    });
+    assert.ok(
+      figure >= LEAST_FOR_MARKS,
+      `${name}: --accent on the fill is ${figure}`,
+    );
   }
 });
 

@@ -145,14 +145,16 @@ function MeterPlot({ name, plot }: { name: string; plot: Plot }) {
           </span>
         )}
       </div>
-      <div class="usage-plot-box" aria-hidden="true">
-        <GraphLine graph={graph} {...PLOT} filled />
+      <div class="usage-scales" aria-hidden="true">
         {scale && (
           <>
             <span class="usage-scale">{scale.top}</span>
             <span class="usage-scale at-half">{scale.half}</span>
           </>
         )}
+      </div>
+      <div class="usage-plot-box" aria-hidden="true">
+        <GraphLine graph={graph} {...PLOT} filled />
         {words && <span class="usage-plot-words">{words}</span>}
       </div>
       <div class="usage-plot-times" aria-hidden="true">

@@ -4687,8 +4687,9 @@
     }
   }
 
-  /* Where the room runs out its parts give way one after the other, by how strongly they shrink: the
-     word "active", the graph lines, the names, and the bars last. No figure is ever cut. */
+  /* Where the room runs out its parts give way one after the other: the word "active", which only
+     takes what is left, then by how strongly they shrink the graph lines, then the bars and the top
+     sessions, and the names last. No figure is ever cut. */
   .usage-strip {
     container: usage-strip / inline-size;
     gap: 6px;
@@ -4703,6 +4704,7 @@
   }
 
   .usage-line {
+    container: usage-line / inline-size;
     gap: var(--space-2);
     min-height: 56px;
     padding: var(--space-2) var(--space-3);
@@ -4715,26 +4717,36 @@
     color: var(--ink-3);
   }
 
-  /* One part alone stands in the middle of the room for both. */
+  /* The names are a column that both rows share, as wide as the longer of them up to a third of the
+     room, and what follows a name has the rest, never less than its own least. One part alone stands
+     in the middle of the room for both. */
   .usage-rows {
     flex: 1 1 0;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--space-1);
+    display: grid;
+    grid-template-columns: fit-content(33.333%) minmax(min-content, 1fr);
+    align-content: center;
+    gap: var(--space-1) 6px;
     min-width: 0;
     min-height: 36px;
   }
 
   .usage-row {
-    display: flex;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: 6px;
     min-width: 0;
     height: 16px;
   }
 
-  .usage-row > * {
+  .usage-values {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .usage-values > * {
     flex: none;
   }
 
@@ -4746,21 +4758,20 @@
   }
 
   .usage-strip > .usage-name {
-    flex-shrink: 100;
+    flex-shrink: 1;
     min-width: 40px;
-    max-width: 72px;
+    max-width: 104px;
     margin-left: var(--space-3);
   }
 
   .usage-row > .usage-name {
-    flex: 0 100 52px;
-    min-width: 24px;
+    min-width: 0;
   }
 
-  /* The page's own words, unlike an account's name, are never cut. */
+  /* The page's own words, unlike an account's name, are never cut: their column is never narrower. */
   .usage-row > .usage-host {
-    flex: none;
-    min-width: 52px;
+    min-width: auto;
+    overflow: visible;
   }
 
   /* The word goes to a second line, which is out of sight, where it cannot stand beside the dot: it
@@ -4777,9 +4788,13 @@
 
   /* The word asks for no room and takes what the other parts leave, so that none of them gives way to
      it. */
-  :is(.usage-strip, .usage-row) > .usage-active {
+  :is(.usage-strip, .usage-values) > .usage-active {
     flex: 1 0 6px;
     max-width: max-content;
+  }
+
+  .usage-values > .usage-active {
+    width: 6px;
   }
 
   .usage-dot {
@@ -4838,7 +4853,7 @@
   }
 
   .usage-strip > .usage-graph {
-    flex-shrink: 1000000;
+    flex-shrink: 1000000000000;
     width: 64px;
     min-width: 32px;
     height: 20px;
@@ -4857,7 +4872,7 @@
   }
 
   .usage-strip > .usage-windows {
-    flex-shrink: 1;
+    flex-shrink: 1000000;
   }
 
   @media (min-width: 1300px) {
@@ -4903,7 +4918,7 @@
   }
 
   .usage-strip > .usage-words {
-    flex-shrink: 1;
+    flex-shrink: 1000000;
     min-width: 60px;
     max-width: 160px;
     margin-left: var(--space-3);
@@ -4913,12 +4928,22 @@
     margin-left: 0;
   }
 
-  .usage-row > .usage-words {
+  /* Words in a row are cut where the row ends and ask the names for no room. */
+  :is(.usage-row, .usage-values) > .usage-words {
     display: block;
-    flex: 0 1 auto;
     min-width: 0;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .usage-row > .usage-words {
+    grid-column: 1 / -1;
+    contain: inline-size;
+  }
+
+  .usage-values > .usage-words {
+    flex: 0 1 max-content;
+    width: 0;
   }
 
   .usage-more {
@@ -4950,7 +4975,7 @@
   }
 
   .usage-strip > .usage-top {
-    flex-shrink: 100;
+    flex-shrink: 1000000;
     min-width: 120px;
   }
 
@@ -5002,7 +5027,7 @@
     gap: var(--space-1);
   }
 
-  .usage-row > .usage-window {
+  .usage-values > .usage-window {
     flex-shrink: 1;
     min-width: 0;
   }
@@ -5011,9 +5036,9 @@
     flex: none;
   }
 
-  /* A bar only draws its percentage, so it narrows before the name of the account does. The grid tells
-     the row both widths of the bar, which is an empty box. */
-  .usage-row > .usage-window:has(> .usage-bar) {
+  /* A bar only draws its percentage, so it narrows first. The grid tells the row both widths of the
+     bar, which is an empty box. */
+  .usage-values > .usage-window:has(> .usage-bar) {
     display: grid;
     grid-template-columns: max-content minmax(12px, 30px) max-content;
     flex-shrink: 1000000;
@@ -5035,20 +5060,93 @@
     text-overflow: ellipsis;
   }
 
-  /* Gives way, so that words as long as "measuring" stay whole beside it. */
+  /* Gives way, so that words as long as "measuring" stay whole beside it. The grid tells the row
+     both widths of the graph, as it does those of a bar. */
+  .usage-values > .usage-window:has(> .usage-graph) {
+    display: grid;
+    grid-template-columns: max-content minmax(8px, 44px) max-content;
+    min-width: auto;
+  }
+
   .usage-window > .usage-graph {
-    flex: 0 1 44px;
-    min-width: 8px;
+    width: 100%;
     height: 16px;
   }
 
   /* Nothing in such a window can give way. */
-  .usage-row > .usage-window:not(:has(> .usage-bar, > .usage-graph, > .usage-ended)) {
+  .usage-values > .usage-window:not(:has(> .usage-bar, > .usage-graph, > .usage-ended)) {
     flex: none;
   }
 
+  /* The words of an ended window are cut before the name of the account is. */
+  .usage-values > .usage-window:has(> .usage-ended) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content);
+    min-width: auto;
+  }
+
+  /* "+2 more" loses its word before a name loses a letter. The count, or the age of a reading in its
+     place, stays. */
   .usage-rest {
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content);
+    height: 16px;
     margin-left: auto;
+  }
+
+  .usage-values > .usage-rest {
+    flex-shrink: 1;
+  }
+
+  /* As the word "active", this one is there whole or not at all. */
+  .usage-rest-word {
+    display: flex;
+    flex-wrap: wrap;
+    height: 16px;
+    overflow: hidden;
+  }
+
+  .usage-rest-word::before {
+    width: 0.25em;
+    height: 16px;
+    content: "";
+  }
+
+  /* The narrowest phones, where an old reading's age or a wide font leaves no room for the space
+     between the parts. A query reads the room inside the padding of the line. */
+  @container usage-line (width < 320px) {
+    .usage-rows,
+    .usage-values {
+      column-gap: var(--space-1);
+    }
+
+    .usage-window {
+      gap: 2px;
+    }
+  }
+
+  /* Narrower still: what only draws a figure or points on goes, and the figures stay. */
+  @container usage-line (width < 280px) {
+    .usage-line > .icon {
+      display: none;
+    }
+
+    .usage-rows,
+    .usage-values {
+      column-gap: 2px;
+    }
+
+    .usage-values > .usage-window:has(> .usage-bar) {
+      display: flex;
+    }
+
+    .usage-window > .usage-bar {
+      display: none;
+    }
+
+    .usage-window > .usage-percent {
+      min-width: 0;
+    }
   }
 
   /* ---------- the view of all usage and of this PC ---------- */
@@ -5144,15 +5242,18 @@
     text-align: end;
   }
 
+  /* The labels of the scale have a column of their own beside the plot, as wide in every plot, with a
+     scale or without, so that no plot moves when the first answer brings one. */
   .usage-plot {
     /* Holds its unseen words. */
     position: relative;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
     gap: var(--space-1);
   }
 
   .usage-plot-head {
+    grid-column: 1 / -1;
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
@@ -5206,20 +5307,25 @@
     stroke: none;
   }
 
+  .usage-scales {
+    position: relative;
+    grid-column: 1;
+  }
+
   .usage-scale {
     position: absolute;
     top: 0;
-    left: 0;
-    padding-inline-end: var(--space-1);
-    /* The colour of the view, so that it is read over the curve and what fills it. */
-    background: var(--bg-raised);
+    right: 0;
     color: var(--ink-2);
     font-size: var(--text-place);
     line-height: 16px;
+    white-space: nowrap;
   }
 
+  /* Centred on the line at half of the plot. */
   .usage-scale.at-half {
     top: 50%;
+    translate: 0 -50%;
   }
 
   /* In the upper half, clear of the line at half of the plot. */
@@ -5229,6 +5335,11 @@
     display: grid;
     place-items: center;
     color: var(--ink-3);
+  }
+
+  .usage-plot-box,
+  .usage-plot-times {
+    grid-column: 2;
   }
 
   .usage-plot-times {

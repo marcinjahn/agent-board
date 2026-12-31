@@ -56,7 +56,7 @@ export const leastUsedActive = (count) =>
       account("south", 73, 64),
       account("harbour", 41, 57),
     ].slice(0, count - 1),
-    account("pier-two", 8, 12, inUse(30)),
+    account("pier-two-long", 8, 12, inUse(30)),
   ]);
 
 /** `count` accounts with the longest figures, the first three of them active. */

@@ -100,7 +100,10 @@ function crowding(part: Locator): Promise<string[]> {
         holder = holder.parentElement!;
       }
     }
-    for (const row of [element, ...element.querySelectorAll(".usage-row")]) {
+    for (const row of [
+      element,
+      ...element.querySelectorAll(".usage-row, .usage-values"),
+    ]) {
       const parts = [...row.children].filter(
         (child) => !child.matches(".visually-hidden") && seen(child),
       );
@@ -143,11 +146,13 @@ function shrunkBesideRoom(part: Locator, fullBar = 0): Promise<string[]> {
       );
       const pushed = row.querySelector(".usage-rest, .usage-meter");
       if (pushed) blank.push(parseFloat(getComputedStyle(pushed).marginLeft));
-      else
+      else {
+        const tail = row.querySelector(".usage-values") ?? row;
         blank.push(
-          row.getBoundingClientRect().right -
-            row.lastElementChild!.getBoundingClientRect().right,
+          tail.getBoundingClientRect().right -
+            tail.lastElementChild!.getBoundingClientRect().right,
         );
+      }
       if (Math.max(...blank) < 1) return [];
       return [
         ...[...row.querySelectorAll(".usage-name")]
@@ -187,6 +192,97 @@ function cutBesideBars(part: Locator, leastBar: number): Promise<string[]> {
         .map((width) => `a bar of ${width} px`),
     ];
   }, leastBar);
+}
+
+/* How the name of the account on the usage line stands against the cap of the labels' column, a
+   third of the rows' width, and what has given way beside it. */
+function labelColumn(part: Locator) {
+  return part.locator(".usage-rows").evaluate((rows) => {
+    const row = rows.querySelector(".usage-row")!;
+    const name = row.querySelector(".usage-name")!;
+    const words = document.createRange();
+    words.selectNodeContents(name);
+    const wordsWidth = words.getBoundingClientRect().width;
+    const width = name.getBoundingClientRect().width;
+    const rest = row.querySelector(".usage-rest")!;
+    /* "more" is out of sight where it does not stand within the box of the count. */
+    const texts = document.createTreeWalker(rest, NodeFilter.SHOW_TEXT);
+    let isRestShort = false;
+    while (texts.nextNode()) {
+      const start = texts.currentNode.textContent!.indexOf("more");
+      if (start < 0) continue;
+      const word = document.createRange();
+      word.setStart(texts.currentNode, start);
+      word.setEnd(texts.currentNode, start + "more".length);
+      const seen = word.getBoundingClientRect();
+      const box = rest.getBoundingClientRect();
+      isRestShort =
+        seen.top >= box.bottom - 0.5 || seen.right > box.right + 0.5;
+    }
+    return {
+      cap: rows.getBoundingClientRect().width / 3,
+      wordsWidth,
+      width,
+      isCut: wordsWidth > width + 0.02,
+      bars: [...row.querySelectorAll(".usage-bar")].map(
+        (bar) => bar.getBoundingClientRect().width,
+      ),
+      isRestShort,
+      /* Where what follows each label begins. */
+      starts: [...rows.querySelectorAll(".usage-row")].map(
+        (each) =>
+          each
+            .querySelector(".usage-name")!
+            .nextElementSibling!.getBoundingClientRect().left,
+      ),
+    };
+  });
+}
+
+/* What is wrong with where the labels of the plots' scales stand: over a curve, cut, away from
+   their lines, or with the times under them. */
+function scaleFaults(details: Locator): Promise<string[]> {
+  return details.evaluate((element) =>
+    [...element.querySelectorAll(".usage-plot")].flatMap((plot) => {
+      const outer = plot.getBoundingClientRect();
+      const area = plot
+        .querySelector(".usage-plot-box")!
+        .getBoundingClientRect();
+      const wrong = [...plot.querySelectorAll(".usage-scale")].flatMap(
+        (label, index) => {
+          const box = label.getBoundingClientRect();
+          const words = label.textContent;
+          const faults: string[] = [];
+          if (
+            box.right > area.left + 0.5 &&
+            box.left < area.right - 0.5 &&
+            box.bottom > area.top + 0.5 &&
+            box.top < area.bottom - 0.5
+          )
+            faults.push(`over the curve: ${words}`);
+          if (
+            box.left < outer.left - 0.5 ||
+            label.scrollWidth > label.clientWidth + 0.5 ||
+            box.height > 17
+          )
+            faults.push(`not whole: ${words}`);
+          /* The first hangs from the upper line, the second is centred on the line of the half. */
+          const away =
+            index === 0
+              ? box.top - area.top
+              : (box.top + box.bottom) / 2 - (area.top + area.bottom) / 2;
+          if (Math.abs(away) > 1.5) faults.push(`off its line: ${words}`);
+          return faults;
+        },
+      );
+      const times = plot
+        .querySelector(".usage-plot-times")!
+        .getBoundingClientRect();
+      if (Math.abs(times.left - area.left) > 0.5)
+        wrong.push("the times do not stand under the plot");
+      return wrong;
+    }),
+  );
 }
 
 /* Which times in the lines of a row are broken, or are not on one line with the word before them
@@ -333,6 +429,25 @@ test.describe("the usage strip", () => {
         }
         await resizeTo(page, DESK);
       }
+    }
+  });
+
+  test("cuts no name of an account while a bar beside it is wider than its least", async ({
+    page,
+  }) => {
+    const listed = lastInUse(4).map((one) =>
+      one.active ? { ...one, label: "pier-two-long" } : one,
+    );
+    await open(page, "/", { usage: usageReply(listed) });
+    const strip = page.locator("#usage-strip");
+    await expect(strip).toContainText("pier-two-long");
+
+    for (const size of [DESK, THREE_PLACES, TABLET, NARROWEST]) {
+      await resizeTo(page, size);
+      const where = `${size.width} px`;
+      expect((await rectangleOf(strip)).height, where).toBe(56);
+      expect(await crowding(strip), where).toEqual([]);
+      expect.soft(await cutBesideBars(strip, 12), where).toEqual([]);
     }
   });
 });
@@ -576,6 +691,116 @@ test.describe("the usage line", () => {
       expect(await crowding(part), font).toEqual([]);
       expect.soft(await cutBesideBars(part, 12), font).toEqual([]);
     }
+  });
+
+  test("has the whole name of the account in use, which gives way after all else in its row", async ({
+    page,
+    sessions,
+  }) => {
+    const { resources, part } = await openResources(page, sessions, true);
+    await resizeTo(page, SMALL_PHONE);
+    await expect(part).toContainText("north");
+    const height = (await rectangleOf(part)).height;
+    resources.usage = usageReply(
+      lastInUse(2).map((one) =>
+        one.active ? { ...one, label: "pier-two-long" } : one,
+      ),
+    );
+    await page.clock.runFor(MINUTE);
+    await expect(part).toContainText("pier-two-long");
+
+    for (const font of ["the usual font", "the wide font"]) {
+      if (font === "the wide font") await useWideFont(page);
+      for (const size of [PHONE, SMALL_PHONE, { width: 320, height: 568 }]) {
+        await resizeTo(page, size);
+        const where = `${size.width} px in ${font}`;
+        const column = await labelColumn(part);
+        const figures = JSON.stringify(column);
+        if (font === "the usual font" && size.width >= SMALL_PHONE.width)
+          expect.soft(column.isCut, `${where}: ${figures}`).toBe(false);
+        if (column.isCut && column.wordsWidth <= column.cap) {
+          expect
+            .soft(Math.max(...column.bars), `${where}: ${figures}`)
+            .toBeLessThanOrEqual(12.5);
+          expect.soft(column.isRestShort, `${where}: ${figures}`).toBe(true);
+        }
+        expect
+          .soft(column.starts[0], `${where}: ${figures}`)
+          .toBeCloseTo(column.starts[1]!, 1);
+        expect((await rectangleOf(part)).height, where).toBe(height);
+        expect(await crowding(part), where).toEqual([]);
+      }
+    }
+  });
+
+  test("cuts a name beyond a third of its row, and still says the whole of it", async ({
+    page,
+    sessions,
+  }) => {
+    const label = "pier-two-long-of-the-northern-quay";
+    const { part } = await openResources(page, sessions, true, {
+      usage: usageReply([
+        account(label, { active: true, roseSecondsAgo: 30 }),
+        account("north"),
+      ]),
+    });
+    await resizeTo(page, SMALL_PHONE);
+    await expect(part).toContainText(label);
+
+    const column = await labelColumn(part);
+    expect(column.isCut).toBe(true);
+    expect(column.width).toBeCloseTo(column.cap, 0);
+    await expect(part).toHaveAccessibleName(
+      new RegExp(`^Usage\\. ${label}: active, `),
+    );
+    expect(await crowding(part)).toEqual([]);
+  });
+
+  test("cuts no figure and no age of an old reading on a narrow phone", async ({
+    page,
+    sessions,
+  }) => {
+    const readAnHourAgo = (fields: Partial<UsageAccount> = {}) => {
+      const old = { status: "stale", ageSeconds: 3600, ...fields };
+      return usageReply([
+        account("pier-two-long", {
+          ...old,
+          active: true,
+          roseSecondsAgo: 30,
+        }),
+        account("north", old),
+      ]);
+    };
+    /* Used up, so that each figure is as wide as a figure gets. */
+    const usedUp = {
+      fiveHour: windowOf(100, HOUR),
+      sevenDay: windowOf(100, HOUR),
+    };
+    const { resources, part } = await openResources(page, sessions, true, {
+      usage: readAnHourAgo(usedUp),
+    });
+    await expect(part).toContainText("1 h ago");
+
+    const fits = async (font: string) => {
+      for (const size of [
+        PHONE,
+        SMALL_PHONE,
+        NARROW_PHONE,
+        { width: 320, height: 568 },
+      ]) {
+        await resizeTo(page, size);
+        const where = `${size.width} px in ${font}`;
+        expect(await crowding(part), where).toEqual([]);
+      }
+    };
+    await fits("the usual font");
+
+    /* The wide font is wider than any a phone has, and takes the figures of a part of a window. */
+    resources.usage = readAnHourAgo();
+    await page.clock.runFor(MINUTE);
+    await expect(part).toContainText("38%");
+    await useWideFont(page);
+    await fits("the wide font");
   });
 
   test("stands above the row of the deploys, whose own page has no session's figure", async ({
@@ -1198,10 +1423,6 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
     if (!isMobile) expect(box.top).toBe(64);
   }
   await resizeTo(page, sizes[0]!);
-  /* Readable over the curve and what fills it. */
-  await expect
-    .soft(details.locator(".usage-scale.at-half").first())
-    .not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const memoryHead = details
     .locator(".usage-use-head")
     .getByText("Memory", { exact: true });
@@ -1295,6 +1516,51 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
   await page.locator("#settings-open").click();
   const settings = await rectangleOf(page.locator("#settings"));
   expect(settings.top + settings.height / 2).toBeCloseTo(DESK.height / 2, 0);
+});
+
+test("keeps the labels of a plot's scale whole and beside its curve", async ({
+  page,
+  isMobile,
+}) => {
+  const resources = await open(page, "/", { machine: MEASURING_MACHINE });
+  await page.locator(isMobile ? "#usage-line" : "#usage-strip").click();
+  const details = page.locator("#usage-details");
+  const areas = details.locator(".usage-plot-box");
+  await expect(areas).toHaveCount(2);
+  /* Where the curves stand across the view; the figure of the moment moves them down. */
+  const across = async () =>
+    (await Promise.all((await areas.all()).map(rectangleOf))).map(
+      ({ left, width }) => ({ left, width }),
+    );
+  const unscaled = await across();
+
+  /* The longest labels that a machine of this size has. */
+  resources.machine = machineReply({
+    history: [100, 100],
+    usedGib: 58.9,
+    totalGib: 62.7,
+  });
+  await page.clock.runFor(MINUTE);
+  await expect(details.locator(".usage-scale")).toHaveText([
+    "100%",
+    "50%",
+    "62.7 GiB",
+    /GiB$/,
+  ]);
+  expect(await across()).toEqual(unscaled);
+
+  const sizes = isMobile
+    ? [PHONE, SMALL_PHONE, { width: 320, height: 568 }]
+    : [DESK, NARROWEST];
+  for (const font of ["the usual font", "the wide font"]) {
+    if (font === "the wide font") await useWideFont(page);
+    for (const size of sizes) {
+      await resizeTo(page, size);
+      expect
+        .soft(await scaleFaults(details), `${size.width} px in ${font}`)
+        .toEqual([]);
+    }
+  }
 });
 
 test("says each state of the usage and of the machine in place of its figures", async ({

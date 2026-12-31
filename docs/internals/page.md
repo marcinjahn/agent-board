@@ -160,10 +160,14 @@
   nothing of the machine.
 
   Where the accounts of the strip have less room than they ask for, the word "active" goes first and
-  leaves its dot, then the graphs narrow, then the names, and the bars last. On the usage line, which
-  has one account, the bars narrow before the name. Where the strip has less room than the three
-  arrangements give it, as between the side insets of a phone held sideways, its gaps close first and
-  then its graphs and bars go (container queries of `.usage-strip`). No percentage and no time is cut.
+  leaves its dot, then the graphs narrow, then the bars and the top sessions, and the names last; a
+  name longer than 104 px is cut even where there is room. On the usage line the two labels are a
+  column that both rows share, at most a third of the rows wide, past which a name is cut. There the
+  word "active" goes first, then the bars narrow, then "+N more" becomes "+N", and the name goes
+  last. Where the strip has less room than the three arrangements give it, as between the side insets
+  of a phone held sideways, its gaps close first and then its graphs and bars go (container queries
+  of `.usage-strip`). The line does the same on the narrowest phones, where its chevron goes too
+  (container queries of `.usage-line`). No percentage and no time is cut.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
