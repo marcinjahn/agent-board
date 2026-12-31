@@ -2325,11 +2325,25 @@ function needsHubQueue(now) {
   });
 }
 
+/* The file of the lines as a server without a hub writes it: what became ready has its line, due
+   until there is a hub to type it to. */
 function needsHubLines(now) {
+  const [entry] = needsHubQueue(now).entries;
+  const since = before(now, 12);
   return {
     declared: [],
-    ready: { [deployUrl("lending-library", 39)]: before(now, 12) },
-    records: [],
+    ready: { [entry.url]: since },
+    records: [
+      {
+        entry: entry.id,
+        requested: entry.requestedAt,
+        line: {
+          kind: { ready_to_merge: { since } },
+          at: since,
+          progress: "due",
+        },
+      },
+    ],
   };
 }
 
@@ -4572,7 +4586,7 @@ const DEPLOYS_SCENES = [
   },
   placeOfDeploys("deploys-needs-hub", "deploys-needs-hub"),
   placeOfDeploys("deploys-waited-for", "deploys-told", {
-    steps: [{ reveal: "#deploys-followed" }],
+    centred: "#deploys-followed",
   }),
 ];
 

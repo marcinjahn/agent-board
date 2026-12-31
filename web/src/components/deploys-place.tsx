@@ -375,11 +375,13 @@ function FollowedRow({
           {steps && <DeploySteps line={steps} />}
           {standing && <span class="grouped-line-words">{standing}</span>}
           {notRead && <span class="grouped-line-words">{notRead}</span>}
-          {followed.waiting.map((waiter) => (
-            <span key={waiter.sid + waiter.for} class="row">
-              <Waiter waiter={waiter} />
-            </span>
-          ))}
+          <span class="deploy-followed-waiters">
+            {followed.waiting.map((waiter) => (
+              <span key={waiter.sid + waiter.for} class="row">
+                <Waiter waiter={waiter} />
+              </span>
+            ))}
+          </span>
         </>
       }
     />

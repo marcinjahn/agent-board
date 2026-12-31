@@ -385,7 +385,7 @@ function Lines({ entry }: { entry: DeployEntry }) {
 function Waiting({ entry: { waiting } }: { entry: DeployEntry }) {
   if (!waiting?.length) return null;
   return (
-    <Part title="Who waits">
+    <Part title="Who waits" listClass="deploy-waiters">
       {waiting.map((waiter) => (
         <li key={waiter.sid + waiter.for} class="row">
           <Waiter waiter={waiter} />
@@ -397,15 +397,19 @@ function Waiting({ entry: { waiting } }: { entry: DeployEntry }) {
 
 function Part({
   title,
+  listClass,
   children,
 }: {
   title: string;
+  listClass?: string;
   children: ComponentChildren;
 }) {
   return (
     <section class="deploy-part">
       <h3>{title}</h3>
-      <ul role="list">{children}</ul>
+      <ul role="list" class={listClass}>
+        {children}
+      </ul>
     </section>
   );
 }

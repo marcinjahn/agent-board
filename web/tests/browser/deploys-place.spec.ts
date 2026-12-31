@@ -605,6 +605,15 @@ const placeAtPhone = (isMobile: boolean) =>
 
 const RUN_URL = "https://github.com/harbour/ferry-times/actions/runs/9";
 
+/* The room between buttons one under another, which also stands above a button under a line. */
+const BUTTON_ROOM = 8;
+
+async function expectRoomBetween(above: Locator, button: Locator) {
+  const upper = await rectangleOf(above);
+  const lower = await rectangleOf(button);
+  expect(lower.top - upper.bottom).toBeGreaterThanOrEqual(BUTTON_ROOM - 0.5);
+}
+
 test("the sheet lists the lines about GitHub, and who waits as the way to the session", async ({
   page,
   queue,
@@ -625,7 +634,10 @@ test("the sheet lists the lines about GitHub, and who waits as the way to the se
           url: RUN_URL,
         },
       ],
-      waiting: [{ sid, title, for: "deployed", since: at }],
+      waiting: [
+        { sid, title, for: "deployed", since: at },
+        { sid: "gone", title: "Quay survey", for: "merged", since: at },
+      ],
       can: ["resend"],
     }),
   ];
@@ -646,6 +658,10 @@ test("the sheet lists the lines about GitHub, and who waits as the way to the se
   ).toHaveCount(1);
   await expect(sheet).toContainText("waits for deployed");
   await expectNoSidewaysScrollOf(page, "#deploy-entry");
+  await expectRoomBetween(
+    sheet.getByRole("button", { name: title, exact: true }),
+    sheet.getByRole("button", { name: "Quay survey", exact: true }),
+  );
 
   await sheet.getByRole("button", { name: title, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#${sid}$`));
@@ -715,6 +731,10 @@ test("a followed pull request is listed under the queue, with no press", async (
   await expect(followed).toContainText("waits for deployed");
   await expect(followed.getByRole("button")).toHaveText([title]);
   await expectNoSidewaysScrollOf(page, ...placeAtPhone(isMobile));
+  await expectRoomBetween(
+    followed.getByText("GitHub: Build is running"),
+    followed.getByRole("button", { name: title, exact: true }),
+  );
 
   await followed.getByRole("button", { name: title, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#${sid}$`));

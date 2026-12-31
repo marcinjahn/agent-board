@@ -2619,6 +2619,18 @@
     overflow-wrap: anywhere;
   }
 
+  /* The waiting sessions are buttons one under another, and keep the room of such. */
+  .deploy-part > .deploy-waiters,
+  .deploy-followed-waiters {
+    gap: var(--space-2);
+  }
+
+  .deploy-followed-waiters {
+    display: flex;
+    flex-direction: column;
+    margin-top: var(--space-2);
+  }
+
   /* What is wrong, on the fill of its tone. */
   .note {
     display: flex;
