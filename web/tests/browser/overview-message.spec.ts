@@ -843,17 +843,22 @@ test("a message says what became of it, and one that did not arrive is left to t
     "Open Control",
   ]);
   await expectWholeButtons(line);
-  if (suiteFont() === undefined) {
-    const tops = await line
-      .getByRole("button")
-      .evaluateAll((buttons) =>
-        buttons.map((button) => button.getBoundingClientRect().top),
-      );
-    expect.soft(new Set(tops).size, "the rows of buttons").toBe(1);
+  /* One row where the font lets the four stand beside each other, and a second one else. */
+  const buttons = await line.getByRole("button").evaluateAll((elements) => {
+    const row = elements[0]!.parentElement!;
+    const gap = parseFloat(getComputedStyle(row).columnGap);
+    const boxes = elements.map((element) => element.getBoundingClientRect());
+    const needed = boxes.reduce((sum, box) => sum + box.width + gap, -gap);
+    return {
+      rows: new Set(boxes.map((box) => box.top)).size,
+      fit: needed <= row.getBoundingClientRect().width + 0.5,
+    };
+  });
+  expect.soft(buttons.rows, "the rows of buttons").toBe(buttons.fit ? 1 : 2);
+  if (suiteFont() === undefined)
     expect
       .soft(await linesOfText(line.locator("> .hint")), "the sentence's lines")
       .toBeLessThanOrEqual(2);
-  }
   await press("Open Control");
   await expect(boxIn(page, "control")).toBeVisible();
   expect(delivery.texts).toHaveLength(4);

@@ -31,7 +31,6 @@ import {
   usageReply,
   windowOf,
 } from "./support/resources";
-import { suiteFont } from "./support/suite-font";
 import {
   expect,
   test,
@@ -1654,6 +1653,19 @@ function sightOf(figure: Locator): Promise<"whole" | "none" | "cut"> {
   });
 }
 
+/* Whether what stands before a head's figure on its line leaves room for the widest one. */
+function hasRoomFor(figure: Locator): Promise<boolean> {
+  return figure.evaluate((element) => {
+    const widest = element.firstElementChild!;
+    const needed =
+      widest.getBoundingClientRect().width +
+      parseFloat(getComputedStyle(widest).marginLeft);
+    const line = element.parentElement!.getBoundingClientRect();
+    const words = element.previousElementSibling!.getBoundingClientRect();
+    return line.right - words.right >= needed - 0.5;
+  });
+}
+
 test("shows the head's figure whole or not at all, and no figure moves what stands about it", async ({
   page,
   sessions,
@@ -1736,6 +1748,7 @@ test("shows the head's figure whole or not at all, and no figure moves what stan
         atEachSize(async () => ({
           places: await placesOf(),
           sight: await sightOf(figure),
+          hasRoom: await hasRoomFor(figure),
           said: await scrollOf(state),
         }));
       await load(reading(1, 0.1));
@@ -1757,9 +1770,18 @@ test("shows the head's figure whole or not at all, and no figure moves what stan
         expect.soft(places.resume?.top, where).toBe(bare[index]!.resume?.top);
         expect.soft(said.width, where).toBeLessThanOrEqual(said.visibleWidth);
       }
-      /* A wide font leaves the longest figure no room here. */
-      if (font === "the usual font" && !suiteFont() && name === "working")
-        expect(long[0]!.sight, about).toBe("whole");
+      /* Nothing follows the figure of this state. Which sizes have the room depends on the font. */
+      if (name === "working") {
+        for (const [index, size] of sizes.entries())
+          expect
+            .soft(long[index]!.sight, `${about} at ${size.width} px`)
+            .toBe(long[index]!.hasRoom ? "whole" : "none");
+        /* With room to spare in any font, so that the figure is surely seen once. */
+        await figure.evaluate((element) => {
+          element.parentElement!.style.width = "600px";
+        });
+        expect(await sightOf(figure), about).toBe("whole");
+      }
     }
   }
 });
