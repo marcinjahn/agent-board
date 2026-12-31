@@ -895,26 +895,67 @@
     box-shadow: inset 0 1px 0 var(--line-strong);
   }
 
-  /* Its button, its question and its report are items of the foot of the list. */
+  /* Its buttons, its list, its question and its report are items of the foot of the list. */
   .pause-all:not(.on-rail) {
     display: contents;
   }
 
-  .sessions-foot .pause-all > .btn {
-    flex: 1 1 auto;
+  /* One control of two parts. */
+  .pause-all-buttons {
+    display: flex;
+    gap: 1px;
   }
 
-  .sessions-foot .pause-all > :not(.btn) {
-    order: -1;
-    flex: 1 0 100%;
-    margin-bottom: var(--space-1);
+  .pause-all-buttons > #pause-all-open {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
   }
 
-  /* With less room, a wide font's words would push the settings button to a line of its own. */
-  @container (width < 208px) {
-    .sessions-foot .pause-all-words {
+  /* With the class of every button, as the padding of a small one comes later. */
+  .pause-all-buttons > .btn.pause-target-open {
+    width: var(--control-small);
+    padding: 0;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+
+  :is(.sessions-foot, .list-foot) .pause-all-buttons {
+    min-width: 0;
+  }
+
+  .sessions-foot .pause-all-buttons {
+    flex: 1 1 0;
+  }
+
+  /* The main part takes the room beside the arrow whatever its words are, which are hidden where they
+     do not fit, so that they never push a button to a line of its own. */
+  :is(.sessions-foot, .list-foot) #pause-all-open {
+    container: pause-main / inline-size;
+    flex: 1 1 0;
+    padding: 0;
+  }
+
+  /* The room that the words and a number of three digits take in a wide font. */
+  @container pause-main (width < 142px) {
+    .pause-all-words {
       display: none;
     }
+  }
+
+  /* The name of a session tag and its square need more. */
+  @container pause-main (width < 182px) {
+    .tagged > .pause-all-words {
+      display: none;
+    }
+  }
+
+  :is(.sessions-foot, .list-foot) .pause-all > :not(.pause-all-buttons) {
+    order: -1;
+    flex: 1 0 100%;
+  }
+
+  .sessions-foot .pause-all > :not(.pause-all-buttons) {
+    margin-bottom: var(--space-1);
   }
 
   /* As wide as two digits from the start, so that the button keeps its box when the number comes. */
@@ -930,19 +971,68 @@
     visibility: hidden;
   }
 
-  .list-foot .pause-all > .btn {
-    flex: 1 1 auto;
+  /* Takes what "New session" leaves of the line, and always has room for the square and the number. */
+  .list-foot .pause-all-buttons {
+    flex: 999 1 0;
+  }
+
+  .list-foot #pause-all-open {
+    min-width: 80px;
     min-height: 44px;
   }
 
-  .list-foot .pause-all > :not(.btn) {
-    order: -1;
-    flex: 1 0 100%;
+  .list-foot .pause-all-buttons > .btn.pause-target-open {
+    min-width: 44px;
   }
 
   .pause-all.on-rail {
     display: flex;
     align-items: flex-end;
+  }
+
+  /* The arrow is a small button under the main part. */
+  .on-rail .pause-all-buttons {
+    flex-direction: column;
+  }
+
+  .on-rail #pause-all-open {
+    gap: 2px;
+    border-radius: var(--r-s) var(--r-s) 0 0;
+  }
+
+  .on-rail .pause-all-buttons > .btn.pause-target-open {
+    width: var(--control);
+    min-height: var(--space-6);
+    border-radius: 0 0 var(--r-s) var(--r-s);
+  }
+
+  .pause-targets {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    /* Scrolls in a low window. */
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+
+  .btn.pause-target-choice {
+    justify-content: flex-start;
+    gap: var(--space-2);
+  }
+
+  .pause-target-choice[aria-checked="true"] {
+    background: var(--bg-selected);
+  }
+
+  .pause-target-number {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The number stands before the mark and takes the free room for both. */
+  .pause-target-number + .tag-check {
+    margin-inline-start: 0;
   }
 
   /* Fixed, because the rail cuts off what stands out of it. Without a top or a bottom it keeps the

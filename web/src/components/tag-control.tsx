@@ -1,14 +1,13 @@
-/* The choice of the session tag: one button for none and one for each word. The arrow keys only move
-   the focus, unlike in native radio buttons, since each choice is written to the board. */
+/* The choice of the session tag: one button for none and one for each word. */
 
 import { createRef } from "preact";
-import { useState } from "preact/hooks";
 
 import { setTag } from "../board-changes.ts";
 import { SESSION_TAGS, tagName } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
 import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
+import { useRadioFocus } from "./radio-focus.ts";
 
 export type TagSnapshot = {
   sid: string;
@@ -21,12 +20,6 @@ type Choice = SessionTag | null;
 
 const CHOICES: readonly Choice[] = [null, ...SESSION_TAGS];
 const LABEL_ID = "tag-label";
-const STEPS: Readonly<Record<string, number>> = {
-  ArrowRight: 1,
-  ArrowDown: 1,
-  ArrowLeft: -1,
-  ArrowUp: -1,
-};
 
 const control = createRef<HTMLDivElement>();
 
@@ -63,31 +56,15 @@ export function TagControl({ tag }: { tag: TagSnapshot | null }) {
 }
 
 function Choices({ sid, chosen }: Omit<TagSnapshot, "failed">) {
-  /* Undefined while the focus is elsewhere: the one tab stop is then the chosen button. */
-  const [focused, setFocused] = useState<Choice | undefined>(undefined);
-  const stop = focused === undefined ? chosen : focused;
+  const { group, radio } = useRadioFocus<Choice>(chosen);
   return (
-    <div
-      class="tag-choices"
-      role="radiogroup"
-      aria-labelledby={LABEL_ID}
-      onKeyDown={moveFocus}
-      onFocusOut={({ currentTarget, relatedTarget }) => {
-        if (!(
-          relatedTarget instanceof Node && currentTarget.contains(relatedTarget)
-        ))
-          setFocused(undefined);
-      }}
-    >
+    <div class="tag-choices" aria-labelledby={LABEL_ID} {...group}>
       {CHOICES.map((choice) => (
         <button
           key={choice ?? "none"}
           type="button"
           class="btn tag-choice"
-          role="radio"
-          aria-checked={choice === chosen ? "true" : "false"}
-          tabIndex={choice === stop ? 0 : -1}
-          onFocus={() => setFocused(choice)}
+          {...radio(choice)}
           onClick={({ currentTarget }) => {
             /* A tap on iOS gives a button no focus. */
             currentTarget.focus({ preventScroll: true });
@@ -104,16 +81,4 @@ function Choices({ sid, chosen }: Omit<TagSnapshot, "failed">) {
       ))}
     </div>
   );
-}
-
-function moveFocus(event: KeyboardEvent): void {
-  const step = STEPS[event.key];
-  if (!step || event.ctrlKey || event.metaKey || event.altKey) return;
-  const buttons = [
-    ...(control.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []),
-  ];
-  const at = buttons.findIndex((button) => button === document.activeElement);
-  if (at < 0) return;
-  event.preventDefault();
-  buttons[(at + step + buttons.length) % buttons.length]?.focus();
 }

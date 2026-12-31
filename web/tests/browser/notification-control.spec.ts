@@ -521,7 +521,11 @@ test("at the desk the button of a warning comes by Tab before Pause all and the 
 
   await warnings(page).getByRole("button", { name: "Open Settings" }).focus();
 
-  for (const next of ["#pause-all-open", "#settings-open"]) {
+  for (const next of [
+    "#pause-all-open",
+    "#pause-target-open",
+    "#settings-open",
+  ]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(next)).toBeFocused();
   }

@@ -5,6 +5,8 @@ import type {
   PausedSession,
   SessionControls,
 } from "../payloads.ts";
+import type { PauseTarget } from "./pause-target.ts";
+import { tagName, taggedWords } from "./session-tag.ts";
 
 const DID_NOT_WORK = "That did not work. Try again.";
 const CANNOT_BE_RESUMED = "It cannot be resumed from the board.";
@@ -89,14 +91,37 @@ export function silenceNotSaved(): string {
   return NOT_SAVED;
 }
 
-export function pauseAllName(atWork: number): string {
-  return `Pause all (${atWork})`;
+export const CHOOSE_PAUSE_TARGET = "Choose what to pause";
+
+export function pauseTargetName(target: PauseTarget): string {
+  return target === null ? "All sessions" : tagName(target);
 }
 
-export function pauseAllQuestion(atWork: number): string {
+/* The words of the button without its number. */
+export function pauseAllWords(target: PauseTarget): string {
+  return `Pause ${target === null ? "all" : tagName(target)}`;
+}
+
+/* Without a number while it is not known. */
+export function pauseAllName(
+  atWork: number | null,
+  target: PauseTarget,
+): string {
+  const words = pauseAllWords(target);
+  return atWork === null ? words : `${words} (${atWork})`;
+}
+
+export function noneAtWork(target: PauseTarget): string {
+  return target === null
+    ? "No session is working"
+    : `No session ${taggedWords(target)} is working`;
+}
+
+export function pauseAllQuestion(atWork: number, target: PauseTarget): string {
+  const tagged = target === null ? "" : " " + taggedWords(target);
   return atWork === 1
-    ? "Pause 1 working session?"
-    : `Pause ${atWork} working sessions?`;
+    ? `Pause 1 working session${tagged}?`
+    : `Pause ${atWork} working sessions${tagged}?`;
 }
 
 export function pauseAllRefused(): string {
@@ -134,17 +159,22 @@ function counted(number: number, one: string, many: string): string[] {
   return number > 0 ? [`${number} ${number === 1 ? one : many}.`] : [];
 }
 
-/* The report of Pause all, a sentence each. */
-export function pauseAllReport(reply: PauseAllReply): string[] {
+/* The report of Pause all, a sentence each, for the target that was pressed. */
+export function pauseAllReport(
+  reply: PauseAllReply,
+  target: PauseTarget,
+): string[] {
   const { asked, held, notReached, leftAlone } = reply;
   if (!asked.length && !held.length && !notReached.length)
-    return ["No session is working."];
+    return [noneAtWork(target) + "."];
+  const heading = target === null ? [] : [`Sessions ${taggedWords(target)}:`];
   const ofKind = (kind: string) =>
     notReached.filter((session) => session.kind === kind);
   const ofOtherKinds = notReached.filter(
     ({ kind }) => kind !== "not_answering" && kind !== "not_saved",
   );
   return [
+    ...heading,
     ...counted(asked.length, "asked to pause", "asked to pause"),
     ...named(held, "waits for a question", "wait for a question"),
     ...named(ofKind("not_answering"), "did not answer", "did not answer"),

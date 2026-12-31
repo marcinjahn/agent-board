@@ -4,10 +4,13 @@ import { test } from "vitest";
 import type { PauseAllReply, SessionControls } from "../../src/payloads.ts";
 import {
   backgroundWords,
+  noneAtWork,
   pauseAllName,
   pauseAllQuestion,
   pauseAllRefused,
   pauseAllReport,
+  pauseAllWords,
+  pauseTargetName,
   pressRefused,
   resumedStartRefused,
   silenceNotSaved,
@@ -131,9 +134,28 @@ test("a silence or a Pause all that failed can be tried again", () => {
 });
 
 test("Pause all names and asks for the number of sessions at work", () => {
-  assert.strictEqual(pauseAllName(4), "Pause all (4)");
-  assert.strictEqual(pauseAllQuestion(1), "Pause 1 working session?");
-  assert.strictEqual(pauseAllQuestion(4), "Pause 4 working sessions?");
+  assert.strictEqual(pauseAllName(4, null), "Pause all (4)");
+  assert.strictEqual(pauseAllName(null, null), "Pause all");
+  assert.strictEqual(pauseAllQuestion(1, null), "Pause 1 working session?");
+  assert.strictEqual(pauseAllQuestion(4, null), "Pause 4 working sessions?");
+  assert.strictEqual(pauseTargetName(null), "All sessions");
+  assert.strictEqual(noneAtWork(null), "No session is working");
+});
+
+test("with a session tag as the target the names and the question say the tag", () => {
+  assert.strictEqual(pauseTargetName("teal"), "Teal");
+  assert.strictEqual(pauseAllWords("teal"), "Pause Teal");
+  assert.strictEqual(pauseAllName(2, "teal"), "Pause Teal (2)");
+  assert.strictEqual(pauseAllName(null, "teal"), "Pause Teal");
+  assert.strictEqual(noneAtWork("teal"), "No session tagged teal is working");
+  assert.strictEqual(
+    pauseAllQuestion(1, "teal"),
+    "Pause 1 working session tagged teal?",
+  );
+  assert.strictEqual(
+    pauseAllQuestion(2, "teal"),
+    "Pause 2 working sessions tagged teal?",
+  );
 });
 
 test("background tasks are counted", () => {
@@ -158,16 +180,24 @@ const NOBODY: PauseAllReply = {
 
 test("the report of Pause all says one of each in its order", () => {
   assert.deepStrictEqual(
-    pauseAllReport({
-      asked: sessions("Shop"),
-      held: sessions("Harbor"),
-      notReached: [
-        ...notReached("something_newer", "Library"),
-        ...notReached("not_saved", "Orchard"),
-        ...notReached("not_answering", "Bakery"),
-      ],
-      leftAlone: { idle: 1, alreadyPaused: 5, cannotBePaused: 1, starting: 6 },
-    }),
+    pauseAllReport(
+      {
+        asked: sessions("Shop"),
+        held: sessions("Harbor"),
+        notReached: [
+          ...notReached("something_newer", "Library"),
+          ...notReached("not_saved", "Orchard"),
+          ...notReached("not_answering", "Bakery"),
+        ],
+        leftAlone: {
+          idle: 1,
+          alreadyPaused: 5,
+          cannotBePaused: 1,
+          starting: 6,
+        },
+      },
+      null,
+    ),
     [
       "1 asked to pause.",
       "1 waits for a question: Harbor.",
@@ -182,16 +212,24 @@ test("the report of Pause all says one of each in its order", () => {
 
 test("the report of Pause all counts several and names at most three", () => {
   assert.deepStrictEqual(
-    pauseAllReport({
-      asked: sessions("A", "B", "C", "D"),
-      held: sessions("Harbor", null),
-      notReached: [
-        ...notReached("not_answering", "A", "B", "C"),
-        ...notReached("not_saved", "A", "B", "C", "D", "E"),
-        ...notReached("something_newer", "A", "B"),
-      ],
-      leftAlone: { idle: 3, alreadyPaused: 0, cannotBePaused: 2, starting: 0 },
-    }),
+    pauseAllReport(
+      {
+        asked: sessions("A", "B", "C", "D"),
+        held: sessions("Harbor", null),
+        notReached: [
+          ...notReached("not_answering", "A", "B", "C"),
+          ...notReached("not_saved", "A", "B", "C", "D", "E"),
+          ...notReached("something_newer", "A", "B"),
+        ],
+        leftAlone: {
+          idle: 3,
+          alreadyPaused: 0,
+          cannotBePaused: 2,
+          starting: 0,
+        },
+      },
+      null,
+    ),
     [
       "4 asked to pause.",
       "2 wait for a question: Harbor, Untitled session.",
@@ -205,15 +243,41 @@ test("the report of Pause all counts several and names at most three", () => {
 });
 
 test("with nobody asked, held or unreached no session is working", () => {
+  const leftAlone = {
+    idle: 3,
+    alreadyPaused: 1,
+    cannotBePaused: 2,
+    starting: 1,
+  };
+  assert.deepStrictEqual(pauseAllReport({ ...NOBODY, leftAlone }, null), [
+    "No session is working.",
+  ]);
   assert.deepStrictEqual(
-    pauseAllReport({
-      ...NOBODY,
-      leftAlone: { idle: 3, alreadyPaused: 1, cannotBePaused: 2, starting: 1 },
-    }),
-    ["No session is working."],
-  );
-  assert.deepStrictEqual(
-    pauseAllReport({ ...NOBODY, held: sessions("Harbor") }),
+    pauseAllReport({ ...NOBODY, held: sessions("Harbor") }, null),
     ["1 waits for a question: Harbor."],
   );
+});
+
+test("the report of a pause by session tag begins with the tag, or says that none is working", () => {
+  const leftAlone = {
+    idle: 1,
+    alreadyPaused: 1,
+    cannotBePaused: 2,
+    starting: 0,
+  };
+  assert.deepStrictEqual(
+    pauseAllReport(
+      { ...NOBODY, asked: sessions("Shop"), leftAlone },
+      "teal",
+    ),
+    [
+      "Sessions tagged teal:",
+      "1 asked to pause.",
+      "2 cannot be paused from the board.",
+      "1 idle session was left alone.",
+    ],
+  );
+  assert.deepStrictEqual(pauseAllReport({ ...NOBODY, leftAlone }, "teal"), [
+    "No session tagged teal is working.",
+  ]);
 });

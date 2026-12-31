@@ -423,7 +423,7 @@ test("Pause all would ask the live sessions at work that can be paused, silenced
     session(at("working"), "not pausable"),
     session(at("working"), "unknown"),
   );
-  assert.deepStrictEqual(page.sessionsAtWork(), []);
+  assert.deepStrictEqual(page.sessionsAtWork(null), []);
   const pausable = [
     "working",
     "blocked",
@@ -439,15 +439,15 @@ test("Pause all would ask the live sessions at work that can be paused, silenced
     "not pausable": { pausable: false, why: "not_launched" },
   };
   assert.deepStrictEqual(
-    page.sessionsAtWork().map(({ id }) => id),
+    page.sessionsAtWork(null).map(({ id }) => id),
     ["working", "blocked", "silenced"],
   );
 });
 
 test("Pause all is sent once at a time and leaves its report", async () => {
   const page = await loaded(session());
-  void page.pauseAll(true);
-  void page.pauseAll(false);
+  void page.pauseAll(true, null);
+  void page.pauseAll(false, null);
   assert.deepStrictEqual(page.posts(), [["api/pauses", { force: true }]]);
   assert.strictEqual(page.store.pausingAll.value, true);
   await page.last().answer({
@@ -462,12 +462,59 @@ test("Pause all is sent once at a time and leaves its report", async () => {
     "1 asked to pause.",
   ]);
 
-  void page.pauseAll(false);
+  void page.pauseAll(false, null);
   assert.strictEqual(page.store.pauseAllReport.value, null);
   await page.requests.findLast(({ body }) => body !== null)?.fail();
   await page.last().answer({ sessions: [session()] });
   assert.deepStrictEqual(page.store.pauseAllReport.value, [
     "That did not work. Try again.",
+  ]);
+});
+
+test("of a session tag only the sessions that show it are counted", async () => {
+  const at = (tag?: string) => ({
+    tag,
+    derivedState: { state: "working", since: ASKED },
+  });
+  const page = await loaded(
+    session(at("teal"), "teal"),
+    session(at("pink"), "pink"),
+    session(at("crimson"), "unknown word"),
+    session(at(), "untagged"),
+    session(at("teal"), "retagged"),
+    session({ ...at("teal"), pause: PAUSED }, "paused"),
+  );
+  const ids = ["teal", "pink", "unknown word", "untagged", "retagged", "paused"];
+  page.store.controls.value = Object.fromEntries(
+    ids.map((id) => [id, { pausable: true }]),
+  );
+  /* A tag that the user just set counts before a board has it. */
+  page.rows.pendingTags.value = { retagged: { tag: "pink" } };
+
+  const counted = (tag: "teal" | "pink" | "lime" | null) =>
+    page.sessionsAtWork(tag).map(({ id }) => id);
+  assert.deepStrictEqual(counted("teal"), ["teal"]);
+  assert.deepStrictEqual(counted("pink"), ["pink", "retagged"]);
+  assert.deepStrictEqual(counted("lime"), []);
+  assert.strictEqual(counted(null).length, 5);
+});
+
+test("a pause by session tag sends the tag and leaves the report of it", async () => {
+  const page = await loaded(session());
+  void page.pauseAll(false, "teal");
+  assert.deepStrictEqual(page.posts(), [
+    ["api/pauses", { force: false, tag: "teal" }],
+  ]);
+  await page.last().answer({
+    asked: [],
+    held: [],
+    notReached: [],
+    leftAlone: { idle: 0, alreadyPaused: 0, cannotBePaused: 0, starting: 0 },
+  });
+  await page.last().answer({ sessions: [session()] });
+  page.store.pauseTarget.value = "pink";
+  assert.deepStrictEqual(page.store.pauseAllReport.value, [
+    "No session tagged teal is working.",
   ]);
 });
 
@@ -485,7 +532,7 @@ test.each([
     await page.resumeSession(SID);
     await page.startAgain(SID);
     page.setSilenced(SID, true);
-    await page.pauseAll(false);
+    await page.pauseAll(false, null);
     page.openResumeSheet(SID);
 
     assert.deepStrictEqual(page.requests, []);

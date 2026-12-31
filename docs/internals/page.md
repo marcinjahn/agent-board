@@ -42,7 +42,7 @@
   | `opened.ts`           | the row that is open by itself                                                  |
   | `rows.ts`             | what the user has begun, changed or copied in the rows, and what is asked again |
   | `selection.ts`        | the selected session and what of it is shown                                    |
-  | `session-controls.ts` | what can be done with each session, presses, Pause all and the sheet to resume  |
+  | `session-controls.ts` | what can be done with sessions, presses, Pause all, its target and resuming    |
   | `start-form.ts`       | the form that starts a session, and the starts this page made                   |
   | `step-work.ts`        | what the server has told of the work on the step whose sheet is open            |
   | `tap.ts`              | a tap on a notification: awaited, where it lands and the row it points at       |
@@ -76,8 +76,10 @@
   `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by side also the button that closes
   the column, and last the sessions foot, `#sessions-foot`, with Pause all and the settings button,
   `settings-button.tsx`; in place of all these when closed the sessions rail, `sessions-rail.tsx`,
-  with the warnings folded at the head of `#main-scroll`), Pause all with its question and report
-  (`pause-all.tsx`, in the sessions foot, the rail or the foot of a phone's list), the sheet to
+  with the warnings folded at the head of `#main-scroll`), Pause all with the arrow that chooses what
+  it pauses, its question and report (`pause-all.tsx`, in the sessions foot, the rail or the foot of
+  a phone's list, with the list of targets in `pause-target.tsx`, whose arrow keys are those of the
+  tags, from `radio-focus.ts`), the sheet to
   resume a session (`resume-sheet.tsx`, with the choices and failures of `start-controls.tsx`, which
   the start form draws too), the
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
@@ -253,7 +255,9 @@
   resume or Pause all, and asks again after a minute.
 - `web/src/session-pausing.ts` carries out what the user presses (pause, resume, resumed start,
   silence and Pause all) and writes what came of it to `stores/session-controls.ts`.
-  `web/src/pause-all.ts` reads what Pause all shows, and `web/src/session-standing.ts` what the
+  `web/src/pause-all.ts` reads what Pause all shows and takes the choice of its target, all sessions
+  or one session tag (`rules/pause-target.ts`), which the browser remembers under
+  `agent-board.pause-target`, and `web/src/session-standing.ts` what the
   header and the phone's bar say and offer for a session's pause, resumed start or silence.
 - `web/src/page-history.ts` alone changes the browser's history or moves in it, as
   `rules/page-history.ts` decides. Each entry holds its position in `history.state`, which tells
@@ -276,7 +280,7 @@
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
   on phone" panel, the settings, the view of usage, the shortcuts, the opened row or deploy, then the
   start form; the sheet to resume and the form for a deploy come right after the menu, and the
-  question of Pause all takes Escape itself. While the menu, the sheet to resume, the form for a
+  question and the list of targets of Pause all take Escape themselves. While the menu, the sheet to resume, the form for a
   deploy, the settings, the view of usage, the shortcuts, a row or a deploy is open no other key is
   taken. `n` starts a session or moves the focus into an open form, `?` opens the shortcuts (not on a
   phone), and `1`, `2` and `3` go to the places Inbox, Initiative and Control, where the session
@@ -473,9 +477,10 @@
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
   236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
   in whole px under `agent-board.sessions`. Two container rules hold in any font: with a mouse the
-  head is one line from 268 px on, and below 232 px Pause all in the sessions foot shows its icon
-  and its number alone, still filling the room beside the settings button. The foot has one height
-  with and without Pause all, so nothing moves when the session controls are read. The column scrolls as a whole in a low window, and a question or a
+  head is one line from 268 px on. Pause all in the sessions foot and in the foot of a phone's list
+  drops its words, and keeps its icon, the square of a session tag and its number, where its main
+  part is narrower than 142 px, or 182 px with a session tag as the target. The foot has one height
+  with and without Pause all and with either target, so nothing moves when the session controls are read. The column scrolls as a whole in a low window, and a question or a
   report that opens in the foot is brought into sight by scrolling it (`showInColumn()` of
   `components/page.tsx`): to the foot's end where it and the two buttons below it fit in the column
   together, and else just far enough for the question or the report, to its beginning where it is

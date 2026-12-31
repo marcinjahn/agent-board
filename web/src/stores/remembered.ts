@@ -18,6 +18,7 @@ export const RELOADED_FOR_KEY = "agent-board.reloaded-for";
 const VIEWS_KEY = "agent-board.views";
 export const TERMINAL_KEY = "agent-board.terminal";
 export const SESSIONS_PANE_KEY = "agent-board.sessions-pane";
+export const PAUSE_TARGET_KEY = "agent-board.pause-target";
 
 /* The user closed the Control view of the side-by-side layout. */
 export const terminalClosed = signal(false);

@@ -1,5 +1,6 @@
-/* The button that pauses all sessions at work, with the question it asks first and the report of what
-   became of it. It stands in one place at a time, which the parts around it choose. */
+/* The button that pauses the sessions at work, in two parts: the main one pauses the pause target and
+   the arrow chooses it. With them the list to choose from, the question it asks first and the report
+   of what became of it. It stands in one place at a time, which the parts around it choose. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -7,20 +8,39 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { hostReached } from "../host-reached.ts";
 import {
   askToPauseAll,
+  choosePauseTarget,
+  closePauseTargets,
   confirmedPauseAll,
   dismissPauseAllReport,
+  openPauseTargets,
   takeBackPauseAll,
 } from "../pause-all.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
-import { pauseAllName, pauseAllQuestion } from "../rules/pausing-words.ts";
+import type { PauseTarget } from "../rules/pause-target.ts";
+import {
+  CHOOSE_PAUSE_TARGET,
+  noneAtWork,
+  pauseAllName,
+  pauseAllQuestion,
+  pauseAllWords,
+} from "../rules/pausing-words.ts";
 import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
+import { focusPauseTargetList, PauseTargetList } from "./pause-target.tsx";
 
 const whole = createRef<HTMLDivElement>();
+const buttons = createRef<HTMLDivElement>();
 const button = createRef<HTMLButtonElement>();
+const arrow = createRef<HTMLButtonElement>();
 const question = createRef<HTMLDivElement>();
 
 const focusButton = () => button.current?.focus({ preventScroll: true });
+const focusArrow = () => arrow.current?.focus({ preventScroll: true });
+
+function closeToArrow(): void {
+  closePauseTargets();
+  focusArrow();
+}
 
 /* The foot of a narrow sessions list hides the words by its style, so the name never depends on it. */
 export function PauseAll({
@@ -29,18 +49,32 @@ export function PauseAll({
   onSaid,
 }: {
   pauseAll: PauseAllSnapshot;
-  /** For the rail, where the question and the report have no room but in a panel beside it. */
+  /** For the rail, where the list, the question and the report have no room but in a panel beside
+      it. */
   iconOnly?: boolean;
-  /** Gets the question or the report once it is on the page. */
+  /** Gets the list, the question or the report once it is on the page. */
   onSaid?: (part: HTMLElement) => void;
 }) {
-  const { atWork, pausing, asking, report } = pauseAll;
-  const name = atWork === null ? "Pause all" : pauseAllName(atWork);
+  const { target, atWork, pausing, asking, report, targets } = pauseAll;
+  const name = pauseAllName(atWork, target);
   const usable = !!atWork && !pausing && hostReached();
   const said = (
     <>
+      {targets && (
+        <PauseTargetList
+          entries={targets}
+          chosen={target}
+          opener={buttons}
+          onChoose={(chosen: PauseTarget) => {
+            choosePauseTarget(chosen);
+            focusArrow();
+          }}
+          onLeft={() => void focusArrow()}
+          onSaid={onSaid}
+        />
+      )}
       {asking && atWork !== null && (
-        <Question atWork={atWork} onSaid={onSaid} />
+        <Question atWork={atWork} target={target} onSaid={onSaid} />
       )}
       {report && <Report sentences={report} onSaid={onSaid} />}
     </>
@@ -50,42 +84,68 @@ export function PauseAll({
       ref={whole}
       class={"pause-all" + (iconOnly ? " on-rail" : "")}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !asking) return;
+        if (event.key !== "Escape" || !(asking || targets)) return;
         event.preventDefault();
-        takeBackPauseAll();
+        if (targets) closeToArrow();
+        else takeBackPauseAll();
       }}
     >
-      <button
-        ref={button}
-        type="button"
-        class={iconOnly ? "btn quiet icon-only" : "btn small"}
-        id="pause-all-open"
-        aria-label={name}
-        title={atWork === 0 ? "No session is working" : name}
-        /* Not `disabled`, which would lose the focus that comes back to it. */
-        aria-disabled={usable ? undefined : "true"}
-        aria-expanded={asking ? "true" : "false"}
-        onClick={() => {
-          if (!usable) return;
-          if (asking) return takeBackPauseAll();
-          askToPauseAll();
-          /* After the drawing, which puts the focus back where it was. */
-          question.current?.focus({ preventScroll: true });
-        }}
-        {...hostHeld()}
-      >
-        <Icon name="pause" />
-        {!iconOnly && (
-          <>
-            <span class="pause-all-words">Pause all</span>{" "}
-            <span class="pause-all-number">
-              {atWork === null ? "" : `(${atWork})`}
-            </span>
-          </>
-        )}
-      </button>
+      <div ref={buttons} class="pause-all-buttons">
+        <button
+          ref={button}
+          type="button"
+          class={
+            (iconOnly ? "btn quiet icon-only" : "btn small") +
+            (target ? " tagged" : "")
+          }
+          id="pause-all-open"
+          aria-label={name}
+          title={atWork === 0 ? noneAtWork(target) : name}
+          /* Not `disabled`, which would lose the focus that comes back to it. */
+          aria-disabled={usable ? undefined : "true"}
+          aria-expanded={asking ? "true" : "false"}
+          onClick={() => {
+            closePauseTargets();
+            if (!usable) return;
+            if (asking) return takeBackPauseAll();
+            askToPauseAll();
+            /* After the drawing, which puts the focus back where it was. */
+            question.current?.focus({ preventScroll: true });
+          }}
+          {...hostHeld()}
+        >
+          <Icon name="pause" />
+          {target && <span class={"tag-square tag-" + target} />}
+          {!iconOnly && (
+            <>
+              <span class="pause-all-words">{pauseAllWords(target)}</span>{" "}
+              <span class="pause-all-number">
+                {atWork === null ? "" : `(${atWork})`}
+              </span>
+            </>
+          )}
+        </button>
+        <button
+          ref={arrow}
+          type="button"
+          class={"btn pause-target-open " + (iconOnly ? "quiet" : "small")}
+          id="pause-target-open"
+          aria-label={CHOOSE_PAUSE_TARGET}
+          title={CHOOSE_PAUSE_TARGET}
+          aria-expanded={targets ? "true" : "false"}
+          onClick={() => {
+            if (targets) return closeToArrow();
+            openPauseTargets();
+            focusPauseTargetList();
+          }}
+        >
+          <Icon name="chevron-down" />
+        </button>
+      </div>
       {iconOnly
-        ? (asking || report) && <div class="pause-all-panel">{said}</div>
+        ? (targets || asking || report) && (
+            <div class="pause-all-panel">{said}</div>
+          )
         : said}
     </div>
   );
@@ -94,9 +154,11 @@ export function PauseAll({
 /* Takes the focus itself and not on its first button, which a key held down would press. */
 function Question({
   atWork,
+  target,
   onSaid,
 }: {
   atWork: number;
+  target: PauseTarget;
   onSaid?: (part: HTMLElement) => void;
 }) {
   useLayoutEffect(() => {
@@ -115,7 +177,7 @@ function Question({
       aria-labelledby="pause-all-asks"
       aria-describedby="pause-all-force-hint"
     >
-      <p id="pause-all-asks">{pauseAllQuestion(atWork)}</p>
+      <p id="pause-all-asks">{pauseAllQuestion(atWork, target)}</p>
       <div class="pause-all-answers">
         <button
           type="button"

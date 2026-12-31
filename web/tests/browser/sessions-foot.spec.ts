@@ -9,6 +9,7 @@ import { answerAddresses } from "./settings";
 import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
+import { giveTag } from "./tagged-sessions";
 
 const working = { state: "working", minutes: 1 } as const;
 
@@ -23,6 +24,7 @@ const list = (page: Page) => page.locator("#tabs");
 const foot = (page: Page) => page.locator("#sessions-foot");
 const pauseAll = (page: Page) => foot(page).locator("#pause-all-open");
 const settings = (page: Page) => foot(page).locator("#settings-open");
+const arrow = (page: Page) => foot(page).locator("#pause-target-open");
 const warnings = (page: Page) => column(page).locator("#board-warnings");
 
 /** Opens a session beside a sessions list of `width` px. */
@@ -46,22 +48,32 @@ async function openListOf(
     .toBe(width);
 }
 
+/** Has the browser remember `tag` as what Pause all pauses. */
+async function rememberTarget(page: Page, tag: string): Promise<void> {
+  await page.addInitScript((word) => {
+    /* An empty page has no storage. */
+    if (location.protocol === "about:") return;
+    localStorage.setItem("agent-board.pause-target", word);
+  }, tag);
+}
+
 /** Expects what Pause all shows to stand whole on its button and on the settings button. */
 async function expectNothingCutOff(page: Page): Promise<void> {
-  for (const button of [pauseAll(page), settings(page)])
+  for (const button of [pauseAll(page), arrow(page), settings(page)])
     expect(
       (await inkOf(button, button)).cutOff,
       "what is cut off a button",
     ).toBeLessThanOrEqual(0.5);
 }
 
-/** Expects the foot to end the column, with its buttons on one line of one height, Pause all taking
-    the room beside the settings button. */
+/** Expects the foot to end the column, with its buttons on one line of one height, Pause all and its
+    arrow taking the room beside the settings button. */
 async function expectFootTidy(page: Page): Promise<void> {
   const around = await rectangleOf(foot(page));
   const pause = await rectangleOf(pauseAll(page));
+  const choose = await rectangleOf(arrow(page));
   const gear = await rectangleOf(settings(page));
-  const message = JSON.stringify({ around, pause, gear });
+  const message = JSON.stringify({ around, pause, choose, gear });
   expect(around.bottom, message).toBeCloseTo(
     (await rectangleOf(column(page))).bottom,
     0,
@@ -70,7 +82,10 @@ async function expectFootTidy(page: Page): Promise<void> {
   expect(pause.height, message).toBeCloseTo(gear.height, 1);
   expect(gear.width, message).toBeCloseTo(gear.height, 1);
   expect(pause.left - around.left, message).toBeCloseTo(16, 0);
-  expect(gear.left - pause.right, message).toBeCloseTo(8, 0);
+  expect(choose.top, message).toBeCloseTo(gear.top, 1);
+  expect(choose.height, message).toBeCloseTo(gear.height, 1);
+  expect(choose.left - pause.right, message).toBeCloseTo(1, 0);
+  expect(gear.left - choose.right, message).toBeCloseTo(8, 0);
   expect(around.right - gear.right, message).toBeCloseTo(8, 0);
   expect(gear.top - around.top, message).toBeGreaterThanOrEqual(7.5);
   expect(around.bottom - gear.bottom, message).toBeGreaterThanOrEqual(7.5);
@@ -109,9 +124,10 @@ test.describe("on the desk", () => {
       );
     });
 
-  for (const { controls, answer } of [
-    { controls: "come late", answer: { pausable: true } },
-    { controls: "are not there", answer: null },
+  for (const { controls, answer, tag } of [
+    { controls: "come late", answer: { pausable: true }, tag: null },
+    { controls: "are not there", answer: null, tag: null },
+    { controls: "come late to a tag", answer: { pausable: true }, tag: "teal" },
   ])
     test(`no part of the sessions moves when the session controls ${controls}`, async ({
       page,
@@ -126,11 +142,13 @@ test.describe("on the desk", () => {
         await released;
         await route.fallback();
       });
+      if (tag) await rememberTarget(page, tag);
+      const words = tag ? "Pause Teal" : "Pause all";
       await page.goto(`/#${sid}`);
       const row = list(page).locator(".tab").first();
       await expect(row).toBeVisible();
       await expect(settings(page)).toBeVisible();
-      await expect(pauseAll(page)).toHaveAccessibleName("Pause all");
+      await expect(pauseAll(page)).toHaveAccessibleName(words);
       await expect(pauseAll(page)).toHaveAttribute("aria-disabled", "true");
       const boxes = () =>
         Promise.all(
@@ -145,7 +163,9 @@ test.describe("on the desk", () => {
       await (await answered).finished();
 
       if (answer)
-        await expect(pauseAll(page)).toHaveAccessibleName("Pause all (1)");
+        await expect(pauseAll(page)).toHaveAccessibleName(
+          `${words} (${tag ? 0 : 1})`,
+        );
       else await expect(pauseAll(page)).toHaveCount(0);
       expect(await boxes()).toEqual(before);
     });
@@ -278,24 +298,35 @@ test.describe("on the desk", () => {
       test.use({ viewport: TABLET, hasTouch });
 
       for (const { width, words } of [
-        { width: 184, words: false },
-        { width: 236, words: true },
-        { width: 360, words: true },
+        { width: 184, words: false, tag: null },
+        { width: 236, words: !hasTouch, tag: null },
+        { width: 360, words: true, tag: null },
+        { width: 184, words: false, tag: "teal" as const },
+        { width: 236, words: false, tag: "teal" as const },
+        { width: 360, words: true, tag: "teal" as const },
       ])
-        test(`in a list of ${width} px Pause all is its bars and its number, ${words ? "with" : "without"} its words`, async ({
+        test(`in a list of ${width} px Pause ${tag ?? "all"} is its bars and its number, ${words ? "with" : "without"} its words`, async ({
           page,
+          board,
           sessions,
         }) => {
           const { sid } = await sessions.add({ turn: working });
           await answerControls(page, sid, { pausable: true });
+          if (tag) {
+            await giveTag(board, sid, tag);
+            await rememberTarget(page, tag);
+          }
+          const name = tag ? "Pause Teal (1)" : "Pause all (1)";
           await openListOf(page, sid, width);
 
           for (const font of ["the page's own font", "a wide font"]) {
             if (font === "a wide font") await useWideFont(page);
             await test.step(`in ${font}`, async () => {
-              await expect(pauseAll(page)).toHaveAccessibleName(
-                "Pause all (1)",
-              );
+              await expect(pauseAll(page)).toHaveAccessibleName(name);
+              if (tag)
+                await expect(
+                  pauseAll(page).locator(".tag-square"),
+                ).toBeVisible();
               await expect(pauseAll(page).getByText("(1)")).toBeVisible();
               await expect(
                 pauseAll(page).locator(".pause-all-words"),
@@ -358,7 +389,7 @@ test.describe("on the desk", () => {
   test.describe("with a finger", () => {
     test.use({ viewport: TABLET, hasTouch: true });
 
-    test("Pause all has its words from a list of 232 px on, also in a wide font with a number of three digits", async ({
+    test("Pause all has its words from a list of 265 px on, also in a wide font with a number of three digits", async ({
       page,
       sessions,
     }) => {
@@ -376,8 +407,8 @@ test.describe("on the desk", () => {
       );
 
       for (const { width, words } of [
-        { width: 232, words: true },
-        { width: 231, words: false },
+        { width: 265, words: true },
+        { width: 264, words: false },
       ])
         await test.step(`in a list of ${width} px`, async () => {
           await openListOf(page, added[0].sid, width);
@@ -394,15 +425,16 @@ test.describe("on the desk", () => {
 });
 
 testOnKeptSession(
-  "on a phone the list has no foot but its own, with the buttons that start a session and pause all",
+  "on a phone the list has no foot but its own, with the buttons that start a session and pause sessions",
   async ({ page, isMobile, keptSession: { sid } }) => {
     test.skip(!isMobile, "the desk's list has the sessions foot");
     await page.goto(`/#${sid}`);
     await backToList(page);
     const buttons = page.locator("#list-foot").getByRole("button");
-    await expect(buttons).toHaveCount(2);
+    await expect(buttons).toHaveCount(3);
     await expect(buttons.first()).toHaveAttribute("id", "start-open");
-    await expect(buttons.last()).toHaveAttribute("id", "pause-all-open");
+    await expect(buttons.nth(1)).toHaveAttribute("id", "pause-all-open");
+    await expect(buttons.last()).toHaveAttribute("id", "pause-target-open");
     await expect(foot(page)).toHaveCount(0);
   },
 );

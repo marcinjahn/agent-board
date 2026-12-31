@@ -3,6 +3,9 @@
 import { signal } from "@preact/signals";
 
 import type { SessionControls } from "../payloads.ts";
+import type { PauseTarget } from "../rules/pause-target.ts";
+import { sessionTag } from "../rules/session-tag.ts";
+import { PAUSE_TARGET_KEY, storedValue } from "./remembered.ts";
 
 /* By sid, what the server last said can be done with a session. Null while it has not said it yet,
    and where it is from before it could, which `controlsAbsent` tells apart. */
@@ -50,6 +53,15 @@ export const pauseAllConfirm = signal<boolean>(false);
 
 /* The timer that takes that question back. */
 export const pauseAllConfirmTimer = signal<number>(0);
+
+/* What Pause all is pressed for, as this browser last chose it. A word that is no session tag reads
+   as all sessions. */
+export const pauseTarget = signal<PauseTarget>(
+  sessionTag(storedValue(PAUSE_TARGET_KEY)),
+);
+
+/* The list to choose it from is open. */
+export const pauseTargetsOpen = signal<boolean>(false);
 
 /* The sid of the session whose sheet to resume it is open. */
 export const resumeSheet = signal<string | null>(null);

@@ -4,6 +4,7 @@ import { backToList } from "./navigation";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
+import { giveTag } from "./tagged-sessions";
 
 const working = { state: "working", minutes: 1 } as const;
 
@@ -43,6 +44,18 @@ const SENTENCES = [
 const button = (page: Page) => page.locator("#pause-all-open");
 const question = (page: Page) => page.locator("#pause-all-question");
 const report = (page: Page) => page.locator("#pause-all-report");
+const arrow = (page: Page) => page.locator("#pause-target-open");
+const targets = (page: Page) =>
+  page.getByRole("radiogroup", { name: "Choose what to pause" });
+/** The entry of the open list whose name begins with `name`. */
+const target = (page: Page, name: string) =>
+  targets(page).getByRole("radio", { name: new RegExp(`^${name}`) });
+
+async function chooseTarget(page: Page, name: string): Promise<void> {
+  await arrow(page).click();
+  await target(page, name).click();
+  await expect(targets(page)).toHaveCount(0);
+}
 
 /** Answers that each session in `sids` can be paused. */
 async function allowPausing(page: Page, sids: string[]): Promise<void> {
@@ -243,6 +256,144 @@ test("with no session at work Pause all is disabled and says why", async ({
   await expect(question(page)).toHaveCount(0);
 });
 
+test("a chosen session tag is what the press pauses, and is kept over a reload", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const added = await sessions.addAll([
+    { turn: working },
+    { turn: working },
+    { turn: working },
+    {},
+  ]);
+  const [{ sid }, second] = added;
+  await giveTag(board, sid, "teal");
+  await giveTag(board, second.sid, "teal");
+  await allowPausing(
+    page,
+    added.map((one) => one.sid),
+  );
+  const sent = await takePauses(page, () => ({ json: EVERY_SENTENCE }));
+  await openList(page, sid, isMobile);
+  await expect(button(page)).toHaveAccessibleName("Pause all (3)");
+  await expect(arrow(page)).toHaveAccessibleName("Choose what to pause");
+  await expect(arrow(page)).toHaveAttribute("aria-expanded", "false");
+
+  await arrow(page).click();
+  await expect(arrow(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(targets(page).getByRole("radio")).toContainText([
+    "All sessions",
+    "Sky",
+    "Teal",
+    "Lime",
+    "Pink",
+    "Purple",
+  ]);
+  await expect(targets(page).locator(".pause-target-number")).toHaveText([
+    "3",
+    "0",
+    "2",
+    "0",
+    "0",
+    "0",
+  ]);
+  await expect(target(page, "All sessions")).toBeChecked();
+  await target(page, "Teal").click();
+  await expect(targets(page)).toHaveCount(0);
+  await expect(arrow(page)).toBeFocused();
+  await expect(button(page)).toHaveAccessibleName("Pause Teal (2)");
+  await expect(button(page)).toHaveAttribute("title", "Pause Teal (2)");
+  await expect(button(page).locator(".tag-square")).toBeVisible();
+  expect(sent).toEqual([]);
+
+  await button(page).click();
+  await expect(question(page)).toHaveAccessibleName(
+    "Pause 2 working sessions tagged teal?",
+  );
+  await question(page)
+    .getByRole("button", { name: "Pause", exact: true })
+    .click();
+  const said = report(page).getByRole("status").locator("p");
+  await expect(said).toHaveText(["Sessions tagged teal:", ...SENTENCES]);
+  expect(sent).toEqual([{ force: false, tag: "teal" }]);
+
+  await page.goto("about:blank");
+  await openList(page, sid, isMobile);
+  await expect(button(page)).toHaveAccessibleName("Pause Teal (2)");
+
+  await chooseTarget(page, "All sessions");
+  await expect(button(page)).toHaveAccessibleName("Pause all (3)");
+});
+
+test("a target with no session at work stays, and says which tag has none", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({ turn: working });
+  await allowPausing(page, [sid]);
+  await openList(page, sid, isMobile);
+  await chooseTarget(page, "Lime");
+
+  await expect(button(page)).toHaveAccessibleName("Pause Lime (0)");
+  await expect(button(page)).toBeDisabled();
+  await expect(button(page)).toHaveAttribute(
+    "title",
+    "No session tagged lime is working",
+  );
+  await button(page).click({ force: true });
+  await expect(question(page)).toHaveCount(0);
+  await expect(arrow(page)).toBeEnabled();
+});
+
+test("the list of targets is worked by keyboard, and left by Escape, its arrow and a press outside", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({ turn: working });
+  await allowPausing(page, [sid]);
+  const sent = await takePauses(page, () => ({ json: NOBODY }));
+  await openList(page, sid, isMobile);
+  await expect(button(page)).toHaveAccessibleName("Pause all (1)");
+
+  await button(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(arrow(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(target(page, "All sessions")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(target(page, "Sky")).toBeFocused();
+  await expect(target(page, "All sessions")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(targets(page)).toHaveCount(0);
+  await expect(arrow(page)).toBeFocused();
+
+  await arrow(page).click();
+  await arrow(page).click();
+  await expect(targets(page)).toHaveCount(0);
+  await expect(arrow(page)).toBeFocused();
+
+  await button(page).click();
+  await expect(question(page)).toBeVisible();
+  await arrow(page).click();
+  await expect(targets(page)).toBeVisible();
+  await expect(question(page)).toHaveCount(0);
+
+  /* Below the only row, where nothing is pressed. */
+  const list = await rectangleOf(page.locator("#tabs"));
+  await page.mouse.click((list.left + list.right) / 2, list.bottom - 4);
+  await expect(targets(page)).toHaveCount(0);
+
+  await arrow(page).click();
+  await button(page).click();
+  await expect(targets(page)).toHaveCount(0);
+  await expect(question(page)).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
 test("a board without session controls has no Pause all, and the groups it had", async ({
   page,
   sessions,
@@ -287,7 +438,8 @@ test.describe("by touch on the desk", () => {
     }) => {
       const { sid } = await sessions.add({ turn: working });
       const font = "a wide font";
-      await expectAllFits(page, sid, { width, font, isMobile: false });
+      const by = { width, font, isMobile: false, touch: true };
+      await expectAllFits(page, sid, by);
     });
 });
 
@@ -295,7 +447,12 @@ test.describe("by touch on the desk", () => {
 async function expectAllFits(
   page: Page,
   sid: string,
-  { width, font, isMobile }: { width: number; font: string; isMobile: boolean },
+  {
+    width,
+    font,
+    isMobile,
+    touch = isMobile,
+  }: { width: number; font: string; isMobile: boolean; touch?: boolean },
 ): Promise<void> {
   await allowPausing(page, [sid]);
   await takePauses(page, () => ({ json: EVERY_SENTENCE }));
@@ -319,9 +476,25 @@ async function expectAllFits(
   await expect(button(page)).toHaveAccessibleName("Pause all (1)");
   await expect(button(page)).toContainText("(1)");
   const words = button(page).locator(".pause-all-words");
-  if (!isMobile && width === 184) await expect(words).toBeHidden();
-  else await expect(words).toBeVisible();
+  const narrow = isMobile || width === 184 || (touch && width === 236);
+  await expect(words).toBeVisible({ visible: !narrow });
   await expectTargets(holder);
+  if (isMobile)
+    expect((await rectangleOf(arrow(page))).width).toBeGreaterThanOrEqual(44);
+
+  await arrow(page).click();
+  await expectFits(targets(page), holder, "the list of targets");
+  for (const entry of await targets(page).getByRole("radio").all()) {
+    await expectFits(entry, targets(page), "a target");
+    if (isMobile)
+      expect((await rectangleOf(entry)).height).toBeGreaterThanOrEqual(44);
+  }
+  await target(page, "Teal").click();
+  await expect(button(page)).toHaveAccessibleName("Pause Teal (0)");
+  await expect(button(page).locator(".tag-square")).toBeVisible();
+  await expect(button(page)).toContainText("(0)");
+  await expectTargets(holder);
+  await chooseTarget(page, "All sessions");
 
   await button(page).click();
   await expectFits(question(page), holder, "the question");
@@ -400,6 +573,29 @@ test.describe("at the foot of the sessions", () => {
       .click();
     await expect(report(page)).toBeVisible();
     await expectWhole(report(page));
+  });
+
+  test("in a low window the list of targets is in sight and scrolls to its last entry", async ({
+    page,
+    sessions,
+  }) => {
+    const [{ sid }] = await sessions.addAll([
+      { turn: working },
+      ...Array.from({ length: 5 }, () => ({})),
+    ]);
+    await allowPausing(page, [sid]);
+    await openList(page, sid, false);
+    await expect(button(page)).toBeVisible();
+    await page.setViewportSize({ width: 1133, height: 240 });
+
+    await arrow(page).click();
+    await expect(targets(page)).toBeInViewport({ ratio: 1 });
+    const { height, visibleHeight } = await scrollOf(targets(page));
+    expect(height).toBeGreaterThan(visibleHeight);
+    for (let step = 0; step < 5; step++)
+      await page.keyboard.press("ArrowDown");
+    await expect(target(page, "Purple")).toBeFocused();
+    await expect(target(page, "Purple")).toBeInViewport({ ratio: 1 });
   });
 
   for (const { input, hasTouch } of [
@@ -535,7 +731,12 @@ test.describe("at the foot of the sessions", () => {
       await page.locator("#start-open").focus();
       await follow(["sessions-close", ...ids]);
       await expect(line).toBeHidden();
-      await follow(["pause-all-open", "settings-open", "sessions-handle"]);
+      await follow([
+        "pause-all-open",
+        "pause-target-open",
+        "settings-open",
+        "sessions-handle",
+      ]);
 
       await page.locator("#tabs").evaluate((element) => {
         element.scrollTop = 0;
@@ -553,7 +754,13 @@ test.describe("at the foot of the sessions", () => {
       await button(page).click();
       await expect(question(page)).toBeFocused();
       await button(page).focus();
-      await follow(["Pause", "Force pause", "Cancel", "settings-open"]);
+      await follow([
+        "pause-target-open",
+        "Pause",
+        "Force pause",
+        "Cancel",
+        "settings-open",
+      ]);
     });
 
   test("closing and opening the sessions keeps the focus on their buttons, and an open question with Pause all", async ({
@@ -640,5 +847,45 @@ test.describe("on the rail", () => {
     await report(page).getByRole("button", { name: "Dismiss" }).click();
     await expect(panel).toHaveCount(0);
     await expect(opener).toBeFocused();
+  });
+
+  test("the arrow is below the bars, and a session tag chosen in the panel is paused", async ({
+    page,
+    board,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ turn: working });
+    await giveTag(board, sid, "teal");
+    await allowPausing(page, [sid]);
+    const sent = await takePauses(page, () => ({ json: NOBODY }));
+    await page.goto(`/#${sid}`);
+
+    const rail = page.locator("#sessions-rail");
+    const opener = rail.locator("#pause-all-open");
+    await expect(opener).toHaveAccessibleName("Pause all (1)");
+    const bars = await rectangleOf(opener);
+    const below = await rectangleOf(rail.locator("#pause-target-open"));
+    const around = await rectangleOf(rail);
+    expect(below.top).toBeGreaterThanOrEqual(bars.bottom - 0.5);
+    expect(below.left).toBeGreaterThanOrEqual(around.left - 0.5);
+    expect(below.right).toBeLessThanOrEqual(around.right + 0.5);
+
+    await arrow(page).click();
+    const panel = rail.locator(".pause-all-panel");
+    await expect(panel.locator("#pause-targets")).toBeInViewport({ ratio: 1 });
+    await target(page, "Teal").click();
+    await expect(panel).toHaveCount(0);
+    await expect(arrow(page)).toBeFocused();
+    await expect(opener).toHaveAccessibleName("Pause Teal (1)");
+    await expect(opener.locator(".tag-square")).toBeVisible();
+
+    await opener.click();
+    await question(page)
+      .getByRole("button", { name: "Pause", exact: true })
+      .click();
+    await expect(report(page).locator("p")).toHaveText([
+      "No session tagged teal is working.",
+    ]);
+    expect(sent).toEqual([{ force: false, tag: "teal" }]);
   });
 });

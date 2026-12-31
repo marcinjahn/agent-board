@@ -20,6 +20,7 @@ import {
   pauseOf,
   pauseStanding,
 } from "./rules/paused-and-silenced.ts";
+import type { PauseTarget } from "./rules/pause-target.ts";
 import * as PausingWords from "./rules/pausing-words.ts";
 import type { RefusedPress } from "./rules/pausing-words.ts";
 import { sendForReply, sessionPath } from "./server.ts";
@@ -30,6 +31,7 @@ import {
   needsYouCount,
   sessionOf,
   silenceShown,
+  tagShown,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -190,11 +192,13 @@ function countAnew(): void {
 
 /* ---------- all sessions ---------- */
 
-/* The sessions that Pause all would ask, by what the page knows. The server has the last word. */
-export function sessionsAtWork(): ListedSession[] {
+/* The sessions that Pause all would ask for `target`, by what the page knows. The server has the
+   last word. */
+export function sessionsAtWork(target: PauseTarget): ListedSession[] {
   const all: ListedSession[] = BoardStore.sessions.value;
   return all.filter(
     (session) =>
+      (target === null || tagShown(session) === target) &&
       !!session.live &&
       !!ControlsStore.controls.value?.[session.id]?.pausable &&
       !pauseOf(session) &&
@@ -208,16 +212,20 @@ function isAtWork({ derivedState }: ListedSession): boolean {
   return state === "working" || state === "blocked";
 }
 
-export async function pauseAll(force: boolean): Promise<void> {
+export async function pauseAll(
+  force: boolean,
+  target: PauseTarget,
+): Promise<void> {
   if (ControlsStore.pausingAll.value || !hostReached()) return;
   ControlsStore.pauseAllReport.value = null;
   ControlsStore.pausingAll.value = true;
   redraw();
-  const reply = await sendForReply("pauses", { force }).catch(() => null);
+  const body = target === null ? { force } : { force, tag: target };
+  const reply = await sendForReply("pauses", body).catch(() => null);
   await refresh().catch(() => {});
   ControlsStore.pausingAll.value = false;
   ControlsStore.pauseAllReport.value = reply?.ok
-    ? PausingWords.pauseAllReport(reply.body as PauseAllReply)
+    ? PausingWords.pauseAllReport(reply.body as PauseAllReply, target)
     : [PausingWords.pauseAllRefused()];
   requestRedraw();
   readSessionControlsAnew();
