@@ -17,6 +17,7 @@ mod reading;
 mod record;
 mod schedule;
 mod standing;
+mod starts;
 mod template;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -44,6 +45,7 @@ use self::belonging::{Found, Subject, belonging, is_deploying_event};
 use self::reading::{EntryReading, RunKey, RunReading};
 use self::record::{Mark, Pause};
 use self::standing::{differs_since, standing, stops};
+use self::starts::Starts;
 use self::template::RunTemplate;
 use self::tracked::Tracked;
 use crate::deploy_queue::{DeployQueue, Entry, EntryState};
@@ -62,9 +64,8 @@ pub struct DeployReadings {
     counts: Vec<Count>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pause: Option<Pause>,
-    /// When the reads of the last minute started, the oldest first.
     #[serde(skip)]
-    starts: Vec<Timestamp>,
+    starts: Starts,
 }
 
 /// A run that does not go on by itself.
@@ -111,7 +112,7 @@ impl DeployReadings {
         for count in &mut told.counts {
             count.remaining = schedule::floor_under(count.remaining);
         }
-        told.starts.clear();
+        told.starts = Starts::default();
         told
     }
 

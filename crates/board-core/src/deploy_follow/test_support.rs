@@ -192,7 +192,7 @@ pub(crate) struct GitHub {
 }
 
 impl GitHub {
-    fn outcome(&self, request: &Request) -> Outcome {
+    pub(super) fn outcome(&self, request: &Request) -> Outcome {
         use super::facts::Failure;
         if request.repository != repository() {
             return Outcome::Failed(Failure::Refused);

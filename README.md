@@ -1706,13 +1706,17 @@ deployment such runs are missing until the hub attaches them, and the board word
 found succeeded". Where what GitHub says contradicts the hub for more than two minutes, the row shows
 both.
 
-The same thing is read at most every 20 seconds, at most 20 reads start in a minute, and at most 4
-run at once, together with those of the plans. A repeated read tells GitHub what it last answered, so
-that an unchanged answer is not sent again. The hourly limit is shared with every other `gh` of your
-login: with fewer than 2000 calls left the server reads at most once a minute, and with fewer than 500
-it reads nothing until the reset. The reading of a deployment ends once all its runs succeeded and no
-new run came for two minutes after. After the hub or you finished it, the runs already known are read
-for at most five more minutes.
+The same thing is read at most every 20 seconds, and the jobs of a running run at most every 2 seconds
+times the number of runs under way, if that is longer. A repeated read tells GitHub what it last
+answered, so that an unchanged answer is not sent again and does not count against the hourly limit.
+At most 60 reads start in a minute, at most 40 of them other than such unchanged ones, and at most 4
+run at once, together with those of the plans. With 20 deployments that each have a run under way,
+about a minute passes between two looks at the same thing, and with 50 about three minutes. The hourly
+limit is shared with every other `gh` of your login: with fewer than 2000 calls left the server reads
+the same thing at most once a minute and only 20 reads a minute may count, and with fewer than 500 it
+reads nothing until the reset. The reading of a deployment ends once all its runs succeeded and no new
+run came for two minutes after. After the hub or you finished it, the runs already known are read for
+at most five more minutes.
 
 While GitHub is not read, the place says why. What stops the reading of every deployment is said once,
 above the lists:

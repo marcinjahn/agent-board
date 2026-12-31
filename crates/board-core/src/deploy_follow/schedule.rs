@@ -1,8 +1,8 @@
 //! What may be read next, and when.
 //!
 //! Every read that is wanted has a pace. Whatever is wanted, no more than a fixed number of reads
-//! start in any minute, all of them slow down when GitHub's hourly limit runs low, and none starts
-//! when it is nearly used up or GitHub asked for a pause.
+//! [start](super::starts) in any minute, all of them slow down when GitHub's hourly limit runs low,
+//! and none starts when it is nearly used up or GitHub asked for a pause.
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -10,6 +10,7 @@ use super::facts::{Read, Request};
 use super::reading::{EntryReading, Merge, RunKey, RunReading};
 use super::record::Why;
 use super::standing::last_end;
+use super::starts::{COSTING, COSTING_WHEN_LOW};
 use super::{DeployReadings, Following, StandingKind};
 use crate::deploy_queue::DeployQueue;
 use crate::deployments::RunState;
@@ -20,12 +21,10 @@ pub(super) const MINUTE: SignedDuration = SignedDuration::from_mins(1);
 const FASTEST: SignedDuration = SignedDuration::from_secs(20);
 
 /// With many runs under way their jobs are read this much apart for each of them.
-const SECONDS_PER_RUN: i64 = 4;
+const SECONDS_PER_RUN: i64 = 2;
 
 /// How long after a merge its first run is looked for at the fastest pace.
 const FIRST_RUN_WITHIN: SignedDuration = SignedDuration::from_mins(2);
-
-const STARTS_PER_MINUTE: usize = 20;
 
 /// With fewer reads left than this, none is made more than once a minute.
 const SLOW_UNDER: u64 = 2000;
@@ -132,13 +131,17 @@ impl DeployReadings {
                 next: (!wanted.is_empty()).then_some(until),
             };
         }
-        self.starts
-            .retain(|start| *start <= now && now.duration_since(*start) < MINUTE);
+        self.starts.forget_old(now);
+        let costing = if self.low_until(now).is_some() {
+            COSTING_WHEN_LOW
+        } else {
+            COSTING
+        };
         wanted.sort_by_key(|wanted| (wanted.is_outside_queue, self.due(wanted)));
         let reads: Vec<DueRead> = wanted
             .iter()
             .filter(|wanted| self.due(wanted) <= now)
-            .take(STARTS_PER_MINUTE.saturating_sub(self.starts.len()))
+            .take(self.starts.room(costing))
             .map(|wanted| DueRead {
                 request: wanted.request.clone(),
                 is_known: self.has_answer(&wanted.request),
@@ -146,12 +149,12 @@ impl DeployReadings {
             .collect();
         for read in &reads {
             self.mark(&read.request, now);
-            self.starts.push(now);
+            self.starts.add(read.request.clone(), now);
         }
         let next = wanted.iter().map(|wanted| self.due(wanted)).min();
         Round {
             reads,
-            next: next.map(|next| self.when_there_is_room(next)),
+            next: next.map(|next| next.max(self.room_at(now))),
         }
     }
 
@@ -162,12 +165,12 @@ impl DeployReadings {
             .map_or(Timestamp::MIN, |mark| later(mark.at, wanted.every))
     }
 
-    fn when_there_is_room(&self, at: Timestamp) -> Timestamp {
-        match self.starts.first() {
-            Some(oldest) if self.starts.len() >= STARTS_PER_MINUTE => {
-                at.max(later(*oldest, MINUTE))
-            }
-            _ => at,
+    /// From when on the ceilings let one more read start. The lower one ends with the reset.
+    fn room_at(&self, now: Timestamp) -> Timestamp {
+        let usual = self.starts.room_at(COSTING);
+        match self.low_until(now) {
+            Some(reset) => self.starts.room_at(COSTING_WHEN_LOW).min(reset.max(usual)),
+            None => usual,
         }
     }
 
@@ -185,10 +188,13 @@ impl DeployReadings {
             .max_by_key(|(_, until)| *until)
     }
 
-    fn is_low(&self, now: Timestamp) -> bool {
+    /// Until when little of the hourly limit is left.
+    fn low_until(&self, now: Timestamp) -> Option<Timestamp> {
         self.counts
             .iter()
-            .any(|count| count.reset > now && count.remaining < SLOW_UNDER)
+            .filter(|count| count.reset > now && count.remaining < SLOW_UNDER)
+            .map(|count| count.reset)
+            .max()
     }
 
     /// Drops the times of reads nobody wants any more, their failures at once, and the counts whose
@@ -264,7 +270,7 @@ impl DeployReadings {
                 }
             }
         }
-        if self.is_low(now) {
+        if self.low_until(now).is_some() {
             for wanted in &mut wishes.reads {
                 wanted.every = wanted.every.max(MINUTE);
             }
@@ -391,13 +397,16 @@ fn is_listed(reading: &EntryReading, run: &RunReading) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::facts::{Answer, Count, Failure, Outcome};
+    use std::ops::Range;
+
+    use super::super::facts::{Answer, Count, Failure, Outcome, PullFacts};
     use super::super::test_support::{
         BUILD, GitHub, ID, MERGE, OTHER_PULL, PULL, RUN, add, at, follow, hub_run, job, pull,
         queue_of, run, set,
     };
     use super::*;
     use crate::deployments::RowState;
+    use crate::pull_request::PullRequest;
 
     fn github(status: &str, conclusion: Option<&str>) -> GitHub {
         GitHub {
@@ -594,7 +603,7 @@ mod tests {
     #[test]
     fn the_jobs_of_many_runs_are_read_less_often() {
         let queue = queue_of(PULL);
-        for (runs, pace) in [(1, 20), (5, 20), (6, 24), (10, 40)] {
+        for (runs, pace) in [(1, 20), (10, 20), (11, 22), (20, 40)] {
             let github = GitHub {
                 pulls: vec![(42, pull(MERGE, 1))],
                 runs: (3..3 + runs)
@@ -650,22 +659,271 @@ mod tests {
         assert!(round.reads[0].is_known);
     }
 
-    #[test]
-    fn at_most_twenty_reads_start_in_any_minute_and_the_longest_overdue_goes_first() {
-        let mut queue = queue_of(PULL);
-        for number in 100..130 {
-            let url = format!("https://github.com/example-org/shop/pull/{number}");
-            add(&mut queue, &url, 0);
+    /// Adds an unmerged pull request of the shop for each number, each with one read to make.
+    fn add_pulls(queue: &mut DeployQueue, numbers: Range<u64>) {
+        for number in numbers {
+            add(queue, &url_of(number), 0);
         }
+    }
+
+    fn url_of(number: u64) -> String {
+        format!("https://github.com/example-org/shop/pull/{number}")
+    }
+
+    fn open_pull() -> Outcome {
+        Outcome::Answered(Answer::Pull(PullFacts {
+            merged_at: None,
+            is_open: true,
+            ..pull(MERGE, 1)
+        }))
+    }
+
+    /// Starts what may start at the second and gives each read the same answer.
+    fn round_of(
+        readings: &mut DeployReadings,
+        queue: &DeployQueue,
+        second: i64,
+        outcome: &Outcome,
+    ) -> usize {
+        let round = readings.begin_round(queue, at(second));
+        for read in &round.reads {
+            readings.record(&read.request, outcome.clone(), None, at(second));
+        }
+        round.reads.len()
+    }
+
+    #[test]
+    fn forty_reads_that_may_cost_start_in_a_minute_and_the_longest_overdue_goes_first() {
+        let mut queue = DeployQueue::default();
+        add_pulls(&mut queue, 100..160);
         let mut readings = DeployReadings::default();
         let first = readings.begin_round(&queue, at(0));
-        assert_eq!((first.reads.len(), first.next), (20, Some(at(60))));
+        assert_eq!((first.reads.len(), first.next), (40, Some(at(60))));
         assert_eq!(readings.begin_round(&queue, at(59)).reads, []);
         let second = readings.begin_round(&queue, at(60));
-        assert_eq!(second.reads.len(), 20);
+        assert_eq!(second.reads.len(), 40);
         let is_new = |read: &DueRead| !first.reads.contains(read);
-        assert!(second.reads[..11].iter().all(is_new), "11 were left over");
-        assert!(!second.reads[11..].iter().any(is_new));
+        assert!(second.reads[..20].iter().all(is_new), "20 were left over");
+        assert!(!second.reads[20..].iter().any(is_new));
+    }
+
+    #[test]
+    fn unchanged_answers_make_room_up_to_sixty_reads_in_a_minute() {
+        let mut queue = DeployQueue::default();
+        add_pulls(&mut queue, 100..170);
+        let mut readings = DeployReadings::default();
+        for second in [0, 60] {
+            assert_eq!(round_of(&mut readings, &queue, second, &open_pull()), 40);
+        }
+        for started in [40, 20, 0] {
+            let reads = round_of(&mut readings, &queue, 200, &Outcome::Unchanged);
+            assert_eq!(reads, started);
+        }
+        assert_eq!(readings.begin_round(&queue, at(200)).next, Some(at(260)));
+    }
+
+    #[test]
+    fn a_failed_answer_makes_no_room() {
+        let mut queue = DeployQueue::default();
+        add_pulls(&mut queue, 100..160);
+        let mut readings = DeployReadings::default();
+        let failed = Outcome::Failed(Failure::Timeout);
+        assert_eq!(round_of(&mut readings, &queue, 0, &failed), 40);
+        let round = readings.begin_round(&queue, at(1));
+        assert_eq!((round.reads, round.next), (vec![], Some(at(60))));
+    }
+
+    #[test]
+    fn under_two_thousand_left_twenty_reads_may_cost_until_the_reset() {
+        let mut queue = DeployQueue::default();
+        add_pulls(&mut queue, 100..170);
+        let mut readings = DeployReadings::default();
+        readings.note_count(Count {
+            remaining: 1999,
+            reset: at(100),
+        });
+        for second in [0, 60] {
+            assert_eq!(readings.begin_round(&queue, at(second)).reads.len(), 20);
+        }
+        let round = readings.begin_round(&queue, at(61));
+        assert_eq!((round.reads, round.next), (vec![], Some(at(100))));
+        assert_eq!(readings.begin_round(&queue, at(100)).reads.len(), 20);
+    }
+
+    #[test]
+    fn the_next_round_is_when_the_ceiling_that_is_reached_leaves_room() {
+        for (before, then, next) in [
+            // All sixty are started: the first of them leaves room.
+            (40, 20, 60),
+            // Forty may still cost: only one of those leaves room.
+            (20, 40, 70),
+        ] {
+            let mut queue = DeployQueue::default();
+            add_pulls(&mut queue, 100..100 + before);
+            let mut readings = DeployReadings::default();
+            round_of(&mut readings, &queue, 0, &Outcome::Unchanged);
+            add_pulls(&mut queue, 200..300);
+            let round = readings.begin_round(&queue, at(10));
+            assert_eq!((round.reads.len(), round.next), (then, Some(at(next))));
+        }
+    }
+
+    const SIMULATED: i64 = 600;
+
+    /// Deployments that each have a run under way, as GitHub tells them.
+    fn under_way(numbers: impl Iterator<Item = u64> + Clone) -> GitHub {
+        GitHub {
+            pulls: numbers
+                .clone()
+                .map(|number| (number, pull(&commit_of(number), 1)))
+                .collect(),
+            runs: numbers
+                .clone()
+                .map(|number| {
+                    let commit = commit_of(number);
+                    run(number, BUILD, "push", &commit, "in_progress", None)
+                })
+                .collect(),
+            jobs: numbers
+                .map(|number| {
+                    let job = job(number, "Ship", "in_progress", None, Some(2), None);
+                    (number, vec![job])
+                })
+                .collect(),
+            ..GitHub::default()
+        }
+    }
+
+    /// A read that started in the simulation.
+    struct Started {
+        second: i64,
+        request: Request,
+        is_costing: bool,
+    }
+
+    /// Follows queued and waited-for deployments for ten minutes. Every third answer to a read
+    /// that was answered before says that nothing changed.
+    fn simulate(queued: Range<u64>, waited: Range<u64>) -> Vec<Started> {
+        let mut queue = DeployQueue::default();
+        add_pulls(&mut queue, queued.clone());
+        let pulls: Vec<PullRequest> = waited
+            .clone()
+            .map(|number| PullRequest::from_url(&url_of(number)).unwrap())
+            .collect();
+        let following = Following {
+            queue: &queue,
+            waited: &pulls,
+        };
+        let github = under_way(queued.chain(waited));
+        let mut readings = DeployReadings::default();
+        let mut started = Vec::new();
+        let mut known = 0;
+        for second in 0..SIMULATED {
+            loop {
+                let round = readings.begin_round(following, at(second));
+                if round.reads.is_empty() {
+                    break;
+                }
+                for read in round.reads {
+                    known += usize::from(read.is_known);
+                    let is_unchanged = read.is_known && known % 3 == 0;
+                    let outcome = if is_unchanged {
+                        Outcome::Unchanged
+                    } else {
+                        github.outcome(&read.request)
+                    };
+                    readings.record(&read.request, outcome, None, at(second));
+                    started.push(Started {
+                        second,
+                        request: read.request,
+                        is_costing: !is_unchanged,
+                    });
+                }
+            }
+            readings.settle(following, at(second));
+        }
+        started
+    }
+
+    /// The most reads, and the most that may cost, that started in any minute.
+    fn busiest_minute(started: &[Started]) -> (usize, usize) {
+        (0..SIMULATED)
+            .map(|from| {
+                let in_it = |start: &&Started| (from..from + 60).contains(&start.second);
+                let all = started.iter().filter(in_it).count();
+                let costing = started.iter().filter(in_it).filter(|s| s.is_costing);
+                (all, costing.count())
+            })
+            .fold((0, 0), |most, of| (most.0.max(of.0), most.1.max(of.1)))
+    }
+
+    /// Of the chosen reads of the deployments: when the last of them was made first, and the
+    /// longest that one was not made again, also at the end.
+    fn freshness(
+        started: &[Started],
+        numbers: Range<u64>,
+        read_of: impl Fn(u64) -> Read,
+    ) -> (i64, i64) {
+        numbers.fold((0, 0), |(last_first, oldest), number| {
+            let read = read_of(number);
+            let mut seconds: Vec<i64> = started
+                .iter()
+                .filter(|start| start.request.read == read)
+                .map(|start| start.second)
+                .collect();
+            let first = *seconds.first().expect("nothing is starved");
+            seconds.push(SIMULATED);
+            let gap = seconds.windows(2).map(|pair| pair[1] - pair[0]).max();
+            (last_first.max(first), oldest.max(gap.unwrap_or_default()))
+        })
+    }
+
+    fn commit_of(number: u64) -> String {
+        format!("{number:040x}")
+    }
+
+    fn run_list(number: u64) -> Read {
+        Read::Runs {
+            commit: commit_of(number),
+        }
+    }
+
+    fn jobs_of(number: u64) -> Read {
+        Read::Jobs { run: number }
+    }
+
+    /// What ten minutes showed of some deployments: by when each of their run lists and jobs had
+    /// been read, and the longest that one of those was then not read again.
+    fn assert_fresh(started: &[Started], numbers: Range<u64>, read_by: [i64; 2], oldest: [i64; 2]) {
+        let reads: [fn(u64) -> Read; 2] = [run_list, jobs_of];
+        for ((read_of, read_by), oldest) in reads.into_iter().zip(read_by).zip(oldest) {
+            let (last_first, longest) = freshness(started, numbers.clone(), read_of);
+            let read = read_of(numbers.start);
+            assert!(last_first <= read_by, "{read:?} first at {last_first}");
+            assert!(longest <= oldest, "{read:?} left for {longest}");
+        }
+    }
+
+    #[test]
+    fn twenty_deployments_under_way_are_read_every_minute() {
+        let started = simulate(100..120, 500..500);
+        assert_eq!(busiest_minute(&started), (51, 40));
+        assert_fresh(&started, 100..120, [0, 60], [60, 60]);
+    }
+
+    #[test]
+    fn fifty_deployments_under_way_are_all_read_within_the_ceilings() {
+        let started = simulate(100..150, 500..500);
+        assert_eq!(busiest_minute(&started), (60, 40));
+        assert_fresh(&started, 100..150, [240, 240], [180, 180]);
+    }
+
+    #[test]
+    fn what_is_waited_for_beside_twenty_deployments_still_gets_its_turn() {
+        let started = simulate(100..120, 500..510);
+        assert_eq!(busiest_minute(&started), (60, 40));
+        assert_fresh(&started, 100..120, [60, 120], [60, 60]);
+        assert_fresh(&started, 500..510, [60, 120], [120, 60]);
     }
 
     #[test]

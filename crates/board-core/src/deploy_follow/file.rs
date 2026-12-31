@@ -188,7 +188,7 @@ mod tests {
             reset: at(900),
         };
         readings.record(&request, slowed, Some(count), at(301));
-        readings.starts.clear();
+        std::mem::take(&mut readings.starts);
         for entry in readings.entries.values_mut() {
             entry.looks.clear();
         }

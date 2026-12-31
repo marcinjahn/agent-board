@@ -243,7 +243,7 @@ fn the_reads_of_the_queue_go_before_those_of_a_wait() {
 #[test]
 fn at_a_used_up_limit_of_starts_the_queue_is_still_read() {
     let queue = queue_of(OTHER_PULL);
-    let waited: Vec<_> = (1..=30)
+    let waited: Vec<_> = (1..=45)
         .map(|number| format!("https://github.com/example-org/shop/pull/{number}"))
         .filter_map(|url| PullRequest::from_url(&url))
         .collect();
@@ -255,7 +255,7 @@ fn at_a_used_up_limit_of_starts_the_queue_is_still_read() {
 
     let first = readings.begin_round(following, at(5));
 
-    assert_eq!(first.reads.len(), 20);
+    assert_eq!(first.reads.len(), 40);
     assert_eq!(first.reads[0].request.repository.name, "depot");
     assert_eq!(readings.begin_round(following, at(6)).reads, []);
 }

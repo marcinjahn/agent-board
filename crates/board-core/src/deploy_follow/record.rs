@@ -66,7 +66,10 @@ impl DeployReadings {
         }
         let failure = match outcome {
             Outcome::Answered(answer) => (!self.take(request, answer, now)).then_some(Why::Failed),
-            Outcome::Unchanged => (!self.take_unchanged(request, now)).then_some(Why::Failed),
+            Outcome::Unchanged => {
+                self.starts.note_unchanged(request);
+                (!self.take_unchanged(request, now)).then_some(Why::Failed)
+            }
             Outcome::Failed(failure) => Some(self.note_failure(failure, now)),
         };
         self.mark(request, now).failure = failure;
