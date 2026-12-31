@@ -16,7 +16,7 @@ use tempfile::TempDir;
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 
 /// What the server answered for a session without views when it knew of none.
-const SESSION_WITHOUT_VIEWS: &str = r#"{"archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}]}"#;
+const SESSION_WITHOUT_VIEWS: &str = r#"{"archived":false,"updatedAt":"2025-12-15T06:00:00Z","x-own":[1],"id":"s","needsYou":1,"live":false,"controllable":false,"items":[{"kind":"note","title":"Read me","status":"open","order":1,"seq":3,"updatedAt":"2025-12-15T06:00:00Z","id":"n"},{"kind":"decision","title":"Which?","status":"open","order":2,"seq":4,"updatedAt":"2025-12-15T06:00:00Z","id":"d"}]}"#;
 
 fn board_of(session: &Value, items: &Value) -> Value {
     json!({"version": 1, "seq": 1, "session": session, "items": items, "deliveries": {}})
@@ -455,7 +455,7 @@ async fn a_session_without_views_is_sent_as_it_was_before_there_were_any() {
     assert_eq!(
         polled.text(),
         format!(
-            r#"{{"sessions": [{SESSION_WITHOUT_VIEWS}], "unreadable": [], "moved": {{}}, "starting": [], "images": {{"maxBytes": 5242880, "types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}, "command": "agent-board"}}"#
+            r#"{{"sessions":[{SESSION_WITHOUT_VIEWS}],"unreadable":[],"moved":{{}},"starting":[],"images":{{"maxBytes":5242880,"types":["image/png","image/jpeg","image/gif","image/webp"]}},"command":"agent-board"}}"#
         )
     );
 }

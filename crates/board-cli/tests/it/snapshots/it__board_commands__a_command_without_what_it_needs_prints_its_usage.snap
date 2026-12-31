@@ -6,7 +6,9 @@ expression: runs
 exit: 1
 --- stdout ---
 --- stderr ---
-agent-board: usage: agent-board item <item-id> [json] [--session <SID>]
+agent-board: item: the following required arguments were not provided: <ID>
+Usage: agent-board item <ID> [JSON]
+see 'agent-board item --help'
 
 ["item", "--session", "s1", "bad id", "{}"]
 exit: 1
@@ -18,7 +20,9 @@ agent-board: usage: agent-board item <item-id> [json] [--session <SID>]
 exit: 1
 --- stdout ---
 --- stderr ---
-agent-board: usage: agent-board done <item-id> [note] [--session <SID>]
+agent-board: done: the following required arguments were not provided: <ID>
+Usage: agent-board done <ID> [NOTE]
+see 'agent-board done --help'
 
 ["done", "--session", "s1", ".a"]
 exit: 1

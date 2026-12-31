@@ -10,11 +10,11 @@ use crate::pause::live;
 use crate::session_events::{Hosted, event, event_with, linked};
 use serde_json::{Value, json};
 
-const TAKEN: &str = r#"{"result": "taken"}"#;
-const DROPPED: &str = r#"{"result": "dropped"}"#;
-const NO_LINK: &str = r#"{"result": "no_link"}"#;
-const TAKEN_AND_ASKED: &str = r#"{"result": "taken", "reportWanted": true}"#;
-const DROPPED_AND_ASKED: &str = r#"{"result": "dropped", "reportWanted": true}"#;
+const TAKEN: &str = r#"{"result":"taken"}"#;
+const DROPPED: &str = r#"{"result":"dropped"}"#;
+const NO_LINK: &str = r#"{"result":"no_link"}"#;
+const TAKEN_AND_ASKED: &str = r#"{"result":"taken","reportWanted":true}"#;
+const DROPPED_AND_ASKED: &str = r#"{"result":"dropped","reportWanted":true}"#;
 
 /// The event, as it comes from the session host `other`, to which the session is not linked.
 fn elsewhere(mut event: Value) -> Value {

@@ -1,9 +1,8 @@
 //! The subcommands of `agent-board`.
 //!
-//! The arguments are read the way the shell launcher read them: every positional is optional and
-//! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
-//! ignored. `deployment` and `show` are strict about their arguments. The commands on the board of
-//! the current session take the option `--session` besides.
+//! The commands on the board of the current session take the option `--session` besides their
+//! arguments. Only the hooks of a launched session ignore what they do not use: an argument too
+//! many must not make a hook fail its session.
 
 pub mod callers;
 pub mod cleanup;
@@ -37,7 +36,7 @@ use clap::{ArgAction, ColorChoice, CommandFactory, FromArgMatches, Parser, Subco
 use crate::cage;
 use crate::client::RequestError;
 use crate::context::Context;
-use current_session::{SessionOption, ignored_argument};
+use current_session::SessionOption;
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
@@ -141,10 +140,7 @@ struct Cli {
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Run the board server in the foreground
-    Serve {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
+    Serve,
     /// Make the home directory use this checkout (run on the host)
     Install,
     #[command(
@@ -379,9 +375,6 @@ pub enum Command {
 
 /// The commands that work on a board server through its endpoint, given by a [`Context`].
 ///
-/// Every positional is optional and takes hyphen values, and each variant ends in a hidden
-/// catch-all that takes the arguments the command does not use. [`ClientCommand::Deployment`] and
-/// [`ClientCommand::Show`] are the exceptions: they take exactly the arguments `clap` knows.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum ClientCommand {
     #[command(
@@ -397,8 +390,8 @@ pub enum ClientCommand {
         session: SessionOption,
         /// The absolute directory of the initiative, or `--none` to take it back
         #[arg(allow_hyphen_values = true)]
-        directory: Option<OsString>,
-        /// Refused, unlike the further arguments of the other commands
+        directory: OsString,
+        /// Refused by the command itself, because `--none` next to a directory is one of them
         #[arg(hide = true, allow_hyphen_values = true)]
         extra: Vec<OsString>,
     },
@@ -427,18 +420,11 @@ pub enum ClientCommand {
         #[command(flatten)]
         session: SessionOption,
         #[arg(allow_hyphen_values = true)]
-        id: Option<String>,
+        id: String,
         #[arg(allow_hyphen_values = true)]
         json: Option<String>,
         #[command(flatten)]
         options: item::FieldOptions,
-        #[arg(
-            hide = true,
-            value_name = "IGNORED",
-            allow_hyphen_values = true,
-            value_parser = item::ignored_argument
-        )]
-        _extra: Vec<String>,
     },
     #[command(
         about = help::SHOW_ABOUT,
@@ -464,16 +450,9 @@ pub enum ClientCommand {
         #[command(flatten)]
         session: SessionOption,
         #[arg(allow_hyphen_values = true)]
-        id: Option<String>,
+        id: String,
         #[arg(allow_hyphen_values = true)]
         note: Option<String>,
-        #[arg(
-            hide = true,
-            value_name = "IGNORED",
-            allow_hyphen_values = true,
-            value_parser = ignored_argument
-        )]
-        _extra: Vec<String>,
     },
     #[command(
         about = help::FINISHED_ABOUT,
@@ -496,11 +475,9 @@ pub enum ClientCommand {
     #[command(hide = true)]
     Lifeline {
         #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
+        sid: String,
         #[arg(allow_hyphen_values = true)]
-        pid: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
+        pid: String,
     },
 }
 
@@ -645,12 +622,7 @@ pub fn run(
             session,
             directory,
             extra,
-        } => initiative::run(
-            ctx,
-            &session.resolve(environment)?,
-            directory.filter(|directory| !directory.is_empty()),
-            &extra,
-        ),
+        } => initiative::run(ctx, &session.resolve(environment)?, directory, &extra),
         ClientCommand::Deployment { verb } => {
             let sid = verb.session().resolve(environment)?;
             deployment::run(ctx, &sid, verb)
@@ -660,43 +632,25 @@ pub fn run(
             id,
             json,
             options,
-            ..
         } => item::run(
             ctx,
             &session.resolve(environment)?,
-            non_empty(id),
-            non_empty(json),
+            &id,
+            json,
             // An empty phase or task is sent, for the server to refuse.
             options,
         ),
         ClientCommand::Show { session } => show::run(ctx, &session.resolve(environment)?),
-        ClientCommand::Done {
-            session, id, note, ..
-        } => done::run(
-            ctx,
-            &session.resolve(environment)?,
-            non_empty(id),
-            non_empty(note),
-        ),
+        ClientCommand::Done { session, id, note } => {
+            done::run(ctx, &session.resolve(environment)?, &id, note)
+        }
         ClientCommand::Finished {
             session,
             note,
             extra,
-        } => finished::run(
-            ctx,
-            &session.resolve(environment)?,
-            non_empty(note).as_deref(),
-            &extra,
-        ),
-        ClientCommand::Lifeline { sid, pid, .. } => {
-            lifeline::run(ctx, non_empty(sid), non_empty(pid))
-        }
+        } => finished::run(ctx, &session.resolve(environment)?, note.as_deref(), &extra),
+        ClientCommand::Lifeline { sid, pid } => lifeline::run(ctx, &sid, &pid),
     }
-}
-
-/// An argument as the shell launcher read it, where one that is not given is the empty string.
-fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
@@ -836,16 +790,7 @@ The board:
 
     #[test]
     fn serve_and_install_are_commands_of_their_own() {
-        assert_eq!(
-            parse_line(&["serve"]).expect("a command"),
-            Command::Serve { _extra: vec![] }
-        );
-        assert_eq!(
-            parse_line(&["serve", "-x", "y"]).expect("a command"),
-            Command::Serve {
-                _extra: extra(&["-x", "y"])
-            }
-        );
+        assert_eq!(parse_line(&["serve"]).expect("a command"), Command::Serve);
         assert_eq!(
             parse_line(&["install"]).expect("a command"),
             Command::Install
@@ -907,17 +852,16 @@ The board:
     }
 
     #[test]
-    fn a_missing_positional_is_none() {
-        assert_eq!(
-            client(&["item"]),
-            ClientCommand::Item {
-                session: SessionOption::default(),
-                id: None,
-                json: None,
-                options: FieldOptions::default(),
-                _extra: vec![]
-            }
-        );
+    fn only_what_a_command_can_do_without_may_be_left_out() {
+        for line in [&["item"][..], &["done"], &["initiative"]] {
+            let message = launcher_error(&line[1..], line[0]);
+            assert!(
+                message.contains("required arguments were not provided"),
+                "{line:?}: {message}"
+            );
+        }
+        assert_usage_error(&["lifeline"]);
+        assert_usage_error(&["lifeline", "s"]);
         assert_eq!(
             client(&["show"]),
             ClientCommand::Show {
@@ -928,17 +872,8 @@ The board:
             client(&["done", "i"]),
             ClientCommand::Done {
                 session: SessionOption::default(),
-                id: some("i"),
+                id: "i".to_owned(),
                 note: None,
-                _extra: vec![]
-            }
-        );
-        assert_eq!(
-            client(&["lifeline", "s"]),
-            ClientCommand::Lifeline {
-                sid: some("s"),
-                pid: None,
-                _extra: vec![]
             }
         );
     }
@@ -949,7 +884,7 @@ The board:
             client(&["initiative", "--none"]),
             ClientCommand::Initiative {
                 session: SessionOption::default(),
-                directory: Some("--none".into()),
+                directory: "--none".into(),
                 extra: vec![]
             }
         );
@@ -957,7 +892,7 @@ The board:
             client(&["initiative", "/work/plan", "--none", "x"]),
             ClientCommand::Initiative {
                 session: SessionOption::default(),
-                directory: Some("/work/plan".into()),
+                directory: "/work/plan".into(),
                 extra: os_strings(&["--none", "x"])
             }
         );
@@ -969,28 +904,19 @@ The board:
             client(&["item", "", "{}"]),
             ClientCommand::Item {
                 session: SessionOption::default(),
-                id: some(""),
+                id: String::new(),
                 json: some("{}"),
                 options: FieldOptions::default(),
-                _extra: vec![]
             }
         );
         assert_eq!(
             client(&["done", "i", ""]),
             ClientCommand::Done {
                 session: SessionOption::default(),
-                id: some("i"),
+                id: "i".to_owned(),
                 note: some(""),
-                _extra: vec![]
             }
         );
-    }
-
-    #[test]
-    fn an_empty_argument_is_a_missing_one() {
-        assert_eq!(non_empty(None), None);
-        assert_eq!(non_empty(some("")), None);
-        assert_eq!(non_empty(some("s")), some("s"));
     }
 
     #[test]
@@ -1023,9 +949,8 @@ The board:
                 client(&["done", "i", value]),
                 ClientCommand::Done {
                     session: SessionOption::default(),
-                    id: some("i"),
+                    id: "i".to_owned(),
                     note: some(value),
-                    _extra: vec![]
                 },
                 "{value}"
             );
@@ -1034,27 +959,24 @@ The board:
             client(&["item", "--id", "-j"]),
             ClientCommand::Item {
                 session: SessionOption::default(),
-                id: some("--id"),
+                id: "--id".to_owned(),
                 json: some("-j"),
                 options: FieldOptions::default(),
-                _extra: vec![]
             }
         );
         assert_eq!(
             client(&["done", "-i", "--note"]),
             ClientCommand::Done {
                 session: SessionOption::default(),
-                id: some("-i"),
+                id: "-i".to_owned(),
                 note: some("--note"),
-                _extra: vec![]
             }
         );
         assert_eq!(
             client(&["lifeline", "-s", "-1"]),
             ClientCommand::Lifeline {
-                sid: some("-s"),
-                pid: some("-1"),
-                _extra: vec![]
+                sid: "-s".to_owned(),
+                pid: "-1".to_owned(),
             }
         );
     }
@@ -1099,17 +1021,19 @@ The board:
     }
 
     #[test]
-    fn the_session_option_is_refused_where_it_would_be_ignored() {
-        for (line, name) in [
-            (&["item", "a", "{}", "more", "--session", "s"][..], "item"),
-            (&["done", "a", "did", "it", "--session=s"], "done"),
+    fn an_argument_too_many_is_refused() {
+        for line in [
+            &["item", "a", "{}", "more"][..],
+            &["done", "a", "did", "it"],
         ] {
-            let message = launcher_error(&line[1..], name);
+            let message = launcher_error(&line[1..], line[0]);
             assert!(
-                message.contains("--session goes before the arguments that are ignored"),
+                message.contains("unexpected argument"),
                 "{line:?}: {message}"
             );
         }
+        assert_usage_error(&["lifeline", "s", "1", "more"]);
+        assert_usage_error(&["serve", "more"]);
     }
 
     #[test]
@@ -1123,29 +1047,14 @@ The board:
                 client(line),
                 ClientCommand::Item {
                     session: SessionOption::default(),
-                    id: some("a"),
+                    id: "a".to_owned(),
                     json: some("{}"),
                     options: FieldOptions {
                         phase: some("63"),
                         ..FieldOptions::default()
                     },
-                    _extra: vec![]
                 },
                 "{line:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_phase_option_is_refused_where_it_would_be_ignored() {
-        for line in [
-            &["a", "{}", "more", "--phase", "63"][..],
-            &["a", "{}", "more", "--phase=63"],
-        ] {
-            let message = launcher_error(line, "item");
-            assert!(
-                message.contains("--phase goes before the arguments that are ignored"),
-                "{line:?}: {message}"
             );
         }
     }
@@ -1161,30 +1070,15 @@ The board:
                 client(line),
                 ClientCommand::Item {
                     session: SessionOption::default(),
-                    id: some("a"),
+                    id: "a".to_owned(),
                     json: some("{}"),
                     options: FieldOptions {
                         phase: some("63"),
                         task: some("13"),
                         ..FieldOptions::default()
                     },
-                    _extra: vec![]
                 },
                 "{line:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_task_option_is_refused_where_it_would_be_ignored() {
-        for line in [
-            &["a", "{}", "more", "--task", "13"][..],
-            &["a", "{}", "more", "--task=13"],
-        ] {
-            let message = launcher_error(line, "item");
-            assert!(
-                message.contains("--task goes before the arguments that are ignored"),
-                "{line:?}: {message}"
             );
         }
     }
@@ -1197,25 +1091,17 @@ The board:
                     client(line),
                     ClientCommand::Item {
                         session: SessionOption::default(),
-                        id: some("a"),
+                        id: "a".to_owned(),
                         json: None,
                         options: FieldOptions {
                             deploy_ready,
                             no_deploy_ready: !deploy_ready,
                             ..FieldOptions::default()
                         },
-                        _extra: vec![]
                     },
                     "{line:?}"
                 );
             }
-            let ignored = launcher_error(&["a", "{}", "more", option], "item");
-            assert!(
-                ignored.contains(&format!(
-                    "{option} goes before the arguments that are ignored"
-                )),
-                "{ignored}"
-            );
         }
         let both = launcher_error(&["a", "--deploy-ready", "--no-deploy-ready"], "item");
         assert!(both.contains("cannot be used with"), "{both}");
@@ -1225,16 +1111,6 @@ The board:
     fn a_session_that_is_no_hub_any_more_does_not_say_what_it_reads() {
         let message = launcher_error(&["hub", "--notes", "--none"], "deployment");
         assert!(message.contains("cannot be used with"), "{message}");
-    }
-
-    #[test]
-    fn help_is_a_value_to_the_lifeline() {
-        for flag in ["--help", "-h", "--version", "-V"] {
-            assert!(
-                matches!(parse_line(&["lifeline", flag]), Ok(Command::Client(_))),
-                "{flag}"
-            );
-        }
     }
 
     fn os_strings(values: &[&str]) -> Vec<OsString> {
@@ -1757,15 +1633,16 @@ The board:
     }
 
     #[test]
-    fn help_after_a_board_command_is_still_its_argument() {
-        assert_eq!(
-            client(&["lifeline", "--help"]),
-            ClientCommand::Lifeline {
-                sid: some("--help"),
-                pid: None,
-                _extra: vec![]
-            }
-        );
+    fn help_is_a_value_to_the_lifeline() {
+        for flag in ["--help", "-h", "--version", "-V"] {
+            assert_eq!(
+                client(&["lifeline", flag, flag]),
+                ClientCommand::Lifeline {
+                    sid: flag.to_owned(),
+                    pid: flag.to_owned(),
+                }
+            );
+        }
     }
 
     #[test]

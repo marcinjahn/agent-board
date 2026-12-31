@@ -10,8 +10,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::board::{Fields, Item};
-use crate::json::is_truthy;
+use crate::board::{Fields, Item, is_filled};
 use crate::notices::{BLOCKED_TEXT, Session, StopOnError, str_of};
 use crate::paused_and_silenced::{self, PausedAndSilenced};
 use crate::time;
@@ -117,7 +116,7 @@ fn is_unreadable(fields: &Fields) -> bool {
 }
 
 fn unreadable_row(fields: &Fields) -> Option<(&'static str, ListedSession)> {
-    fields.get("live").is_some_and(is_truthy).then(|| {
+    fields.get("live").is_some_and(is_filled).then(|| {
         let session = ListedSession {
             id: str_of(fields.get("id")).to_owned(),
             title: UNREADABLE_TITLE.to_owned(),
@@ -132,7 +131,7 @@ fn unreadable_row(fields: &Fields) -> Option<(&'static str, ListedSession)> {
 /// The session as it is listed, with the key of its group. `None` for one that is not listed: an
 /// archived one, and one that is not live and has no pause.
 fn row(fields: &Fields, now: Timestamp) -> Option<(&'static str, ListedSession)> {
-    let is_set = |key: &str| fields.get(key).is_some_and(is_truthy);
+    let is_set = |key: &str| fields.get(key).is_some_and(is_filled);
     if is_set("archived") {
         return None;
     }
@@ -317,7 +316,7 @@ fn trouble_of(session: &Session<'_>) -> Option<&'static str> {
         session.list("items").any(|fields| {
             let item = Item::new(fields);
             matches!(item.held_input(str_of(item.get("id"))), Ok(Some(_)))
-                && item.get("pending").is_some_and(is_truthy)
+                && item.get("pending").is_some_and(is_filled)
                 && str_of(item.get("typed")) == typed.as_str()
         })
     };

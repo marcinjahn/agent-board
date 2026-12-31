@@ -6,11 +6,10 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use board_core::forwarding::OLD_BOARD_NAME;
 use board_session_host::Size;
 use board_session_host::protocol::Role;
 use serde_json::{Value, json};
@@ -346,11 +345,6 @@ fn without_an_environment_file_the_hook_set_is_the_same() {
 #[test]
 fn a_launcher_without_a_home_gives_a_host_session_the_hook_set() {
     let sandbox = Sandbox::new();
-    // Without `HOME` the launcher takes the home of the account that runs the tests, and an install
-    // there that still has its old name names the directory of the control sockets.
-    let sockets = sandbox.socket_dir();
-    fs::create_dir(&sockets).expect("a directory for the control sockets");
-    symlink(&sockets, sockets.with_file_name(OLD_BOARD_NAME)).expect("its old name");
 
     let started = launch(&sandbox, &["--host"], |command| {
         command.env_remove("HOME");

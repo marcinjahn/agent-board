@@ -4,7 +4,6 @@
 import { signal } from "@preact/signals";
 
 import type { NoticeRecord } from "../rules/notification-rules.ts";
-import { carryOver } from "../rules/storage-carry-over.ts";
 import type { FoldMemory } from "../views.ts";
 
 export const NOTIFY_PREF_KEY = "agent-board.browser-notifications";
@@ -66,9 +65,6 @@ export function storeWindowValue(key: string, value: string | null): void {
     else window.sessionStorage.setItem(key, value);
   } catch (e) {}
 }
-
-/* Ahead of everything that reads a stored value. */
-carryOver(storedValue, storeValue);
 
 /* Maps a sid to "control"; a session without an entry opens in the Overview. A starting
    session has only the place of its Control view and gets no entry. */

@@ -60,7 +60,7 @@ fn start_within(
             stop_foreign_server(ctx, stop_limit)?;
             actions.push(Action::ForeignServerStopped { port });
         }
-        // The old server stops answering when it closes its port, which is before its process
+        // A stopped server stops answering when it closes its port, which is before its process
         // has exited and released the state directory, so the new one would find it in use.
         wait_for_free_state_dir(ctx, stop_limit)?;
     }
@@ -79,15 +79,12 @@ fn start_within(
     Ok(actions)
 }
 
-pub(super) fn systemctl_failed(command: String) -> impl FnOnce(SystemctlError) -> InstallError {
+fn systemctl_failed(command: String) -> impl FnOnce(SystemctlError) -> InstallError {
     move |source| InstallError::Systemctl { command, source }
 }
 
 /// Asks the board server on the port of `ctx` to stop and waits until it no longer answers.
-pub(super) fn stop_foreign_server(
-    ctx: &InstallContext,
-    limit: Duration,
-) -> Result<(), InstallError> {
+fn stop_foreign_server(ctx: &InstallContext, limit: Duration) -> Result<(), InstallError> {
     let port = ctx.port;
     client::owners_agent(ctx.socket_dir.owners_channel_path(port))
         .post(format!("http://127.0.0.1:{port}/api/shutdown"))
@@ -128,7 +125,7 @@ fn wait_for_free_state_dir(ctx: &InstallContext, limit: Duration) -> Result<(), 
 
 /// Checks `done` every [`POLL_INTERVAL`] until it holds or `limit` has passed, and tells whether
 /// it held.
-pub(super) fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     loop {
         if done() {

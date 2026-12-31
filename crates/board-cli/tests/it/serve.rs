@@ -88,8 +88,8 @@ fn body(reply: &str) -> &str {
     reply.split_once("\r\n\r\n").expect("a head and a body").1
 }
 
-/// Holds the lock on the state directory as the Python server does.
-fn lock_like_python(state: &Path) -> File {
+/// Holds the lock on the state directory as another board server does.
+fn lock_like_a_server(state: &Path) -> File {
     let holder = OpenOptions::new()
         .append(true)
         .create(true)
@@ -252,7 +252,7 @@ fn it_prints_the_banner_and_answers_the_health_check() {
 
     let health = server.get("/health");
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
-    assert_eq!(body(&health), r#"{"service": "session-board"}"#);
+    assert_eq!(body(&health), r#"{"service":"session-board"}"#);
 
     let page = server.get("/");
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
@@ -272,9 +272,9 @@ fn a_second_server_on_the_state_directory_exits_with_the_lock_message() {
 }
 
 #[test]
-fn a_lock_held_the_way_the_python_server_holds_it_keeps_the_server_out() {
+fn a_lock_held_on_the_state_directory_keeps_the_server_out() {
     let state = tempfile::tempdir().expect("state directory");
-    let _holder = lock_like_python(state.path());
+    let _holder = lock_like_a_server(state.path());
     let home = tempfile::tempdir().expect("home directory");
 
     let exit = run_to_exit(command(state.path(), free_port(), home.path()));
@@ -332,7 +332,7 @@ fn sigterm_ends_the_server_at_once_and_a_successor_takes_over_the_port_and_state
 
     assert_eq!(
         body(&second.get("/health")),
-        r#"{"service": "session-board"}"#
+        r#"{"service":"session-board"}"#
     );
 }
 
@@ -347,7 +347,7 @@ fn the_shutdown_request_with_no_page_open_ends_the_server_promptly() {
     let status = server.wait_for_exit(PROMPTLY);
 
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-    assert_eq!(body(&reply), r#"{"stopping": true}"#);
+    assert_eq!(body(&reply), r#"{"stopping":true}"#);
     assert!(status.success(), "{status}");
     assert!(asked.elapsed() < PROMPTLY);
 }
@@ -706,7 +706,7 @@ mod listen_addresses {
 
     fn assert_health(reply: &str) {
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-        assert_eq!(body(reply), r#"{"service": "session-board"}"#);
+        assert_eq!(body(reply), r#"{"service":"session-board"}"#);
     }
 
     fn wait_until(what: &str, within: Duration, mut done: impl FnMut() -> bool) {
@@ -1014,18 +1014,4 @@ mod listen_addresses {
         assert!(status.success(), "{status}");
         assert!(asked.elapsed() < STOP_TIMEOUT);
     }
-}
-
-#[test]
-fn a_setting_under_its_old_name_is_honoured_and_named_once_in_the_log() {
-    let server = Server::start_with(&[("SESSION_BOARD_HOST_NAMES", "old-name.test")]);
-    let host = format!("old-name.test:{}", server.port);
-
-    let health = server.get_from(Ipv4Addr::LOCALHOST.into(), &host, "/health");
-    assert!(health.starts_with("HTTP/1.1 200"), "{health}");
-
-    let log = stderr_after_shutdown(server);
-    let warning = "SESSION_BOARD_HOST_NAMES is the old name of the setting \
-                   AGENT_BOARD_HOST_NAMES";
-    assert_eq!(log.matches(warning).count(), 1, "{log}");
 }

@@ -19,15 +19,18 @@ const NONE: &str = "--none";
 ///
 /// # Errors
 ///
-/// Fails with a usage message for a directory that is missing or not UTF-8 and for
+/// Fails with a usage message for a directory that is empty or not UTF-8 and for
 /// `extra` arguments, and with the server's error when it rejects the request.
 pub fn run(
     ctx: &Context,
     sid: &str,
-    directory: Option<OsString>,
+    directory: OsString,
     extra: &[OsString],
 ) -> Result<ExitCode, Failure> {
-    let directory = directory.and_then(|directory| directory.into_string().ok());
+    let directory = directory
+        .into_string()
+        .ok()
+        .filter(|directory| !directory.is_empty());
     let (Some(directory), []) = (directory, extra) else {
         return Err(Failure::new(USAGE));
     };

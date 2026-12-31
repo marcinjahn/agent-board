@@ -10,7 +10,7 @@ async fn shutdown_answers_first_and_then_fires_the_handle() {
 
     let reply = board.post("/api/shutdown", &json!({})).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.text(), r#"{"stopping": true}"#);
+    assert_eq!(reply.text(), r#"{"stopping":true}"#);
     assert!(handle.is_cancelled());
     tokio::time::timeout(std::time::Duration::from_secs(5), handle.cancelled())
         .await

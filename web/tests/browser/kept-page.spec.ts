@@ -566,10 +566,7 @@ test(
     expect(typeof kept.readAt).toBe("number");
     expect(boards).toContain(kept.text);
     expect(kept.text).toContain("Five weeks");
-    expect(Object.keys(held.stored).sort()).toEqual([
-      "agent-board.carried-over",
-      "agent-board.kept-board./",
-    ]);
+    expect(Object.keys(held.stored)).toEqual(["agent-board.kept-board./"]);
     expect(held.ofWindow).toEqual([]);
     expect(held.databases).toEqual([]);
 

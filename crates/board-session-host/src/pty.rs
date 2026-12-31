@@ -2,14 +2,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::iter;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use board_core::forwarding;
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::{InputModes, Termios};
@@ -38,19 +36,6 @@ pub enum ProgramPid {
     /// Nothing, also when the session host itself was given one: the program is no session of the
     /// board, and neither is anything it runs.
     Withheld,
-}
-
-/// [`PROGRAM_PID_VARIABLE`], and its old name for what still reads that one.
-fn program_pid_names() -> impl Iterator<Item = String> {
-    iter::once(PROGRAM_PID_VARIABLE.to_owned())
-        .chain(forwarding::old_variable(PROGRAM_PID_VARIABLE))
-}
-
-/// The variables that give a program its process id `pid`.
-fn program_pid_variables(pid: u32) -> Vec<(String, String)> {
-    program_pid_names()
-        .map(|variable| (variable, pid.to_string()))
-        .collect()
 }
 
 /// The master side of a session's pseudo-terminal, and the path of its slave side.
@@ -201,15 +186,9 @@ pub fn run_trampoline(
     let mut command = Command::new(program);
     command.args(args);
     match program_pid {
-        ProgramPid::Given => {
-            command.envs(program_pid_variables(std::process::id()));
-        }
-        ProgramPid::Withheld => {
-            for variable in program_pid_names() {
-                command.env_remove(variable);
-            }
-        }
-    }
+        ProgramPid::Given => command.env(PROGRAM_PID_VARIABLE, std::process::id().to_string()),
+        ProgramPid::Withheld => command.env_remove(PROGRAM_PID_VARIABLE),
+    };
     command.exec()
 }
 
@@ -315,18 +294,6 @@ mod tests {
                 OsStr::new("--"),
                 OsStr::new("value"),
             ]
-        );
-    }
-
-    #[test]
-    fn a_program_is_given_its_process_id_under_both_names() {
-        assert_eq!(
-            program_pid_variables(42),
-            [
-                ("CLAUDE_AGENT_BOARD_PROGRAM_PID", "42"),
-                ("CLAUDE_SESSION_BOARD_PROGRAM_PID", "42"),
-            ]
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
         );
     }
 

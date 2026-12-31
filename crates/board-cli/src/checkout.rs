@@ -58,11 +58,7 @@ mod tests {
 
     #[test]
     fn the_root_is_the_parent_of_the_directory_holding_the_binary() {
-        for exe in [
-            "/opt/board/.bin/agent-board",
-            "/opt/board/bin/agent-board",
-            "/opt/board/.bin/session-board",
-        ] {
+        for exe in ["/opt/board/.bin/agent-board", "/opt/board/bin/agent-board"] {
             let checkout = Checkout::of_binary(Path::new(exe));
             assert_eq!(checkout.root(), Path::new("/opt/board"), "{exe}");
         }

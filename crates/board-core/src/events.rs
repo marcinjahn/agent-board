@@ -1,8 +1,7 @@
 //! The event log that measures how the user's input reaches the sessions.
 //!
 //! One JSON object per line in `events.jsonl`, rotated to `events.jsonl.1` when it would grow past
-//! [`ROTATE_AFTER_BYTES`]. The Python board writes and reads the same files, so the line format and
-//! the rotation rule are the same.
+//! [`ROTATE_AFTER_BYTES`].
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -287,11 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn lines_are_what_the_python_board_writes() {
+    fn an_event_is_one_compact_line_with_its_keys_in_order() {
         let directory = TempDir::new().expect("directory");
         let log = log_in(&directory);
 
-        // Python: record("handed_back", session="s-1", item=3, ref=12, kind="task", by='zażółć "q"')
         log.record(
             at(),
             "handed_back",
@@ -303,7 +301,6 @@ mod tests {
                 ("by", json!("zażółć \"q\"")),
             ],
         );
-        // Python: record("deploy_requested", url=..., outcome="refused", status=400, error="nope")
         log.record(
             at(),
             "deploy_requested",
@@ -318,9 +315,9 @@ mod tests {
         assert_eq!(
             fs::read_to_string(directory.path().join("events.jsonl")).expect("log"),
             concat!(
-                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "handed_back", "session": "s-1", "item": 3, "ref": 12, "kind": "task", "by": "za\u017c\u00f3\u0142\u0107 \"q\""}"#,
+                r#"{"at":"2025-12-15T07:05:45.123Z","event":"handed_back","session":"s-1","item":3,"ref":12,"kind":"task","by":"zażółć \"q\""}"#,
                 "\n",
-                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "deploy_requested", "url": "https://example.com/x", "outcome": "refused", "status": 400, "error": "nope"}"#,
+                r#"{"at":"2025-12-15T07:05:45.123Z","event":"deploy_requested","url":"https://example.com/x","outcome":"refused","status":400,"error":"nope"}"#,
                 "\n",
             )
         );
@@ -353,8 +350,8 @@ mod tests {
 
         log.record(at(), "c", []);
         log.record(at(), "d", []);
-        assert!(lines(&directory, "events.jsonl.1")[0].contains(r#""event": "b""#));
-        assert!(lines(&directory, "events.jsonl")[0].contains(r#""event": "d""#));
+        assert!(lines(&directory, "events.jsonl.1")[0].contains(r#""event":"b""#));
+        assert!(lines(&directory, "events.jsonl")[0].contains(r#""event":"d""#));
     }
 
     #[test]
@@ -388,6 +385,24 @@ mod tests {
         assert_eq!(
             events.into_iter().map(Value::Object).collect::<Vec<_>>(),
             [json!({"event": "old"}), json!({"event": "new", "n": 1.5})]
+        );
+    }
+
+    #[test]
+    fn the_log_of_an_installed_board_is_read() {
+        let directory = TempDir::new().expect("directory");
+        // A space after every comma and colon, and everything outside ASCII escaped.
+        fs::write(
+            directory.path().join("events.jsonl"),
+            "{\"at\": \"2025-12-15T07:05:45.123Z\", \"event\": \"handed_back\", \"by\": \"za\\u017c\\u00f3\\u0142\\u0107\"}\n",
+        )
+        .expect("log");
+
+        let events = log_in(&directory).recorded_events().expect("readable");
+
+        assert_eq!(
+            events.into_iter().map(Value::Object).collect::<Vec<_>>(),
+            [json!({"at": "2025-12-15T07:05:45.123Z", "event": "handed_back", "by": "zażółć"})]
         );
     }
 
@@ -439,8 +454,8 @@ mod tests {
         assert_eq!(
             lines(&directory, "events.jsonl"),
             [
-                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "delivered", "item": "a"}"#,
-                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "confirmed", "item": "b"}"#,
+                r#"{"at":"2025-12-15T07:05:45.123Z","event":"delivered","item":"a"}"#,
+                r#"{"at":"2025-12-15T07:05:45.123Z","event":"confirmed","item":"b"}"#,
             ]
         );
     }

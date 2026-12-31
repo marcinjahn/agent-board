@@ -15,15 +15,6 @@ pub(crate) fn read(path: &Path) -> Result<Option<String>, InstallError> {
     if_there(fs::read_to_string(path)).map_err(InstallError::io("read", path))
 }
 
-/// Reads a file, which may hold anything, with its permissions, or returns `None` if it does not
-/// exist.
-pub(super) fn read_bytes(path: &Path) -> Result<Option<(Vec<u8>, Permissions)>, InstallError> {
-    let content = fs::read(path).and_then(|content| Ok((content, fs::metadata(path)?)));
-    if_there(content)
-        .map(|read| read.map(|(content, metadata)| (content, metadata.permissions())))
-        .map_err(InstallError::io("read", path))
-}
-
 /// The result of an operation on something that may not exist.
 pub(crate) fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {

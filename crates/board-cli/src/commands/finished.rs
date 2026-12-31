@@ -27,6 +27,7 @@ pub fn run(
     if !extra.is_empty() {
         return Err(Failure::new(USAGE));
     }
+    let note = note.filter(|note| !note.is_empty());
     let body = json!({ "note": note }).to_string();
     Client::of_session(ctx)
         .request("POST", &format!("sessions/{sid}/finished"), Some(&body))

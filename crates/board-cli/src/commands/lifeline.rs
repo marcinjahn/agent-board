@@ -34,13 +34,10 @@ const ATTEMPTS: usize = 5;
 ///
 /// Fails with a usage message when an argument is not valid, and when the lifeline file cannot be
 /// opened.
-pub fn run(ctx: &Context, sid: Option<String>, pid: Option<String>) -> Result<ExitCode, Failure> {
-    let (Some(sid), Some(pid)) = (
-        sid.filter(|sid| is_valid_id(sid)),
-        pid.filter(|pid| is_pid(pid)),
-    ) else {
+pub fn run(ctx: &Context, sid: &str, pid: &str) -> Result<ExitCode, Failure> {
+    if !is_valid_id(sid) || !is_pid(pid) {
         return Err(Failure::new(USAGE));
-    };
+    }
     // A pid that does not fit a process id is one that is gone.
     let pid = pid.parse::<u32>().ok();
     let path = Store::new(&ctx.endpoint.state_dir).lifeline_file(&sid);

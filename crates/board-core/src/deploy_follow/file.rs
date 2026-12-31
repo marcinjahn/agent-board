@@ -212,6 +212,28 @@ mod tests {
     }
 
     #[test]
+    fn the_file_of_an_installed_board_is_read() {
+        let written = r#"{
+  "version": 1,
+  "readings": {
+    "entries": {},
+    "runs": [],
+    "templates": [],
+    "marks": [],
+    "counts": [
+      {
+        "remaining": 4000,
+        "reset": "2025-12-15T07:00:00.000Z"
+      }
+    ]
+  }
+}
+"#;
+        let readings = DeployReadings::decode(written.as_bytes()).unwrap();
+        assert_eq!(readings.counts[0].remaining, 4000);
+    }
+
+    #[test]
     fn a_file_that_is_not_understood_is_refused_with_a_sentence() {
         let mut more = stored(&full());
         more["readings"]["runs"][0]["more"] = 1.into();

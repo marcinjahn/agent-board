@@ -30,7 +30,7 @@ fn assert_refused(reply: &common::Reply, host: &str) {
         "{host}"
     );
     assert_eq!(
-        reply.body, br#"{"error": "open the board at http://127.0.0.1"}"#,
+        reply.body, br#"{"error":"open the board at http://127.0.0.1"}"#,
         "{host}"
     );
 }
@@ -284,7 +284,7 @@ async fn health_answers_its_exact_bytes() {
     let board = Harness::new();
     let reply = board.get("/health").await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, br#"{"service": "session-board"}"#);
+    assert_eq!(reply.body, br#"{"service":"session-board"}"#);
     assert_eq!(reply.headers[header::CONTENT_TYPE], "application/json");
 }
 
@@ -331,7 +331,7 @@ async fn other_methods_are_unsupported_whatever_else_is_wrong_with_the_request()
         let reply = board.send(request).await;
         assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{method}");
         assert_eq!(reply.headers[header::CONTENT_TYPE], "application/json");
-        let expected = format!(r#"{{"error": "unsupported method {method}"}}"#);
+        let expected = format!(r#"{{"error":"unsupported method {method}"}}"#);
         if method == Method::HEAD {
             // The router drops the body of a reply to HEAD, and keeps its length.
             assert_eq!(

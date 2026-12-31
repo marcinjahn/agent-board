@@ -15,8 +15,6 @@ const STAND_IN: &str =
     "#!/bin/sh\nprintf '%s:' \"$$\"\nfor arg in \"$@\"; do printf ' [%s]' \"$arg\"; done\necho\n";
 
 const SHIM_NAME: &str = "agent-board";
-/// The command's name from before the board was renamed.
-const OLD_SHIM_NAME: &str = "session-board";
 
 /// What the stand-in binary prints after its PID when the shim is run with `args`.
 fn printed_arguments(args: &[&str]) -> String {
@@ -33,10 +31,11 @@ impl FakeCheckout {
         let dir = TempDir::new().expect("a temporary directory");
         fs::create_dir(dir.path().join("bin")).expect("the bin directory");
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
-        for name in [SHIM_NAME, OLD_SHIM_NAME] {
-            fs::copy(sources.join(name), dir.path().join("bin").join(name))
-                .expect("a copy of a shim");
-        }
+        fs::copy(
+            sources.join(SHIM_NAME),
+            dir.path().join("bin").join(SHIM_NAME),
+        )
+        .expect("a copy of the shim");
         Self { dir }
     }
 
@@ -54,10 +53,6 @@ impl FakeCheckout {
 
     fn shim(&self) -> PathBuf {
         self.dir.path().join("bin").join(SHIM_NAME)
-    }
-
-    fn old_shim(&self) -> PathBuf {
-        self.dir.path().join("bin").join(OLD_SHIM_NAME)
     }
 }
 
@@ -161,35 +156,5 @@ fn the_binary_is_found_through_a_symlinked_shim() {
     let output = run(&link, &["arg"]);
 
     assert!(output.status.success());
-    assert_eq!(printed_by_stand_in(&output).1, printed_arguments(&["arg"]));
-}
-
-#[test]
-fn the_old_shim_runs_the_new_program_with_the_arguments_and_its_exit_code() {
-    let checkout = FakeCheckout::new().with_binary();
-    fs::write(checkout.binary(), format!("{STAND_IN}exit 7\n")).expect("a failing stand-in");
-    let args = ["", "two words", "*"];
-
-    let output = run(&checkout.old_shim(), &args);
-
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
-    assert_eq!(printed_by_stand_in(&output).1, printed_arguments(&args));
-}
-
-#[test]
-fn the_old_shim_works_through_a_link_and_from_another_directory() {
-    let checkout = FakeCheckout::new().with_binary();
-    let elsewhere = TempDir::new().expect("a temporary directory");
-    let link = elsewhere.path().join(OLD_SHIM_NAME);
-    symlink(checkout.old_shim(), &link).expect("a symlink to the old shim");
-
-    let output = Command::new(Path::new("./").join(OLD_SHIM_NAME))
-        .arg("arg")
-        .current_dir(elsewhere.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("the shim runs");
-
-    assert!(output.status.success(), "{output:?}");
     assert_eq!(printed_by_stand_in(&output).1, printed_arguments(&["arg"]));
 }

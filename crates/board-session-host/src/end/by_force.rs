@@ -542,23 +542,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_host_from_before_the_rename_is_ended() {
-        let fixture = Fixture::new();
-        let api = name("api");
-        fixture.leave_socket(&api);
-        let mut host = StandIn::program("session-board", &fixture, &api, LAUNCH_COMMAND, WAITS);
-        host.wait_for("ready");
-
-        let result = force(&fixture, &api, FORCE).await;
-
-        assert!(
-            matches!(result, Ok(EndedByForce::SessionHostEnded)),
-            "{result:?}"
-        );
-        assert_eq!(host.ending_signal(), Some(Signal::TERM.as_raw()));
-    }
-
-    #[tokio::test]
     async fn a_board_process_that_hosts_no_session_is_left_alone() {
         let fixture = Fixture::new();
         let api = name("api");

@@ -50,13 +50,13 @@ impl FieldOptions {
 pub fn run(
     ctx: &Context,
     sid: &str,
-    id: Option<String>,
+    id: &str,
     json: Option<String>,
     options: FieldOptions,
 ) -> Result<ExitCode, Failure> {
-    let Some(id) = id.filter(|id| is_valid_id(id)) else {
+    if !is_valid_id(id) {
         return Err(Failure::new(USAGE));
-    };
+    }
     if options.task.is_some() && options.phase.is_none() {
         return Err(Failure::new(
             "--task goes with --phase, which names the phase the task is of",
@@ -98,31 +98,4 @@ fn set_from_option(
             r#"give the {name} once, with {option} or as "{name}" in the JSON"#
         ))),
     }
-}
-
-/// Reads an argument that `item` ignores. Its own options are refused there, as
-/// [`current_session::ignored_argument`] refuses `--session`: they would be dropped in silence.
-///
-/// # Errors
-///
-/// Fails for any of these options.
-pub fn ignored_argument(value: &str) -> Result<String, &'static str> {
-    if is_option(value, "--phase") {
-        Err("--phase goes before the arguments that are ignored")
-    } else if is_option(value, "--task") {
-        Err("--task goes before the arguments that are ignored")
-    } else if is_option(value, "--deploy-ready") {
-        Err("--deploy-ready goes before the arguments that are ignored")
-    } else if is_option(value, "--no-deploy-ready") {
-        Err("--no-deploy-ready goes before the arguments that are ignored")
-    } else {
-        current_session::ignored_argument(value)
-    }
-}
-
-/// Whether `value` is `option`, with or without a value attached by `=`.
-fn is_option(value: &str, option: &str) -> bool {
-    value
-        .strip_prefix(option)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }

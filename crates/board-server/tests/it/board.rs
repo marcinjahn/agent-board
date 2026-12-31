@@ -39,10 +39,10 @@ async fn an_empty_state_directory_has_an_empty_board() {
     assert_eq!(
         reply.text(),
         concat!(
-            r#"{"sessions": [], "unreadable": [], "moved": {}, "starting": [], "#,
-            r#""images": {"maxBytes": 5242880, "#,
-            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}, "#,
-            r#""command": "agent-board"}"#,
+            r#"{"sessions":[],"unreadable":[],"moved":{},"starting":[],"#,
+            r#""images":{"maxBytes":5242880,"#,
+            r#""types":["image/png","image/jpeg","image/gif","image/webp"]},"#,
+            r#""command":"agent-board"}"#,
         )
     );
 }

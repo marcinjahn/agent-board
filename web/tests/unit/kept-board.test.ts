@@ -24,10 +24,6 @@ async function loaded(entries: Record<string, string> = {}) {
     },
   });
   vi.stubGlobal("location", { pathname: "/board/" });
-  /* It leaves a value of its own in the storage. */
-  vi.doMock("../../src/rules/storage-carry-over.ts", () => ({
-    carryOver: () => {},
-  }));
   const store = await import("../../src/stores/kept-board.ts");
   const keptText = () => {
     const kept = stored.get(KEY);

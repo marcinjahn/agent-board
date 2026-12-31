@@ -41,7 +41,7 @@ pub fn parse(text: &str) -> Result<Timestamp, InvalidTimestamp> {
     })
 }
 
-/// Seconds since the Unix epoch with a fractional part, like Python's `time.time()`.
+/// Seconds since the Unix epoch with a fractional part.
 #[must_use]
 pub fn epoch_seconds(at: Timestamp) -> f64 {
     #[expect(
@@ -109,7 +109,7 @@ pub mod optional_millis {
 mod tests {
     use super::*;
 
-    // 2025-12-15T07:05:45.123900Z; Python formats it as the expected texts below.
+    // 2025-12-15T07:05:45.123900Z
     fn instant() -> Timestamp {
         Timestamp::new(1_765_782_345, 123_900_000).expect("in range")
     }
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_utc_offsets_parse_like_python_fromisoformat() {
+    fn explicit_utc_offsets_are_parsed() {
         let expected = parse("2025-12-15T07:05:45Z").expect("valid");
         assert_eq!(parse("2025-12-15T07:05:45+00:00").expect("valid"), expected);
         assert_eq!(parse("2025-12-15T08:05:45+01:00").expect("valid"), expected);

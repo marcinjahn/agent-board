@@ -53,10 +53,7 @@ impl Context {
             control: ServerControl::from_env()?,
             systemctl: Systemctl::default(),
             authorization: env::var_os(SESSION_KEY_VARIABLE).and_then(|key| bearer(&key)),
-            control_sockets: control_socket_directory(
-                |name| env::var_os(name),
-                env::home_dir().as_deref(),
-            ),
+            control_sockets: control_socket_directory(|name| env::var_os(name)),
         })
     }
 

@@ -95,9 +95,9 @@ fn an_unknown_subcommand_prints_the_usage_and_fails() {
 #[test]
 fn a_known_subcommand_with_any_arguments_reaches_its_command() {
     for args in [
-        &["item"][..],
+        &["item", ".x"][..],
         &["done", ".x"],
-        &["done", ".x", "a", "note", "--more"],
+        &["done", ".x", "a note"],
     ] {
         let output = agent_board(args, "47001");
         assert_eq!(

@@ -2,9 +2,9 @@
 //! that of one opening, and finding one that is still attached.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 use board_core::procfs;
 use board_desktop::placement::{SessionWatch, Stopped};
@@ -89,12 +89,7 @@ fn binary_of(launcher: &Path) -> Option<PathBuf> {
 /// does not show one.
 fn sockets_of(pid: u32) -> Option<SocketDirectory> {
     let environment = fs::read(format!("/proc/{pid}/environ")).ok()?;
-    let lookup = |name: &str| variable(&environment, name);
-    let home = lookup("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .or_else(env::home_dir);
-    SocketDirectory::from_lookup(lookup, home.as_deref()).ok()
+    SocketDirectory::from_lookup(|name| variable(&environment, name)).ok()
 }
 
 /// The value of the variable `name` in `environment`, as `/proc` gives it.

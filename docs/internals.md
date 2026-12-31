@@ -10,10 +10,6 @@ in [internals/tests.md](internals/tests.md). Everything else is here.
 A session started with `agent-board launch` is told how to use the board by the start note; a
 plain `claude` gets nothing. No test runs real `claude`.
 
-The board was called `session-board` before. Which old variable, directory, file or unit stands for
-a new one is decided in `board_core::forwarding` alone: no other code may look for an old directory
-by itself, and `install`'s carry over takes the old name from there.
-
 ## The start note
 
 A launched session gets the start note from the `start-note` entry of the hook set (`hook_set.rs`).

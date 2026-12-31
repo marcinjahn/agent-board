@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::Value;
 
 use crate::board::{Board, NotABoard};
-use crate::json::{python_repr, to_file_text};
+use crate::json::to_file_text;
 use crate::lifeline;
 use crate::state_directory::{BOARDS, LIFELINES, UNFINISHED_EXTENSION};
 
@@ -25,11 +25,7 @@ pub const BOARD_VERSION: u64 = 1;
 enum FormatVersionError {
     #[error("it has no format version, and this board server reads version {BOARD_VERSION} only")]
     Missing,
-    #[error(
-        "its format version is {}, and this board server reads version {max} only",
-        python_repr(.0),
-        max = BOARD_VERSION
-    )]
+    #[error("its format version is {0}, and this board server reads version {BOARD_VERSION} only")]
     Other(Value),
 }
 
@@ -546,6 +542,41 @@ mod tests {
     }
 
     #[test]
+    fn a_board_file_of_an_installed_board_is_read_and_keeps_what_it_holds() {
+        let (_directory, store) = store();
+        // One space of indentation, and everything outside ASCII escaped.
+        let written = r#"{
+ "version": 1,
+ "seq": 3,
+ "session": {
+  "title": "Wyb\u00f3r \ud83d\ude00",
+  "x-unknown": []
+ },
+ "items": {
+  "b": {
+   "kind": "note"
+  },
+  "a": {
+   "kind": "note"
+  }
+ }
+}"#;
+        put(&store, "s", written);
+
+        let board = store.load("s").expect("readable");
+        store.save("s", &board).expect("saved");
+
+        let saved = fs::read_to_string(store.board_file("s")).expect("file");
+        let expected = json!({
+            "version": 1,
+            "seq": 3,
+            "session": {"title": "Wybór 😀", "x-unknown": []},
+            "items": {"b": {"kind": "note"}, "a": {"kind": "note"}},
+        });
+        assert_eq!(saved, to_file_text(&expected));
+    }
+
+    #[test]
     fn a_session_without_a_board_has_none_yet() {
         let (_directory, store) = store();
         let error = store.load("s").expect_err("no board");
@@ -580,19 +611,18 @@ mod tests {
     #[test]
     fn a_board_in_another_format_version_is_unreadable() {
         let (_directory, store) = store();
-        let cases = [
+        for (version, shown) in [
             (json!(0), "0"),
             (json!(2), "2"),
             (json!(4_000_000_000_000_u64), "4000000000000"),
             (json!(-1), "-1"),
             (json!(1.0), "1.0"),
-            (json!("1"), "'1'"),
-            (json!(null), "None"),
-            (json!(true), "True"),
+            (json!("1"), r#""1""#),
+            (json!(null), "null"),
+            (json!(true), "true"),
             (json!([1]), "[1]"),
-            (json!({"v": 1}), "{'v': 1}"),
-        ];
-        for (version, repr) in cases {
+            (json!({"v": 1}), r#"{"v":1}"#),
+        ] {
             put_json(
                 &store,
                 "s",
@@ -600,7 +630,9 @@ mod tests {
             );
             assert_eq!(
                 reason(&store, "s"),
-                format!("its format version is {repr}, and this board server reads version 1 only")
+                format!(
+                    "its format version is {shown}, and this board server reads version 1 only"
+                )
             );
         }
     }
@@ -717,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_writes_the_python_text_and_leaves_no_temporary_file() {
+    fn saving_writes_the_file_text_and_leaves_no_temporary_file() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = Store::new(directory.path());
         let value = json!({

@@ -1,9 +1,8 @@
-use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
+use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, is_filled, without};
 use board_core::commands;
 use board_core::delivery;
 use board_core::deployments::ITEM_WRITE_REFUSAL;
 use board_core::item_write::{self, Write};
-use board_core::json::{is_truthy, python_repr};
 use board_core::reports;
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery;
@@ -11,7 +10,6 @@ use board_core::views::DEPLOYMENTS;
 use serde_json::Value;
 
 use crate::error::Error;
-use crate::python;
 use crate::routes::Id;
 use crate::state::Locked;
 
@@ -222,15 +220,12 @@ pub(crate) fn mark_done_by_agent(
     }
     let note = body
         .get("note")
-        .filter(|note| is_truthy(note))
+        .filter(|note| is_filled(note))
         .map_or_else(String::new, |note| {
             let text = note
                 .as_str()
-                .map_or_else(|| python_repr(note), str::to_owned);
-            python::strip(&text)
-                .chars()
-                .take(AGENT_NOTE_MAX_CHARS)
-                .collect()
+                .map_or_else(|| note.to_string(), str::to_owned);
+            text.trim().chars().take(AGENT_NOTE_MAX_CHARS).collect()
         });
     let mut given = Fields::new();
     given.insert("done".to_owned(), true.into());
@@ -284,7 +279,7 @@ fn check_options(options: &Value) -> Result<(), Error> {
                 option
                     .get("label")
                     .and_then(Value::as_str)
-                    .is_some_and(|label| !python::strip(label).is_empty())
+                    .is_some_and(|label| !label.trim().is_empty())
                     && option.get("detail").is_none_or(Value::is_string)
             })
         })
@@ -318,7 +313,7 @@ fn plan_id_to_store(field: &str, of: &str, value: &Value) -> Result<Value, Error
     }
     value
         .as_str()
-        .map(python::strip)
+        .map(str::trim)
         .filter(|id| {
             !id.is_empty() && !id.contains(LINE_BREAKS) && id.chars().count() <= PLAN_ID_MAX_CHARS
         })
@@ -360,9 +355,9 @@ fn item_as_written(board: &Board, item_id: &Id, written: &Fields) -> Fields {
 /// request needs no name: the page calls it by the pull request. `item` is the item as the write
 /// leaves it.
 fn check_link_is_named(item: &Fields, written: &Fields) -> Result<(), Error> {
-    let named = item.get("linkLabel").is_some_and(is_truthy);
+    let named = item.get("linkLabel").is_some_and(is_filled);
     let exempt = item.get("kind").and_then(Value::as_str) == Some("pr");
-    if written.get("url").is_some_and(is_truthy) && !named && !exempt {
+    if written.get("url").is_some_and(is_filled) && !named && !exempt {
         return Err(Error::bad_request(
             "say in linkLabel what the url leads to, so the page can name its link",
         ));

@@ -3,8 +3,6 @@
 
 use std::fmt::Write as _;
 
-use board_core::config::BOARD_NAME;
-use board_core::forwarding::OLD_BOARD_NAME;
 use board_session_host::client;
 use board_session_host::list::{self, ListError, Listed, ListedState};
 use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionKind};
@@ -35,27 +33,6 @@ pub enum SessionsNotEnded {
 /// [`SessionsNotEnded::Unknown`] when the directory cannot be read.
 pub fn require_none(dir: &SocketDirectory) -> Result<(), SessionsNotEnded> {
     refuse_any(client::run(list::list(dir))?)
-}
-
-/// As [`require_none`], also looking beside `dir` under each name an install has had: a session
-/// started before the names changed keeps its socket in the directory of the old name.
-///
-/// # Errors
-///
-/// As [`require_none`].
-pub fn require_none_under_any_name(dir: &SocketDirectory) -> Result<(), SessionsNotEnded> {
-    let mut paths = vec![dir.path().to_owned()];
-    for name in [OLD_BOARD_NAME, BOARD_NAME] {
-        let path = dir.path().with_file_name(name);
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    let mut listed = Vec::new();
-    for path in paths {
-        listed.extend(client::run(list::list(&SocketDirectory::new(path)))?);
-    }
-    refuse_any(listed)
 }
 
 fn refuse_any(listed: Vec<Listed>) -> Result<(), SessionsNotEnded> {

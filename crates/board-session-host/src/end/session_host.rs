@@ -13,16 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use board_core::config::BOARD_NAME;
-use board_core::forwarding::OLD_BOARD_NAME;
 use rustix::process::{Signal, geteuid};
 
 use super::process::Process;
 use crate::host::{LAUNCH_COMMAND, LAUNCH_SHELL_COMMAND};
 use crate::socket_dir::{SessionName, SocketDirectory};
 
-/// The file names of the executable a session host runs: one started before the board was renamed
-/// keeps the old name for as long as it lives.
-const EXECUTABLES: [&str; 2] = [BOARD_NAME, OLD_BOARD_NAME];
 /// The commands whose process is a session host.
 const COMMANDS: [&str; 2] = [LAUNCH_COMMAND, LAUNCH_SHELL_COMMAND];
 /// What the kernel adds to the path of an executable that was removed or replaced.
@@ -196,11 +192,7 @@ fn check_program(pid: u32) -> Result<(), NoSessionHost> {
     let command = command_line.split(|&byte| byte == 0).nth(1);
     // The arguments of another program may hold anything, so they are not shown.
     let command = match command {
-        Some(command)
-            if EXECUTABLES
-                .iter()
-                .any(|&name| path.file_name() == Some(OsStr::new(name))) =>
-        {
+        Some(command) if path.file_name() == Some(OsStr::new(BOARD_NAME)) => {
             if COMMANDS.iter().any(|name| command == name.as_bytes()) {
                 return Ok(());
             }

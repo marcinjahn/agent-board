@@ -354,9 +354,7 @@ fn a_pid_too_big_for_a_process_is_a_process_that_is_gone() {
 fn a_lifeline_with_wrong_arguments_is_a_usage_error() {
     let env = Env::new();
     for args in [
-        &["lifeline"][..],
-        &["lifeline", "s1"],
-        &["lifeline", "", "1"],
+        &["lifeline", "", "1"][..],
         &["lifeline", "s1", ""],
         &["lifeline", "a/b", "1"],
         &["lifeline", ".s", "1"],

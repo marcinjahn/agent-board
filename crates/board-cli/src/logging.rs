@@ -1,5 +1,4 @@
-//! The server's log: one line per event on the standard error stream, as the Python server wrote
-//! them.
+//! The server's log: one line per event on the standard error stream.
 
 use std::fmt;
 use std::io;

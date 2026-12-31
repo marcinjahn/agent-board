@@ -14,7 +14,6 @@ use serde::Deserialize;
 
 use crate::handlers::events::DERIVED_STATE;
 use crate::plan_answers::PlanAnswers;
-use crate::python;
 
 /// The facts of one session at one moment. The summary and the whole plan are both told from
 /// these, so that they agree.
@@ -108,7 +107,7 @@ fn handed_back_item(id: &str, item: &Item<&Fields>) -> Option<HandedBackItem> {
 /// The id of a phase or a task as an item names it.
 fn plan_id(field: Option<&str>) -> Option<&str> {
     // A board file edited by hand may hold what no write would store.
-    field.map(python::strip).filter(|id| !id.is_empty())
+    field.map(str::trim).filter(|id| !id.is_empty())
 }
 
 #[cfg(test)]

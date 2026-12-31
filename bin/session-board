@@ -1,4 +1,0 @@
-#!/bin/sh
-# The command's name from before the board was renamed: sessions started then, and what was
-# written for them, still call it.
-exec "$(dirname "$(readlink -f "$0")")/agent-board" "$@"

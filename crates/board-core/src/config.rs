@@ -6,10 +6,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::forwarding;
 use crate::listen::ListenAddresses;
 use crate::local_name::LocalName;
-use crate::settings::{OldNameUsed, Setting, Settings};
+use crate::settings::{Setting, Settings};
 use crate::start_location::{CageMode, StartLocation, UnknownCageMode};
 use crate::task_changes::{DenyList, PatternError};
 
@@ -181,7 +180,7 @@ impl Endpoint {
             None => home
                 .ok_or(ConfigError::UnknownHome)?
                 .join(".claude")
-                .join(forwarding::install_name(home)),
+                .join(BOARD_NAME),
         };
         Ok(Self {
             state_dir,
@@ -542,20 +541,19 @@ impl StartSettings {
 impl Config {
     /// Reads the configuration from the process environment and the user's home directory, and
     /// the local name of this machine from its host name. A machine renamed later is picked up
-    /// at the next start. The variables that were read under their old names are returned with it.
+    /// at the next start.
     ///
     /// # Errors
     ///
     /// Returns [`ConfigError`] when a variable does not parse, or when the state or projects
     /// directory is not set and the home directory is unknown.
-    pub fn from_env() -> Result<(Self, Vec<OldNameUsed>), ConfigError> {
+    pub fn from_env() -> Result<Self, ConfigError> {
         let settings = Settings::new(|name: &str| std::env::var(name).ok());
         let config = Self::read(&settings, std::env::home_dir().as_deref())?;
-        let config = Self {
+        Ok(Self {
             listen: config.listen.with_local_name(LocalName::of_this_machine()),
             ..config
-        };
-        Ok((config, settings.old_names_used()))
+        })
     }
 
     /// Reads the configuration through `lookup`, which returns the value of a variable if it is
@@ -613,7 +611,7 @@ impl Config {
             )
             .allow_public_addresses(allow_public_addresses),
             search_path: settings.value(SEARCH_PATH).map(OsString::from),
-            control_sockets: read_control_socket_directory(settings, home),
+            control_sockets: read_control_socket_directory(settings),
             start: StartSettings::read(settings, home)?,
             push: PushSettings::read(settings, home)?,
             usage: UsageSettings::read(settings)?,
@@ -632,23 +630,20 @@ impl Config {
 /// The directory of the control sockets of the running controllable sessions:
 /// `<runtime>/agent-board`, where `<runtime>` is `AGENT_BOARD_RUNTIME_DIR` or else
 /// `XDG_RUNTIME_DIR`. `lookup` returns the value of a variable if it is set, and an empty value
-/// counts as unset. `home` is the user's home directory, if known, whose install names the
-/// directory. `None` when neither variable is set.
+/// counts as unset. `None` when neither variable is set.
 pub fn control_socket_directory<T: AsRef<OsStr>>(
     lookup: impl Fn(&str) -> Option<T>,
-    home: Option<&Path>,
 ) -> Option<PathBuf> {
-    read_control_socket_directory(&Settings::new(lookup), home)
+    read_control_socket_directory(&Settings::new(lookup))
 }
 
 fn read_control_socket_directory<T: AsRef<OsStr>>(
     settings: &Settings<impl Fn(&str) -> Option<T>>,
-    home: Option<&Path>,
 ) -> Option<PathBuf> {
     let runtime = settings
         .value(RUNTIME_DIR_VARIABLE)
         .or_else(|| settings.value(XDG_RUNTIME_DIR_VARIABLE))?;
-    Some(Path::new(&runtime).join(forwarding::install_name(home)))
+    Some(Path::new(&runtime).join(BOARD_NAME))
 }
 
 /// Reads the server port through `lookup`, which returns the value of a variable if it is set. It
@@ -987,39 +982,32 @@ mod tests {
 
     #[test]
     fn the_board_runtime_variable_wins_over_the_xdg_runtime_directory() {
-        let directory = control_socket_directory(
-            |name| match name {
-                RUNTIME_DIR_VARIABLE => Some("/tmp/board"),
-                XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
-                _ => None,
-            },
-            None,
-        );
+        let directory = control_socket_directory(|name| match name {
+            RUNTIME_DIR_VARIABLE => Some("/tmp/board"),
+            XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
+            _ => None,
+        });
 
         assert_eq!(directory, Some(PathBuf::from("/tmp/board/agent-board")));
     }
 
     #[test]
     fn the_xdg_runtime_directory_alone_places_the_control_sockets() {
-        let directory = control_socket_directory(
-            |name| (name == XDG_RUNTIME_DIR_VARIABLE).then_some("/run/user/1000"),
-            None,
-        );
+        let directory = control_socket_directory(|name| {
+            (name == XDG_RUNTIME_DIR_VARIABLE).then_some("/run/user/1000")
+        });
 
         assert_eq!(directory, Some(PathBuf::from("/run/user/1000/agent-board")));
     }
 
     #[test]
     fn an_empty_runtime_variable_counts_as_unset_for_the_control_sockets() {
-        let falls_back = control_socket_directory(
-            |name| match name {
-                RUNTIME_DIR_VARIABLE => Some(""),
-                XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
-                _ => None,
-            },
-            None,
-        );
-        let both_empty = control_socket_directory(|_| Some(""), None);
+        let falls_back = control_socket_directory(|name| match name {
+            RUNTIME_DIR_VARIABLE => Some(""),
+            XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
+            _ => None,
+        });
+        let both_empty = control_socket_directory(|_| Some(""));
 
         assert_eq!(
             falls_back,
@@ -1030,7 +1018,7 @@ mod tests {
 
     #[test]
     fn no_runtime_directory_means_no_control_sockets() {
-        assert_eq!(control_socket_directory(|_| None::<OsString>, None), None);
+        assert_eq!(control_socket_directory(|_| None::<OsString>), None);
     }
 
     #[test]
@@ -1859,30 +1847,26 @@ mod tests {
 
     #[test]
     fn a_board_with_its_own_state_directory_needs_its_own_private_one_for_push() {
-        for state in [STATE, "SESSION_BOARD_STATE"] {
-            let settings = push(&[(state, "/srv/board"), (PUSH_NOTIFICATIONS, "1")]);
-            assert_eq!(
-                settings.notifications,
-                PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
-                "{state}"
-            );
-            assert_eq!(settings.private_directory, None, "{state}");
+        let settings = push(&[(STATE, "/srv/board"), (PUSH_NOTIFICATIONS, "1")]);
+        assert_eq!(
+            settings.notifications,
+            PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory)
+        );
+        assert_eq!(settings.private_directory, None);
 
-            let settings = push(&[(state, "/srv/board")]);
-            assert_eq!(
-                settings.notifications,
-                PushNotifications::Off(PushOff::NotOn),
-                "{state}"
-            );
-            assert_eq!(settings.private_directory, None, "{state}");
+        let settings = push(&[(STATE, "/srv/board")]);
+        assert_eq!(
+            settings.notifications,
+            PushNotifications::Off(PushOff::NotOn)
+        );
+        assert_eq!(settings.private_directory, None);
 
-            let settings = push(&[
-                (state, "/srv/board"),
-                (PUSH_NOTIFICATIONS, "1"),
-                (PRIVATE_DIR, "/srv/private"),
-            ]);
-            assert_eq!(settings.notifications, on("/srv/private"), "{state}");
-        }
+        let settings = push(&[
+            (STATE, "/srv/board"),
+            (PUSH_NOTIFICATIONS, "1"),
+            (PRIVATE_DIR, "/srv/private"),
+        ]);
+        assert_eq!(settings.notifications, on("/srv/private"));
         assert_eq!(PushOff::NotOn.reason(), "the setting is not on");
         assert_eq!(
             PushOff::OwnStateWithoutPrivateDirectory.reason(),
@@ -2042,12 +2026,6 @@ mod tests {
         }
     }
 
-    fn home_with_an_old_install() -> tempfile::TempDir {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(home.path().join(".claude/session-board")).unwrap();
-        home
-    }
-
     fn load_in(home: &Path, variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
         Config::from_lookup(
             |name| {
@@ -2061,66 +2039,26 @@ mod tests {
     }
 
     #[test]
-    fn an_old_install_keeps_its_default_directories() {
-        let home = home_with_an_old_install();
-
-        let config = load_in(home.path(), &[(XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000")])
-            .expect("defaults are valid");
-
-        assert_eq!(config.state_dir, home.path().join(".claude/session-board"));
-        assert_eq!(
-            config.control_sockets,
-            Some(PathBuf::from("/run/user/1000/session-board"))
-        );
-    }
-
-    #[test]
-    fn a_set_directory_wins_on_an_old_install_under_either_name() {
-        let home = home_with_an_old_install();
-
-        for (state, runtime) in [
-            (STATE, RUNTIME_DIR_VARIABLE),
-            ("SESSION_BOARD_STATE", "SESSION_BOARD_RUNTIME_DIR"),
-        ] {
-            let config = load_in(
-                home.path(),
-                &[
-                    (state, "/srv/board"),
-                    (runtime, "/tmp/board"),
-                    (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
-                ],
-            )
-            .expect("valid");
-
-            assert_eq!(config.state_dir, PathBuf::from("/srv/board"));
-            assert_eq!(
-                config.control_sockets,
-                Some(PathBuf::from("/tmp/board/session-board"))
-            );
-        }
-    }
-
-    #[test]
-    fn every_setting_is_read_under_its_old_name() {
-        let home = home_with_an_old_install();
-        let old = [
-            ("SESSION_BOARD_STATE", "/srv/board"),
-            ("SESSION_BOARD_PORT", "8080"),
-            ("SESSION_BOARD_RUNTIME_DIR", "/tmp/board"),
-            ("SESSION_BOARD_PROJECTS_DIR", "/srv/projects"),
-            ("SESSION_BOARD_DEPLOY_OWNERS", "acme"),
-            ("SESSION_BOARD_LISTEN_ADDRESSES", "10.0.0.2"),
-            ("SESSION_BOARD_HOST_NAMES", "board.lan"),
-            ("SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES", "yes"),
-            ("SESSION_BOARD_START_WINDOW", "0"),
-            ("SESSION_BOARD_TERMINAL", "foot"),
-            ("SESSION_BOARD_WINDOW_MANAGER", "plain"),
-            ("SESSION_BOARD_SESSION_OUTPUT", "DP-3"),
-            ("SESSION_BOARD_CAGE_WORK_ROOTS", "/work"),
-            ("SESSION_BOARD_TASK_ACTIVITY", "off"),
+    fn every_setting_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let variables = [
+            ("AGENT_BOARD_STATE", "/srv/board"),
+            ("AGENT_BOARD_PORT", "8080"),
+            ("AGENT_BOARD_RUNTIME_DIR", "/tmp/board"),
+            ("AGENT_BOARD_PROJECTS_DIR", "/srv/projects"),
+            ("AGENT_BOARD_DEPLOY_OWNERS", "acme"),
+            ("AGENT_BOARD_LISTEN_ADDRESSES", "10.0.0.2"),
+            ("AGENT_BOARD_HOST_NAMES", "board.lan"),
+            ("AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES", "yes"),
+            ("AGENT_BOARD_START_WINDOW", "0"),
+            ("AGENT_BOARD_TERMINAL", "foot"),
+            ("AGENT_BOARD_WINDOW_MANAGER", "plain"),
+            ("AGENT_BOARD_SESSION_OUTPUT", "DP-3"),
+            ("AGENT_BOARD_CAGE_WORK_ROOTS", "/work"),
+            ("AGENT_BOARD_TASK_ACTIVITY", "off"),
         ];
 
-        let config = load_in(home.path(), &old).expect("valid");
+        let config = load_in(home.path(), &variables).expect("valid");
 
         assert_eq!(
             config,
@@ -2131,7 +2069,7 @@ mod tests {
                 deploy_owners: owners(&["acme"]),
                 listen: ListenAddresses::new(vec![ip("10.0.0.2")], vec!["board.lan".to_owned()])
                     .allow_public_addresses(true),
-                control_sockets: Some(PathBuf::from("/tmp/board/session-board")),
+                control_sockets: Some(PathBuf::from("/tmp/board/agent-board")),
                 search_path: None,
                 start: StartSettings {
                     open_window: false,
@@ -2155,28 +2093,24 @@ mod tests {
     #[test]
     fn an_error_names_the_variable_that_was_read() {
         for (variable, value, message) in [
-            ("SESSION_BOARD_PORT", "x", "must be a port number"),
+            ("AGENT_BOARD_PORT", "x", "must be a port number"),
             (
-                "SESSION_BOARD_LISTEN_ADDRESSES",
+                "AGENT_BOARD_LISTEN_ADDRESSES",
                 "lan",
                 "must list IP addresses",
             ),
-            ("SESSION_BOARD_HOST_NAMES", "a_b", "must list host names"),
+            ("AGENT_BOARD_HOST_NAMES", "a_b", "must list host names"),
             (
-                "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES",
+                "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES",
                 "maybe",
                 "must be 1, true",
             ),
             (
-                "SESSION_BOARD_WINDOW_MANAGER",
+                "AGENT_BOARD_WINDOW_MANAGER",
                 "sway",
                 "must be umbriel or plain",
             ),
-            (
-                "SESSION_BOARD_CAGE_WORK_ROOTS",
-                "code",
-                "must list absolute",
-            ),
+            ("AGENT_BOARD_CAGE_WORK_ROOTS", "code", "must list absolute"),
         ] {
             let error = load(&[(variable, value)])
                 .expect_err("not valid")

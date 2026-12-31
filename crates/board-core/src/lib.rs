@@ -16,7 +16,6 @@ pub mod deployments;
 pub mod derived_state;
 pub mod dialog;
 pub mod events;
-pub mod forwarding;
 pub mod hub_message;
 pub mod id;
 pub mod initiative;

@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use board_core::forwarding;
-
 use super::{Action, InstallContext, InstallError, text_file};
 
 const DEFAULT_ENV_FILE: &str = "\
@@ -96,17 +94,9 @@ const DEFAULT_ENV_FILE: &str = "\
 /// Fails when a path cannot be written into a unit, nothing being written then, or when a
 /// file cannot be read or written.
 pub fn install(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
-    install_named(ctx, forwarding::install_name(Some(&ctx.home)))
-}
-
-/// As [`install`], with the files of an install that goes by `install_name`.
-pub(super) fn install_named(
-    ctx: &InstallContext,
-    install_name: &str,
-) -> Result<Vec<Action>, InstallError> {
-    let env_file = ctx.env_file_path_of(install_name);
+    let env_file = ctx.env_file_path();
     let unit = unit_text(&ctx.repo_root, &env_file)?;
-    let unit_path = ctx.unit_path_of(install_name);
+    let unit_path = ctx.unit_path();
 
     let unit_action = match text_file::read(&unit_path)? {
         Some(current) if current == unit => Action::UnitUnchanged { path: unit_path },
@@ -132,7 +122,7 @@ pub(super) fn install_named(
 /// `Restart=always` brings the server back after it exits cleanly, as it does for a shutdown
 /// request. `StartLimitIntervalSec=0` stops systemd from giving up on a server that keeps
 /// crashing, which would leave `systemctl --user start` refusing to start it.
-pub(super) fn unit_text(repo_root: &Path, env_file: &Path) -> Result<String, InstallError> {
+fn unit_text(repo_root: &Path, env_file: &Path) -> Result<String, InstallError> {
     let repo = unit_path_text(repo_root)?;
     let env_file = unit_path_text(env_file)?;
     Ok(format!(

@@ -36,7 +36,7 @@ async fn the_default_configuration_is_reachable_on_loopback_only() {
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(
         reply.text(),
-        r#"{"addresses": [{"address": "127.0.0.1", "kind": "loopback", "class": "private", "url": "http://127.0.0.1:47433/", "listening": true}], "publicAddressesAllowed": false, "wildcardConfigured": false}"#
+        r#"{"addresses":[{"address":"127.0.0.1","kind":"loopback","class":"private","url":"http://127.0.0.1:47433/","listening":true}],"publicAddressesAllowed":false,"wildcardConfigured":false}"#
     );
 }
 

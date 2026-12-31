@@ -1,19 +1,19 @@
 //! The board of one session, its items and the deliveries of what the user handed back.
 //!
 //! Board files are open-ended JSON: a session or the page may store fields this code knows
-//! nothing about, and the Python board, which writes the same files, keeps them and their order
-//! through every read-modify-write. A struct with `#[serde(flatten)]` for the unknown fields
+//! nothing about, which every read-modify-write keeps, in their order. A struct with `#[serde(flatten)]` for the unknown fields
 //! cannot do that, since it writes its known fields first and the rest after them, which moves
 //! keys. So the board, its session, its items and their parts are newtype views over an
 //! order-preserving JSON object, with typed getters and setters for the fields that are known.
 //! Do not turn them into structs.
 //!
 //! The views are generic over how they hold their object, so that the same getters serve a view
-//! that borrows it, one that borrows it mutably and one that owns it. Python's weak typing is
-//! part of the behaviour, so a getter takes a field of the wrong type for an absent one, and a
-//! flag is whatever Python takes to be true. The one exception is what the user handed back on an
-//! item that awaits them: a value there that is set but no object leaves it unknown whether the
-//! item was handed back, so everything that needs to know fails with [`MalformedItem`].
+//! that borrows it, one that borrows it mutably and one that owns it. What a session writes is
+//! not checked for its types, so a getter takes a field of the wrong type for an absent one, and
+//! a flag is set by any value that [`is_filled`]. The one exception is what the user handed back
+//! on an item that awaits them: a value there that is filled but no object leaves it unknown
+//! whether the item was handed back, so everything that needs to know fails with
+//! [`MalformedItem`].
 
 use std::borrow::{Borrow, BorrowMut};
 
@@ -21,7 +21,6 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::deployments::REQUESTED;
-use crate::json::is_truthy;
 use crate::pull_request::PullRequest;
 use crate::typed_delivery::TypedState;
 use crate::views;
@@ -68,6 +67,19 @@ pub const ITEM_DERIVED: [&str; 13] = [
 /// when the delivery is stored anew.
 const DELIVERY_FIELDS: [&str; 4] = ["ref", "confirmed", "typed", "typedAt"];
 
+/// Whether a stored value says anything: `null`, `false`, zero and anything empty do not.
+#[must_use]
+pub fn is_filled(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_none_or(|float| float != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+    }
+}
+
 /// Typed reads of a field, where one of the wrong type reads as absent.
 trait FieldAccess {
     fn str_field(&self, key: &str) -> Option<&str>;
@@ -85,7 +97,7 @@ impl FieldAccess for Fields {
     }
 
     fn is_set(&self, key: &str) -> bool {
-        self.get(key).is_some_and(is_truthy)
+        self.get(key).is_some_and(is_filled)
     }
 }
 
@@ -382,7 +394,7 @@ impl<F: Borrow<Fields>> Item<F> {
     pub fn handed_back(&self, item_id: &str) -> Result<bool, MalformedItem> {
         match self.get("user") {
             Some(Value::Object(user)) => Ok(User::new(user).completes(self.kind())),
-            Some(user) if is_truthy(user) => Err(MalformedItem(item_id.to_owned())),
+            Some(user) if is_filled(user) => Err(MalformedItem(item_id.to_owned())),
             _ => Ok(false),
         }
     }
@@ -994,6 +1006,36 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn nothing_zero_and_the_empty_are_not_filled() {
+        for value in [
+            json!(null),
+            json!(false),
+            json!(0),
+            json!(0.0),
+            json!(-0.0),
+            json!(""),
+            json!([]),
+            json!({}),
+        ] {
+            assert!(!is_filled(&value), "{value}");
+        }
+        for value in [
+            json!(true),
+            json!(1),
+            json!(-1),
+            json!(0.5),
+            json!(u64::MAX),
+            json!(" "),
+            json!("0"),
+            json!("false"),
+            json!([null]),
+            json!({"": null}),
+        ] {
+            assert!(is_filled(&value), "{value}");
+        }
+    }
 
     #[test]
     fn the_custom_title_wins_over_the_automatic_title() {

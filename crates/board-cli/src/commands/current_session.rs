@@ -50,20 +50,6 @@ pub fn keep_alive(ctx: &Context, sid: &str) {
     }
 }
 
-/// Reads an argument that its command ignores. `clap` takes every argument after the first ignored
-/// one as ignored too, so the option is refused there: the command would act on the wrong session.
-///
-/// # Errors
-///
-/// Fails for the option.
-pub fn ignored_argument(value: &str) -> Result<String, &'static str> {
-    if value == "--session" || value.starts_with("--session=") {
-        Err("--session goes before the arguments that are ignored")
-    } else {
-        Ok(value.to_owned())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 
 use tempfile::TempDir;
@@ -38,8 +38,8 @@ fn a_cage_is_refused_and_nothing_is_written() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "error: install runs on the host, not inside a cage: it edits your Claude Code settings, \
-         which a cage cannot change\n"
+        "error: install runs on the host, not inside a cage: it sets up your systemd user service, \
+         which a cage cannot reach\n"
     );
     assert_eq!(output.stdout, b"");
     assert_eq!(
@@ -52,7 +52,7 @@ fn a_cage_is_refused_and_nothing_is_written() {
 }
 
 #[test]
-fn the_old_path_of_the_binary_starts_an_install_that_finds_the_checkout() {
+fn an_install_started_from_the_installed_binary_finds_its_checkout() {
     let root = TempDir::new().expect("a temporary directory");
     let home = root.path().join("home");
     let checkout = root.path().join("checkout");
@@ -68,13 +68,9 @@ fn the_old_path_of_the_binary_starts_an_install_that_finds_the_checkout() {
     }
     fs::write(checkout.join("Cargo.toml"), "").expect("a manifest");
     fs::write(checkout.join("bin/agent-board"), "").expect("a launcher");
-    fs::copy(
-        assert_cmd::cargo::cargo_bin!("agent-board"),
-        checkout.join(".bin/agent-board"),
-    )
-    .expect("the installed binary");
-    let old_path = checkout.join(".bin/session-board");
-    symlink("agent-board", &old_path).expect("the old path");
+    let installed = checkout.join(".bin/agent-board");
+    fs::copy(assert_cmd::cargo::cargo_bin!("agent-board"), &installed)
+        .expect("the installed binary");
     // The first thing a run does once it has found its checkout is to ask systemd.
     let systemctl = tools.join("systemctl");
     fs::write(
@@ -84,7 +80,7 @@ fn the_old_path_of_the_binary_starts_an_install_that_finds_the_checkout() {
     .expect("a stand-in");
     fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).expect("a program");
 
-    let output = Command::new(&old_path)
+    let output = Command::new(&installed)
         .arg("install")
         .env_clear()
         .env("PATH", &tools)

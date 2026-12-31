@@ -593,8 +593,7 @@ fn initiative_prints_its_usage_for_a_command_line_it_cannot_take() {
     let board = Board::new();
 
     for args in [
-        &["initiative", "--session", "s1"][..],
-        &["initiative", "--session", "s1", ""],
+        &["initiative", "--session", "s1", ""][..],
         &["initiative", "--session", "s1", "/plan", "--none"],
         &["initiative", "--session", "s1", "--none", "/plan"],
         &["initiative", "--session", "s1", "--none", "--none"],

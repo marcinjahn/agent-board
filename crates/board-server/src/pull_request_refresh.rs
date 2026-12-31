@@ -9,11 +9,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use board_core::board::{Board, Fields, Item};
+use board_core::board::{Board, Fields, Item, is_filled};
 use board_core::commit_address::CommitAddress;
 use board_core::delivery::Applied;
 use board_core::deploy_lines::pulls_to_read;
-use board_core::json::is_truthy;
 use board_core::pull_request::PullRequest;
 use futures_util::{StreamExt, stream};
 use tokio_util::sync::CancellationToken;
@@ -302,7 +301,7 @@ fn apply(item: &mut Item<&mut Fields>, reading: Option<&PullRequestReading>, sta
                 PrState::Open | PrState::Draft | PrState::Approved | PrState::ChangesRequested => {}
             }
         }
-        None if item.get("prStateRead").is_some_and(is_truthy) => {
+        None if item.get("prStateRead").is_some_and(is_filled) => {
             for field in ["prState", "checks", "prStateRead"] {
                 item.remove(field);
             }
@@ -315,7 +314,7 @@ fn apply(item: &mut Item<&mut Fields>, reading: Option<&PullRequestReading>, sta
 fn close(item: &mut Item<&mut Fields>, status: &str, note: &str, stamp: &str) {
     item.set_status(status);
     item.set("resolvedAt", stamp);
-    if !item.get("note").is_some_and(is_truthy) {
+    if !item.get("note").is_some_and(is_filled) {
         item.set("note", note);
     }
 }

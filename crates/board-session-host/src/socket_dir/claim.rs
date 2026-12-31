@@ -279,10 +279,9 @@ mod tests {
     use crate::socket_dir::RUNTIME_DIR_VARIABLE;
 
     fn directory_in(runtime: &Path) -> SocketDirectory {
-        let directory = SocketDirectory::from_lookup(
-            |variable| (variable == RUNTIME_DIR_VARIABLE).then(|| OsString::from(runtime)),
-            None,
-        )
+        let directory = SocketDirectory::from_lookup(|variable| {
+            (variable == RUNTIME_DIR_VARIABLE).then(|| OsString::from(runtime))
+        })
         .unwrap();
         directory.ensure().unwrap();
         directory

@@ -29,7 +29,6 @@ use crate::callers_record;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::own_tab;
-use crate::python;
 use crate::routes::{Route, starting_terminal, terminal_session};
 use crate::state::AppState;
 use crate::terminal;
@@ -303,7 +302,7 @@ fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
-        .map(python::strip);
+        .map(str::trim);
     if sent != Some(JSON) {
         return Err(Error::rejected(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -431,7 +430,7 @@ mod tests {
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             reply.body,
-            br#"{"error": "the session ended at once with exit status 0", "output": "bye\n"}"#
+            br#"{"error":"the session ended at once with exit status 0","output":"bye\n"}"#
         );
     }
 
@@ -446,7 +445,7 @@ mod tests {
         assert_eq!(reply.status, StatusCode::CONFLICT);
         assert_eq!(
             reply.body,
-            br#"{"error": "this session has registered", "sid": "s"}"#
+            br#"{"error":"this session has registered","sid":"s"}"#
         );
     }
 
@@ -460,7 +459,7 @@ mod tests {
         let reply = failure(&parts(), &error);
 
         assert_eq!(reply.status, StatusCode::CONFLICT);
-        assert_eq!(reply.body, br#"{"error": "no", "kind": "not_paused"}"#);
+        assert_eq!(reply.body, br#"{"error":"no","kind":"not_paused"}"#);
     }
 
     #[test]
@@ -468,7 +467,7 @@ mod tests {
         let reply = failure(&parts(), &Error::conflict("no"));
 
         assert_eq!(reply.status, StatusCode::CONFLICT);
-        assert_eq!(reply.body, br#"{"error": "no"}"#);
+        assert_eq!(reply.body, br#"{"error":"no"}"#);
     }
 
     #[test]

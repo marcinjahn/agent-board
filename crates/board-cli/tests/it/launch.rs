@@ -106,11 +106,7 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         .env()
         .iter()
         .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
-        // The second is the old name of the first, for what still reads that one.
-        .chain([
-            format!("CLAUDE_AGENT_BOARD_PROGRAM_PID={pid}").into_bytes(),
-            format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes(),
-        ])
+        .chain([format!("CLAUDE_AGENT_BOARD_PROGRAM_PID={pid}").into_bytes()])
         .collect();
     let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
     assert_eq!(environment, expected);

@@ -33,7 +33,7 @@ fn main() -> ExitCode {
         Err(failure) => return report(&failure),
     };
     match command {
-        Command::Serve { .. } => match commands::serve::ensure_not_running() {
+        Command::Serve => match commands::serve::ensure_not_running() {
             Ok(()) => commands::serve::run(),
             Err(failure) => report(&failure),
         },
@@ -172,7 +172,7 @@ fn install() -> anyhow::Result<()> {
         .map(PathBuf::from);
     let config_home = env::var_os("XDG_CONFIG_HOME").map(Into::into);
     let endpoint = Endpoint::from_lookup(|name| env::var(name).ok(), home.as_deref())?;
-    let socket_dir = SocketDirectory::from_lookup(|name| env::var_os(name), home.as_deref()).ok();
+    let socket_dir = SocketDirectory::from_lookup(|name| env::var_os(name)).ok();
     let ctx = InstallContext::for_binary(
         &env::current_exe()?,
         home,

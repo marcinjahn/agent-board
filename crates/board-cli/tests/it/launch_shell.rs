@@ -29,11 +29,8 @@ const SIZE: Size = Size {
     cols: 100,
     rows: 30,
 };
-/// The program's process id, by its name and the one it had before.
-const PROGRAM_PID_VARIABLES: [&str; 2] = [
-    "CLAUDE_AGENT_BOARD_PROGRAM_PID",
-    "CLAUDE_SESSION_BOARD_PROGRAM_PID",
-];
+/// The variable that gives a program its process id.
+const PROGRAM_PID_VARIABLE: &str = "CLAUDE_AGENT_BOARD_PROGRAM_PID";
 
 /// Reports its environment and the size of its controlling terminal in the directory given as its
 /// first argument, then exits 7 after one line of input.
@@ -283,11 +280,7 @@ fn a_viewer_gets_the_rows_above_a_shells_screen_each_time_it_joins() {
 #[test]
 fn a_shell_gets_neither_a_session_key_nor_the_process_id_of_a_program() {
     let sandbox = Sandbox::new();
-    let withheld = [
-        SESSION_KEY_VARIABLE,
-        PROGRAM_PID_VARIABLES[0],
-        PROGRAM_PID_VARIABLES[1],
-    ];
+    let withheld = [SESSION_KEY_VARIABLE, PROGRAM_PID_VARIABLE];
     let mut inherited = withheld.map(|variable| (variable, "inherited")).to_vec();
     inherited.push(("OTHER_VARIABLE", "inherited"));
 

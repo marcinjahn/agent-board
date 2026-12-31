@@ -11,11 +11,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::board::{Board, Fields};
+use crate::board::{Board, Fields, is_filled};
 use crate::delivery::Applied;
 use crate::deployment_wait;
 use crate::events::PendingEvent;
-use crate::json::is_truthy;
 use crate::pause::{self, PauseFacts};
 use crate::session_tag::{self, SessionTag};
 use crate::time;
@@ -136,7 +135,7 @@ impl ResumedStart {
     /// failed one as a member of an object; the reason alone is read as well.
     #[must_use]
     pub fn of(session: &Fields) -> Option<Self> {
-        if session.get(RESUMING).is_some_and(is_truthy) {
+        if session.get(RESUMING).is_some_and(is_filled) {
             return Some(Self::UnderWay);
         }
         let failed = session.get(RESUME_FAILED)?;
@@ -190,7 +189,7 @@ pub struct PausedAndSilenced {
 impl PausedAndSilenced {
     #[must_use]
     pub fn of(session: &Fields) -> Self {
-        let is_live = session.get("live").is_some_and(is_truthy);
+        let is_live = session.get("live").is_some_and(is_filled);
         Self {
             pause: session
                 .get("pause")

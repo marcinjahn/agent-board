@@ -11,9 +11,8 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::board::{Fields, Item};
+use crate::board::{Fields, Item, is_filled};
 use crate::derived_state::DialogKind;
-use crate::json::is_truthy;
 use crate::paused_and_silenced::PausedAndSilenced;
 use crate::session_event::ErrorKind;
 use crate::time;
@@ -353,7 +352,7 @@ pub fn notices(session: &Value) -> Vec<Notice> {
     let Some(fields) = session.as_object() else {
         return Vec::new();
     };
-    let is_set = |key: &str| fields.get(key).is_some_and(is_truthy);
+    let is_set = |key: &str| fields.get(key).is_some_and(is_filled);
     if is_set("archived") || !is_set("live") {
         return Vec::new();
     }

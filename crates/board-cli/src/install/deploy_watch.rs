@@ -15,18 +15,9 @@ use super::{Action, DEPLOY_WATCH_FIXTURE_IMPORT, InstallContext, InstallError, t
 /// Fails when the fixture's path is not valid UTF-8, or when the test support file cannot be
 /// read or replaced.
 pub fn repoint_test_support(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
-    repoint_from(ctx, None)
-}
-
-/// As [`repoint_test_support`], also where the file loads the fixture of the checkout as it was at
-/// `previous`, a path that may no longer exist.
-pub(super) fn repoint_from(
-    ctx: &InstallContext,
-    previous: Option<&Path>,
-) -> Result<Vec<Action>, InstallError> {
     let path = ctx.deploy_watch_test_support_path();
     let fixture = ctx.python_fixture_path();
-    let action = match look(ctx, previous)? {
+    let action = match look(ctx)? {
         Import::NoSkill => Action::DeployWatchMissing { path },
         Import::Outdated { repointed } => {
             text_file::replace(&path, &repointed)?;
@@ -37,14 +28,6 @@ pub(super) fn repoint_from(
         Import::None => Action::DeployWatchNoFixtureImport { path },
     };
     Ok(vec![action])
-}
-
-/// Whether [`repoint_from`] would change the file.
-pub(super) fn is_outdated(
-    ctx: &InstallContext,
-    previous: Option<&Path>,
-) -> Result<bool, InstallError> {
-    Ok(matches!(look(ctx, previous)?, Import::Outdated { .. }))
 }
 
 /// How the `deploy-watch` test support loads the board's.
@@ -61,18 +44,15 @@ enum Import {
     Unknown(PathBuf),
 }
 
-fn look(ctx: &InstallContext, previous: Option<&Path>) -> Result<Import, InstallError> {
+fn look(ctx: &InstallContext) -> Result<Import, InstallError> {
     let Some(text) = text_file::read(&ctx.deploy_watch_test_support_path())? else {
         return Ok(Import::NoSkill);
     };
     let fixture = ctx.python_fixture_path();
     let literal = python_string_literal(&fixture)?;
     let resolved = fs::canonicalize(&fixture).ok();
-    let previous = previous.map(InstallContext::python_fixture_of);
-    let is_the_fixture = |path: &Path| {
-        previous.as_deref() == Some(path)
-            || resolved.is_some() && fs::canonicalize(path).ok() == resolved
-    };
+    let is_the_fixture =
+        |path: &Path| resolved.is_some() && fs::canonicalize(path).ok() == resolved;
 
     let mut repointed = String::with_capacity(text.len());
     let mut copied = 0;
@@ -264,7 +244,7 @@ mod tests {
         let python_fixture = fixture.ctx.python_fixture_path();
         fs::create_dir_all(python_fixture.parent().unwrap()).unwrap();
         fs::write(python_fixture, "").unwrap();
-        let link = fixture.root().join("previous");
+        let link = fixture.root().join("linked");
         symlink(&fixture.ctx.repo_root, &link).unwrap();
         link
     }
@@ -291,29 +271,13 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_at_the_previous_checkout_path_is_replaced_though_nothing_is_there() {
-        let fixture = Fixture::bare(unused_port());
-        fixture.write_deploy_watch(&text_loading("\"/work/gone/tests/support.py\""));
-        let previous = Some(Path::new("/work/gone"));
-
-        assert!(is_outdated(&fixture.ctx, previous).unwrap());
-        repoint_from(&fixture.ctx, previous).unwrap();
-
-        assert_eq!(
-            fixture.deploy_watch(),
-            repointed_text(&fixture.ctx.python_fixture_path())
-        );
-        assert!(!is_outdated(&fixture.ctx, previous).unwrap());
-    }
-
-    #[test]
     fn an_unknown_test_support_is_reported_and_left() {
         let fixture = Fixture::bare(unused_port());
         with_linked_checkout(&fixture);
         let text = text_loading("\"/work/other/tests/support.py\"");
         fixture.write_deploy_watch(&text);
 
-        let actions = repoint_from(&fixture.ctx, Some(Path::new("/work/gone"))).unwrap();
+        let actions = repoint_test_support(&fixture.ctx).unwrap();
 
         assert_eq!(
             actions[0].to_string(),

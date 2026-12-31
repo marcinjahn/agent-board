@@ -239,23 +239,11 @@ mod tests {
     }
 
     #[test]
-    fn the_program_pid_is_read_under_its_new_name_and_else_under_its_old_one() {
-        let new = ("CLAUDE_AGENT_BOARD_PROGRAM_PID", "42");
-        let old = ("CLAUDE_SESSION_BOARD_PROGRAM_PID", "7");
-        for (variables, expected) in [
-            (&[new][..], Some("42")),
-            (&[old], Some("7")),
-            (&[old, new], Some("42")),
-            (&[], None),
-        ] {
-            let pid = program_pid_from(|name| {
-                variables
-                    .iter()
-                    .find(|(variable, _)| *variable == name)
-                    .map(|&(_, value)| value.to_owned())
-            });
-            assert_eq!(pid.as_deref(), expected, "{variables:?}");
-        }
+    fn the_program_pid_is_read_from_its_variable() {
+        let pid = program_pid_from(|name| (name == PROGRAM_PID_VARIABLE).then(|| "42".to_owned()));
+
+        assert_eq!(pid.as_deref(), Some("42"));
+        assert_eq!(program_pid_from(|_| None), None);
     }
 
     #[test]

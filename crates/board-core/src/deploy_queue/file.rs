@@ -120,6 +120,42 @@ mod tests {
     }
 
     #[test]
+    fn the_file_of_an_installed_board_is_read() {
+        let written = r#"{
+  "version": 1,
+  "queue": {
+    "seq": 1,
+    "hub": null,
+    "lastHub": null,
+    "declared": [],
+    "entries": [
+      {
+        "id": "deploy-example-org-shop-42",
+        "url": "https://github.com/example-org/shop/pull/42",
+        "owner": "example-org",
+        "repo": "shop",
+        "number": 42,
+        "title": "Add a cart",
+        "order": 1,
+        "state": "requested",
+        "requestedBy": "owner",
+        "requestedAt": "2025-12-15T07:00:00.000Z",
+        "signals": [],
+        "runs": [],
+        "lines": [],
+        "stateSince": "2025-12-15T07:00:00.000Z",
+        "updatedAt": "2025-12-15T07:00:00.000Z",
+        "seq": 1
+      }
+    ]
+  }
+}
+"#;
+        let queue = DeployQueue::decode(written.as_bytes()).unwrap();
+        assert_eq!(queue.entries()[0].title.as_deref(), Some("Add a cart"));
+    }
+
+    #[test]
     fn a_file_that_is_not_understood_is_refused_with_a_sentence() {
         let mut more = stored(&full());
         more["queue"]["entries"][0]["more"] = 1.into();

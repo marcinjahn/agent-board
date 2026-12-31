@@ -220,8 +220,6 @@ mod tests {
         for text in [
             "AGENT_BOARD_PR_COMMANDS=Bash(create-pr *)\n",
             "AGENT_BOARD_PR_COMMANDS=\"Bash(create-pr *)\"\n",
-            "SESSION_BOARD_PR_COMMANDS=Bash(create-pr *)\n",
-            "AGENT_BOARD_PR_COMMANDS=Bash(create-pr *)\nSESSION_BOARD_PR_COMMANDS=Bash(old *)\n",
         ] {
             assert_eq!(setting_of(text).unwrap(), expected, "{text:?}");
         }
@@ -232,16 +230,12 @@ mod tests {
 
     #[test]
     fn a_malformed_setting_is_named_as_the_file_names_it() {
-        for variable in ["AGENT_BOARD_PR_COMMANDS", "SESSION_BOARD_PR_COMMANDS"] {
-            let error = setting_of(&format!("{variable}=create-pr\n")).unwrap_err();
+        let error = setting_of("AGENT_BOARD_PR_COMMANDS=create-pr\n").unwrap_err();
 
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "{variable} is not a list of patterns Bash(<command> *) separated by commas"
-                )
-            );
-        }
+        assert_eq!(
+            error.to_string(),
+            "AGENT_BOARD_PR_COMMANDS is not a list of patterns Bash(<command> *) separated by commas"
+        );
     }
 
     #[test]

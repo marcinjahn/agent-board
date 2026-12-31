@@ -20,69 +20,6 @@ use tempfile::TempDir;
 use super::InstallContext;
 use crate::service::Systemctl;
 
-pub const OLD_COMMAND: &str = "~/.claude/skills/board/bin/session-board";
-
-/// A settings file in the shape Claude Code writes it, with hooks that are not the board's
-/// around the board's two.
-pub fn settings_text(old_command: &str) -> String {
-    format!(
-        r#"{{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "model": "opus",
-  "hooks": {{
-    "SessionStart": [
-      {{
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "~/bin/other-start",
-            "timeout": 5
-          }}
-        ]
-      }},
-      {{
-        "matcher": "resume",
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "{old_command} relink",
-            "timeout": 10
-          }}
-        ]
-      }}
-    ],
-    "SessionEnd": [
-      {{
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "{old_command} ended",
-            "timeout": 10
-          }}
-        ]
-      }}
-    ],
-    "Stop": [
-      {{
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "~/.claude/skills/board/bin/session-board stop-like"
-          }}
-        ]
-      }}
-    ]
-  }},
-  "permissions": {{
-    "allow": [
-      "Bash(ls:*)"
-    ]
-  }}
-}}
-"#
-    )
-}
-
 /// The head of `deploy-watch`'s test support, with the line that loads the board's test support.
 pub const DEPLOY_WATCH_SUPPORT_TEXT: &str = r#"HERE = Path(__file__).resolve().parent
 DEPLOY_WATCH = HERE.parent / "bin" / "deploy-watch"
@@ -133,18 +70,6 @@ impl Fixture {
         let root = TempDir::new().unwrap();
         let home = root.path().join("home");
         let repo_root = home.join("code/board");
-        Self::build(root, home, repo_root, port)
-    }
-
-    /// As [`Fixture::bare`], with the checkout outside the home.
-    pub fn with_checkout_outside_home(port: u16) -> Self {
-        let root = TempDir::new().unwrap();
-        let home = root.path().join("home");
-        let repo_root = root.path().join("checkout");
-        Self::build(root, home, repo_root, port)
-    }
-
-    fn build(root: TempDir, home: PathBuf, repo_root: PathBuf, port: u16) -> Self {
         let tools = root.path().join("tools");
         fs::create_dir_all(&tools).unwrap();
         let systemctl = tools.join("systemctl");
@@ -177,21 +102,12 @@ impl Fixture {
         }
     }
 
-    /// As [`Fixture::bare`], with settings that name the old command, and a `deploy-watch` skill
-    /// that loads the board's test support through the skill link's path.
+    /// As [`Fixture::bare`], with a `deploy-watch` skill that loads the board's test support
+    /// through a skill named `board` beside its own.
     pub fn prepared(port: u16) -> Self {
         let fixture = Self::bare(port);
-        fixture.write_settings(&settings_text(OLD_COMMAND));
         fixture.write_deploy_watch(DEPLOY_WATCH_SUPPORT_TEXT);
         fixture
-    }
-
-    pub fn write_settings(&self, text: &str) {
-        fs::write(self.ctx.settings_path(), text).unwrap();
-    }
-
-    pub fn settings(&self) -> String {
-        fs::read_to_string(self.ctx.settings_path()).unwrap()
     }
 
     pub fn write_deploy_watch(&self, text: &str) {
@@ -232,19 +148,8 @@ impl Fixture {
     /// The file whose presence makes the board's unit active; the `systemctl` stand-in's `restart`
     /// creates it.
     pub fn active_marker(&self) -> PathBuf {
-        self.active_marker_of(BOARD_NAME)
-    }
-
-    /// As [`Fixture::active_marker`], for the unit of an install that goes by `install_name`.
-    pub fn active_marker_of(&self, install_name: &str) -> PathBuf {
         self.tools_dir()
-            .join(format!("active-{install_name}.service"))
-    }
-
-    /// As [`Fixture::active_marker_of`], for the file that makes the unit enabled.
-    pub fn enabled_marker_of(&self, install_name: &str) -> PathBuf {
-        self.tools_dir()
-            .join(format!("enabled-{install_name}.service"))
+            .join(format!("active-{BOARD_NAME}.service"))
     }
 
     /// Makes the unit active, as if a session had started it before.
@@ -254,7 +159,8 @@ impl Fixture {
 
     /// Makes the unit enabled, as if an earlier install had enabled it.
     pub fn mark_enabled(&self) {
-        fs::write(self.enabled_marker_of(BOARD_NAME), "").unwrap();
+        let marker = format!("enabled-{BOARD_NAME}.service");
+        fs::write(self.tools_dir().join(marker), "").unwrap();
     }
 
     /// When the `systemctl` stand-in last restarted the unit.

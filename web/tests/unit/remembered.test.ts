@@ -72,15 +72,6 @@ test("a window whose storage the browser refuses remembers nothing", async () =>
   assert.strictEqual(Remembered.windowValue(key), null);
 });
 
-test("values stored under the page's earlier name are there once the module is loaded", async () => {
-  const { values, Remembered } = await loadedWith({
-    "session-board.terminal": "closed",
-  });
-
-  assert.strictEqual(Remembered.storedValue("agent-board.terminal"), "closed");
-  assert.strictEqual(values.get("agent-board.carried-over"), "yes");
-});
-
 test("remembered views and shown notices are read back as they were stored", async () => {
   const { values, Remembered } = await loadedWith({});
 

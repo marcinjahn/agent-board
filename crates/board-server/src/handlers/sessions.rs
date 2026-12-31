@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
-use board_core::board::{Board, Fields};
+use board_core::board::{Board, Fields, is_filled};
 use board_core::events::{PendingEvent, PendingEvents};
-use board_core::json::is_truthy;
 use board_core::paused_and_silenced;
 use board_core::session_tag::{self, SessionTag};
 use serde_json::Value;
 
 use crate::error::Error;
 use crate::handlers::pause;
-use crate::python;
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
 use crate::tag_edge;
@@ -50,7 +48,9 @@ fn one_line(text: &str) -> Option<String> {
         .split(['\r', '\n'])
         .filter(|line| !line.is_empty())
         .collect();
-    let line: String = python::strip(&lines.join(" "))
+    let line: String = lines
+        .join(" ")
+        .trim()
         .chars()
         .take(FINISHED_NOTE_MAX_CHARS)
         .collect();
@@ -64,7 +64,7 @@ pub(crate) fn set_archived(
     body: &Fields,
 ) -> Result<Value, Error> {
     let mut board = locked.load(sid)?;
-    let archived = body.get("archived").is_none_or(is_truthy);
+    let archived = body.get("archived").is_none_or(is_filled);
     board.session_mut().set("archived", archived);
     locked.save(sid.as_str(), &board)?;
     view(locked, sid, &board)

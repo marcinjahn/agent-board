@@ -19,15 +19,10 @@ const USAGE: &str = "usage: agent-board done <item-id> [note] [--session <SID>]"
 ///
 /// Fails with a usage message for an invalid item id, and with the server's error when it rejects the
 /// request.
-pub fn run(
-    ctx: &Context,
-    sid: &str,
-    id: Option<String>,
-    note: Option<String>,
-) -> Result<ExitCode, Failure> {
-    let Some(id) = id.filter(|id| is_valid_id(id)) else {
+pub fn run(ctx: &Context, sid: &str, id: &str, note: Option<String>) -> Result<ExitCode, Failure> {
+    if !is_valid_id(id) {
         return Err(Failure::new(USAGE));
-    };
+    }
     let body = json!({ "note": note.unwrap_or_default() }).to_string();
     Client::of_session(ctx)
         .request(

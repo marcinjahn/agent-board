@@ -3,11 +3,11 @@
 
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use board_core::config::{self, BOARD_NAME};
 use board_core::settings::{Setting, Settings};
-use board_core::{config, forwarding};
 
 use crate::cage;
 
@@ -39,15 +39,10 @@ impl Service {
         valid.then(|| Self(value.to_owned()))
     }
 
-    /// The service of the install below `home`, the user's home directory, if known.
+    /// The service `install` sets up.
     #[must_use]
-    pub fn of_install(home: Option<&Path>) -> Self {
-        Self::of_name(forwarding::install_name(home))
-    }
-
-    /// The service of an install that goes by `install_name`.
-    pub(crate) fn of_name(install_name: &str) -> Self {
-        Self(format!("{install_name}{SERVICE_SUFFIX}"))
+    pub fn of_board() -> Self {
+        Self(format!("{BOARD_NAME}{SERVICE_SUFFIX}"))
     }
 
     #[must_use]
@@ -84,22 +79,15 @@ impl ServerControl {
     ///
     /// Returns [`InvalidService`] when `AGENT_BOARD_SERVICE` is not a service name.
     pub fn from_env() -> Result<Self, InvalidService> {
-        Self::from_lookup(
-            |name| std::env::var(name).ok(),
-            std::env::home_dir().as_deref(),
-        )
+        Self::from_lookup(|name| std::env::var(name).ok())
     }
 
-    /// Reads the decision through `lookup`; an empty value counts as unset. `home` is the user's
-    /// home directory, if known, whose install names the default service.
+    /// Reads the decision through `lookup`; an empty value counts as unset.
     ///
     /// # Errors
     ///
     /// Returns [`InvalidService`] when `AGENT_BOARD_SERVICE` is not a service name.
-    pub fn from_lookup(
-        lookup: impl Fn(&str) -> Option<String>,
-        home: Option<&Path>,
-    ) -> Result<Self, InvalidService> {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, InvalidService> {
         let settings = Settings::new(&lookup);
         let service = settings.get(SERVICE_VARIABLE);
         let own_endpoint =
@@ -111,7 +99,7 @@ impl ServerControl {
             Some(Setting { variable, value }) => {
                 Service::parse(&value).ok_or(InvalidService { variable, value })?
             }
-            None => Service::of_install(home),
+            None => Service::of_board(),
         };
         if cage::in_cage(&lookup) {
             Ok(Self::Cage(service))
@@ -268,6 +256,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     use super::*;
     use crate::cage::CAGE_VARIABLE;
@@ -277,8 +266,7 @@ mod tests {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect();
-        ServerControl::from_lookup(|name| variables.get(name).cloned(), None)
-            .expect("valid environment")
+        ServerControl::from_lookup(|name| variables.get(name).cloned()).expect("valid environment")
     }
 
     fn service(name: &str) -> Service {
@@ -292,7 +280,7 @@ mod tests {
             (
                 "nothing set",
                 vec![],
-                ServerControl::Unit(Service::of_install(None)),
+                ServerControl::Unit(Service::of_board()),
             ),
             (
                 "only a state directory",
@@ -327,7 +315,7 @@ mod tests {
                     (config::PORT, ""),
                     (SERVICE_VARIABLE, ""),
                 ],
-                ServerControl::Unit(Service::of_install(None)),
+                ServerControl::Unit(Service::of_board()),
             ),
             (
                 "empty values around a port",
@@ -341,7 +329,7 @@ mod tests {
             (
                 "cage with nothing else",
                 vec![(CAGE_VARIABLE, "1")],
-                ServerControl::Cage(Service::of_install(None)),
+                ServerControl::Cage(Service::of_board()),
             ),
             (
                 "cage with a port",
@@ -360,7 +348,7 @@ mod tests {
             (
                 "empty cage variable",
                 vec![(CAGE_VARIABLE, "")],
-                ServerControl::Unit(Service::of_install(None)),
+                ServerControl::Unit(Service::of_board()),
             ),
         ];
         for (name, variables, expected) in cases {
@@ -370,20 +358,21 @@ mod tests {
 
     #[test]
     fn invalid_service_variable_is_an_error() {
-        for variable in ["AGENT_BOARD_SERVICE", "SESSION_BOARD_SERVICE"] {
-            let error = ServerControl::from_lookup(
-                |name| (name == variable).then(|| "board.timer".to_owned()),
-                None,
-            )
-            .expect_err("not a service");
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "{variable} must be the name of a systemd service, ending in .service, got \
-                     \"board.timer\""
-                )
-            );
-        }
+        let error = ServerControl::from_lookup(|name| {
+            (name == SERVICE_VARIABLE).then(|| "board.timer".to_owned())
+        })
+        .expect_err("not a service");
+
+        assert_eq!(
+            error.to_string(),
+            "AGENT_BOARD_SERVICE must be the name of a systemd service, ending in .service, got \
+             \"board.timer\""
+        );
+    }
+
+    #[test]
+    fn the_default_service_has_the_board_s_name() {
+        assert_eq!(Service::of_board().name(), "agent-board.service");
     }
 
     #[test]
@@ -401,32 +390,6 @@ mod tests {
         ] {
             assert!(Service::parse(invalid).is_none(), "{invalid:?}");
         }
-    }
-
-    #[test]
-    fn the_default_service_is_named_after_the_install() {
-        let home = tempfile::tempdir().expect("temporary directory");
-        let fresh = Service::of_install(Some(home.path()));
-        fs::create_dir_all(home.path().join(".claude/session-board")).expect("old install");
-        let old = ServerControl::from_lookup(|_| None, Some(home.path())).expect("valid");
-
-        assert_eq!(fresh.name(), "agent-board.service");
-        assert_eq!(old, ServerControl::Unit(service("session-board.service")));
-    }
-
-    #[test]
-    fn old_names_of_the_settings_decide_too() {
-        assert_eq!(
-            control(&[("SESSION_BOARD_PORT", "8080")]),
-            ServerControl::Manual
-        );
-        assert_eq!(
-            control(&[
-                ("SESSION_BOARD_STATE", "/srv/board"),
-                ("SESSION_BOARD_SERVICE", "board-test.service"),
-            ]),
-            ServerControl::Unit(service("board-test.service"))
-        );
     }
 
     struct StandIn {

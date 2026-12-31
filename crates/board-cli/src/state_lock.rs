@@ -24,8 +24,8 @@ pub enum StateLockError {
 /// Takes the lock and returns the file that holds it until the file is closed, or the process
 /// ends, however it ends.
 ///
-/// This is a BSD `flock`, as the Python server takes it, so that a server of either kind
-/// excludes the other.
+/// This is a BSD `flock` on a file in the state directory, so a second server on the same state
+/// is refused whatever port and address it was told to use.
 ///
 /// # Errors
 ///
