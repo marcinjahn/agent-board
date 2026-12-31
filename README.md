@@ -3191,6 +3191,12 @@ dialog open in the terminal is not paused yet.
 - **Pause all** pauses every live session that works or is blocked. Idle sessions are left alone,
   with nothing typed or recorded, and so are those that have a pause already, those that cannot be
   paused and those that are still starting. Sessions that do not run are not counted.
+- **The pause target** is what the button pauses: all sessions, or only those with one [session
+  tag](#the-session-tag). A pause of one session tag covers the sessions that carry it when the press
+  is handled, and counts no others; a starting session has no session tag. It is one press and no
+  standing state: a session that gets the session tag or starts working afterwards is not paused, and
+  changing or removing a session tag ends no pause. A session that has a pause is left alone,
+  whatever the pause target of the next press. Resuming stays per session.
 - **Which sessions** can be paused: a live one that was launched with the launcher, takes typed
   messages and is not being ended.
 
@@ -3223,6 +3229,11 @@ session and a session whose board cannot be read have none. Paused sessions are 
   asked, which wait for a question, which did not answer, could not be saved or could not be
   reached, and how many cannot be paused or were idle and left alone. With no session to ask it is
   off, and its tooltip says "No session is working".
+- **The arrow beside "Pause all"** chooses the pause target: all sessions or one session tag.
+  Choosing pauses nothing, and the browser remembers the choice. With a session tag chosen, the
+  button, its question and its report are about the sessions with that session tag alone. With none
+  of them at work the button is off; the arrow stays usable, and the pause target does not go back to
+  all sessions by itself.
 
 Where a control cannot be used, the page says why:
 
@@ -3277,7 +3288,7 @@ count), and `words` stays `Paused`; the reader adds the number.
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `POST /api/sessions/<sid>/pause` with `{"force": true\|false}`       | `{"pause": {…}}`, with `held` where the message waits.                                              |
 | `POST /api/sessions/<sid>/resume` with no body                       | `{"pause": {"state": "resuming", …}}`, or `{"pause": null}` where no pause message was ever typed.  |
-| `POST /api/pauses` with `{"force": true\|false}`                     | Pause all, as below.                                                                                |
+| `POST /api/pauses` with `{"force": true\|false}`, optionally `"tag"` | Pause all, as below; with `"tag": "<word>"`, only the sessions with that session tag.               |
 | `POST /api/sessions/<sid>/silenced` with `{"silenced": true\|false}` | The session, as the request that archives it answers it.                                            |
 | `POST /api/sessions/<sid>/tag` with `{"tag": "<word>"\|null}`        | The session, as the request that archives it answers it.                                            |
 | `GET /api/session-controls`                                          | `{"sessions": {"<sid>": {"pausable": true}, "<sid2>": {"pausable": false, "why": "not_launched"}}}` |
@@ -3305,6 +3316,10 @@ start](#starting-an-ended-session-again) can be made of it:
 controls answer from what the server keeps: this answer, and whether a directory is there, can be
 about 10 seconds old, and right after a start of the server an ended session says `no_conversation`
 until the server has read the conversations.
+
+The body of Pause all is `{"force": true|false}`, or `{"force": true|false, "tag": "<word>"}` with
+one of the words of a session tag. Anything else, `"tag": null` included, is refused with 400. With
+`tag`, a session without that session tag is not asked, written or counted, and `starting` is 0.
 
 The answer to Pause all has each session it was for in one place:
 
@@ -4729,9 +4744,10 @@ requests, each with `from` (`a page`) and `outcome`:
 - `pause_requested` (with `session` and `force`) and `resume_requested` (with `session`): the
   `outcome` is `asked`, `held`, `unchanged`, `pause_ended` (Resume ended a pause of which the session
   was never told) or `refused` (with `error` and `status`, for 409 and 503);
-- `pause_all_requested` (with `force`): the `outcome` is `accepted`, and `asked`, `held`,
-  `notReached` and `notSaved` are lists of session ids. `notSaved` has those of `notReached` whose
-  pause could not be saved;
+- `pause_all_requested` (with `force`, and with `tag`, the word of the session tag, where only its
+  sessions were to be paused): the `outcome` is `accepted`, and `asked`, `held`, `notReached` and
+  `notSaved` are lists of session ids. `notSaved` has those of `notReached` whose pause could not be
+  saved;
 - `silence_changed` (with `session`): the `outcome` is `silenced` or `ended`. A request that changes
   nothing is not recorded.
 

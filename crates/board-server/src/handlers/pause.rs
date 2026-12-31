@@ -13,6 +13,7 @@ use board_core::derived_state::Condition;
 use board_core::events::PendingEvent;
 use board_core::pause;
 use board_core::paused_and_silenced::ShownPause;
+use board_core::session_tag::SessionTag;
 use board_core::store::StoreError;
 use board_session_host::socket_dir::SocketDirectory;
 use futures_util::future::join_all;
@@ -228,6 +229,46 @@ impl Standing {
     }
 }
 
+/// What a pause of all sessions is asked for.
+#[derive(Debug, Clone, Copy)]
+struct PauseAll {
+    force: bool,
+    /// The only session tag whose sessions take part; without one, every session does.
+    tag: Option<SessionTag>,
+}
+
+impl PauseAll {
+    fn parse(body: &Fields) -> Result<Self, Error> {
+        let refused = || {
+            Error::bad_request(
+                "the request must be {\"force\": true|false} \
+                 or {\"force\": true|false, \"tag\": \"<a session tag>\"}",
+            )
+        };
+        let Some(&Value::Bool(force)) = body.get("force") else {
+            return Err(refused());
+        };
+        let tag = body
+            .get("tag")
+            .map(|word| {
+                word.as_str()
+                    .and_then(SessionTag::from_word)
+                    .ok_or_else(refused)
+            })
+            .transpose()?;
+        if body.len() != 1 + usize::from(tag.is_some()) {
+            return Err(refused());
+        }
+        Ok(Self { force, tag })
+    }
+
+    /// Whether the session of this board takes part.
+    fn is_for(self, board: &Board) -> bool {
+        self.tag
+            .is_none_or(|tag| SessionTag::of(board.session().into_fields()) == Some(tag))
+    }
+}
+
 /// Why a pause of all sessions did not reach a session at work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NotReached {
@@ -279,7 +320,7 @@ impl PausedAll {
         }
     }
 
-    fn event(&self, force: bool) -> PendingEvent {
+    fn event(&self, request: PauseAll) -> PendingEvent {
         let sids = |sessions: &[Id]| sessions.iter().map(Id::as_str).collect::<Vec<_>>().into();
         let not_reached: Vec<&str> = self
             .not_reached
@@ -292,18 +333,17 @@ impl PausedAll {
             .filter(|(_, why)| *why == NotReached::NotSaved)
             .map(|(sid, _)| sid.as_str())
             .collect();
-        PendingEvent::new(
-            "pause_all_requested",
-            [
-                ("force", force.into()),
-                ("from", FROM.into()),
-                ("outcome", "accepted".into()),
-                ("asked", sids(&self.asked)),
-                ("held", sids(&self.held)),
-                ("notReached", not_reached.into()),
-                ("notSaved", not_saved.into()),
-            ],
-        )
+        let mut fields = vec![("force", request.force.into())];
+        fields.extend(request.tag.map(|tag| ("tag", tag.word().into())));
+        fields.extend([
+            ("from", FROM.into()),
+            ("outcome", "accepted".into()),
+            ("asked", sids(&self.asked)),
+            ("held", sids(&self.held)),
+            ("notReached", not_reached.into()),
+            ("notSaved", not_saved.into()),
+        ]);
+        PendingEvent::new("pause_all_requested", fields)
     }
 
     fn reply(&self, locked: &Locked<'_>) -> Value {
@@ -334,15 +374,19 @@ impl PausedAll {
     }
 }
 
-/// Pauses every session at work: `{"force": true|false}`.
+/// Pauses every session at work, or only those of one session tag:
+/// `{"force": true|false}` or `{"force": true|false, "tag": "<word>"}`.
 pub(crate) async fn pause_all(app: Arc<AppState>, body: &Fields) -> Result<Value, Error> {
-    let force = flag(body, "force")?;
+    let request = PauseAll::parse(body)?;
+    // A starting session has no session tag, so a pause of one tag asks none of them.
     let answering = match app.config.control_sockets.clone() {
-        Some(path) => app.starting.ask(&SocketDirectory::new(path)).await,
-        None => Answering::default(),
+        Some(path) if request.tag.is_none() => app.starting.ask(&SocketDirectory::new(path)).await,
+        _ => Answering::default(),
     };
     // Idle sessions are asked too: one of them may be at work once all have answered.
-    let candidates = app.with_lock(candidates).await?;
+    let candidates = app
+        .with_lock(move |locked| candidates(locked, request))
+        .await?;
     let answers: HashMap<Id, bool> = join_all(candidates.into_iter().map(|sid| {
         let app = &app;
         async move {
@@ -355,7 +399,7 @@ pub(crate) async fn pause_all(app: Arc<AppState>, body: &Fields) -> Result<Value
     .collect();
     let (to_type, reply) = app
         .with_lock(move |locked| {
-            let paused = press_all(locked, force, &answers, &answering)?;
+            let paused = press_all(locked, request, &answers, &answering)?;
             let reply = paused.reply(locked);
             Ok((paused.asked, reply))
         })
@@ -366,10 +410,10 @@ pub(crate) async fn pause_all(app: Arc<AppState>, body: &Fields) -> Result<Value
     Ok(reply)
 }
 
-/// The live sessions that a pause of all may be for.
-fn candidates(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
+/// The sessions that take part whose session hosts are to be asked.
+fn candidates(locked: &mut Locked<'_>, request: PauseAll) -> Result<Vec<Id>, Error> {
     let mut candidates = Vec::new();
-    for (sid, board) in live_boards(locked)? {
+    for (sid, board) in live_boards(locked, request)? {
         if matches!(
             Standing::of(locked, sid.as_str(), &board),
             Standing::AtWork | Standing::Idle
@@ -380,30 +424,34 @@ fn candidates(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
     Ok(candidates)
 }
 
-fn live_boards(locked: &mut Locked<'_>) -> Result<Vec<(Id, Board)>, StoreError> {
+/// The boards of the live sessions that take part.
+fn live_boards(
+    locked: &mut Locked<'_>,
+    request: PauseAll,
+) -> Result<Vec<(Id, Board)>, StoreError> {
     let mut live = Vec::new();
     for (sid, board) in locked.all_boards()? {
         let (Some(id), Ok(board)) = (Id::parse(&sid), board) else {
             continue;
         };
-        if locked.store().is_live(&sid)? {
+        if request.is_for(&board) && locked.store().is_live(&sid)? {
             live.push((id, board));
         }
     }
     Ok(live)
 }
 
-/// Records the press for every session at work whose session host answered.
+/// Records the press for every session at work that takes part and whose session host answered.
 ///
 /// Whatever can fail the request comes before the first save, so that no error hides a pause that
 /// was recorded.
 fn press_all(
     locked: &mut Locked<'_>,
-    force: bool,
+    request: PauseAll,
     answers: &HashMap<Id, bool>,
     answering: &Answering,
 ) -> Result<PausedAll, Error> {
-    let boards = live_boards(locked)?;
+    let boards = live_boards(locked, request)?;
     let starting = locked
         .app()
         .starting
@@ -425,11 +473,11 @@ fn press_all(
                 // known of its own.
                 None => {}
                 Some(false) => all.not_reached.push((sid, NotReached::NotAnswering)),
-                Some(true) => all.press(locked, sid, board, force),
+                Some(true) => all.press(locked, sid, board, request.force),
             },
         }
     }
-    locked.record(all.event(force).into());
+    locked.record(all.event(request).into());
     Ok(all)
 }
 

@@ -930,6 +930,95 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
 }
 
 #[tokio::test]
+async fn a_pause_of_one_session_tag_asks_counts_and_records_its_sessions_only() {
+    let desk = Desk::new();
+    let none = json!({});
+    let tagged = |mut board: Value, tag: &str| {
+        board["session"]["tag"] = json!(tag);
+        board
+    };
+    let working = |name| at_work(linked(name, &none), "working", "prompt");
+    let idle = |name| at_work(linked(name, &none), "your_turn", "finished");
+    let blocked = at_work(linked("blocked", &none), "blocked", "permission");
+    let unlinked = at_work(board_with(&none), "working", "prompt");
+    for (sid, board) in [
+        ("asked", tagged(working("asked"), "teal")),
+        ("blocked", tagged(blocked, "teal")),
+        ("idle", tagged(idle("idle"), "teal")),
+        ("paused", tagged(working("paused"), "teal")),
+        ("unlinked", tagged(unlinked.clone(), "teal")),
+        ("other", tagged(working("other"), "pink")),
+        ("untagged", working("untagged")),
+        ("other-idle", tagged(idle("other-idle"), "pink")),
+        ("other-paused", tagged(working("other-paused"), "pink")),
+        ("other-unlinked", tagged(unlinked, "pink")),
+    ] {
+        desk.board.write_board(sid, &board);
+    }
+    for sid in ["paused", "other-paused"] {
+        paused_long_ago(&desk.board, sid, true);
+    }
+    let _lifelines = [
+        "asked",
+        "blocked",
+        "idle",
+        "paused",
+        "unlinked",
+        "other",
+        "untagged",
+        "other-idle",
+        "other-paused",
+        "other-unlinked",
+    ]
+    .map(|sid| desk.live(sid));
+    let tagged_hosts = ["asked", "blocked"].map(|name| desk.host(name, Manner::Takes));
+    let other_hosts = ["other", "untagged", "other-idle", "other-paused"]
+        .map(|name| (name, desk.host(name, Manner::Takes)));
+    let untouched = ["other", "untagged"].map(|sid| (sid, desk.board.read_board(sid)));
+
+    let reply = desk
+        .board
+        .post("/api/pauses", &json!({"force": false, "tag": "teal"}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        reply.json(),
+        json!({
+            "asked": [{"sid": "asked", "title": null}, {"sid": "blocked", "title": null}],
+            "held": [],
+            "notReached": [],
+            "leftAlone": {"idle": 1, "alreadyPaused": 1, "cannotBePaused": 1, "starting": 0},
+        })
+    );
+    for host in &tagged_hosts {
+        until_typed_texts(host, &typed_as(&[PAUSE])).await;
+    }
+    tokio::time::sleep(QUIET).await;
+    for (name, host) in &other_hosts {
+        assert_eq!(host.connected(), 0, "{name}");
+        assert_eq!(host.typed(), Vec::<String>::new(), "{name}");
+    }
+    for (sid, board) in &untouched {
+        assert_eq!(&desk.board.read_board(sid), board, "{sid}");
+    }
+    assert_eq!(
+        requests(&desk.board),
+        [json!({
+            "event": "pause_all_requested",
+            "force": false,
+            "tag": "teal",
+            "from": "a page",
+            "outcome": "accepted",
+            "asked": ["asked", "blocked"],
+            "held": [],
+            "notReached": [],
+            "notSaved": [],
+        })]
+    );
+}
+
+#[tokio::test]
 async fn pause_all_goes_on_past_a_session_whose_pause_cannot_be_saved() {
     capture_logs();
     let desk = Desk::new();
@@ -1348,7 +1437,8 @@ async fn the_session_controls_say_why_a_session_cannot_be_paused_and_write_nothi
 async fn a_body_with_a_word_for_the_session_or_without_its_flag_is_refused() {
     let desk = Desk::new();
     let host = desk.host("work", Manner::Takes);
-    let board = at_work(linked("work", &json!({})), "working", "prompt");
+    let mut board = at_work(linked("work", &json!({})), "working", "prompt");
+    board["session"]["tag"] = json!("teal");
     desk.board.write_board("s", &board);
     let _live = desk.live("s");
     for (path, body) in [
@@ -1361,6 +1451,15 @@ async fn a_body_with_a_word_for_the_session_or_without_its_flag_is_refused() {
         ("/api/sessions/s/resume", json!({"text": "go on"})),
         ("/api/pauses", json!({"force": false, "text": "and stop"})),
         ("/api/pauses", json!({})),
+        ("/api/pauses", json!({"force": "now", "tag": "teal"})),
+        ("/api/pauses", json!({"tag": "teal"})),
+        ("/api/pauses", json!({"force": false, "tag": "red"})),
+        ("/api/pauses", json!({"force": false, "tag": null})),
+        ("/api/pauses", json!({"force": false, "tag": ["teal"]})),
+        (
+            "/api/pauses",
+            json!({"force": false, "tag": "teal", "text": "and stop"}),
+        ),
         (
             "/api/sessions/s/silenced",
             json!({"silenced": true, "text": "hush"}),
