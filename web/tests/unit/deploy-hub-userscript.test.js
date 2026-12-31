@@ -38,10 +38,15 @@ class Element {
 }
 
 // Runs the whole userscript on a pull request page that has no merge box, against a board
-// server that gives the replies of `answer(method)` as {status, body}.
-async function install(answer) {
+// server that gives the replies of `answer(method, request)` as {status, body}. The userscript
+// manager keeps `token`, and `entered` is what is typed when the userscript asks.
+async function install(answer, { token, entered = null } = {}) {
   const body = new Element();
   const opened = [];
+  const requests = [];
+  const alerts = [];
+  const stored = new Map(token ? [["deviceToken", token]] : []);
+  const commands = {};
   let poll;
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   vm.runInNewContext(SOURCE, {
@@ -55,15 +60,32 @@ async function install(answer) {
         body.children.find((child) => child.id === id) || null,
       querySelector: () => null,
     },
-    window: { open: (url) => opened.push(url) },
+    window: {
+      open: (url) => opened.push(url),
+      prompt: () => entered,
+      alert: (text) => alerts.push(text),
+    },
+    GM_getValue: (key, fallback) => stored.get(key) ?? fallback,
+    GM_setValue: (key, value) => stored.set(key, value),
+    GM_registerMenuCommand: (name, run) => {
+      commands[name] = run;
+    },
     MutationObserver: class {
       observe() {}
     },
     setInterval: (callback) => {
       poll = callback;
     },
-    GM_xmlhttpRequest: ({ method, onload }) => {
-      const reply = answer(method);
+    GM_xmlhttpRequest: ({ method, url, headers, data, onload }) => {
+      // Copied, as deepStrictEqual tells the script's objects from the test's.
+      const request = {
+        method,
+        url,
+        headers: { ...headers },
+        body: data && JSON.parse(data),
+      };
+      requests.push(request);
+      const reply = answer(method, request);
       queueMicrotask(() =>
         onload({
           status: reply.status,
@@ -77,6 +99,13 @@ async function install(answer) {
   const drawn = () => body.children[0].children;
   return {
     opened,
+    requests,
+    alerts,
+    token: () => stored.get("deviceToken"),
+    async pair() {
+      commands["Pair with the board"]();
+      await settled();
+    },
     button: () => drawn()[0].textContent,
     note: () => (drawn()[1] ? drawn()[1].textContent : ""),
     async click() {
@@ -176,4 +205,114 @@ test("any other failed send is cleared by the next poll", async () => {
   assert.strictEqual(page.note(), "the board could not be written");
   await page.poll();
   assert.strictEqual(page.note(), "");
+});
+
+const JSON_ONLY = { "Content-Type": "application/json" };
+const TOKEN = "abd_example";
+const PAIRED = { ...JSON_ONLY, Authorization: `Bearer ${TOKEN}` };
+const NO_LONGER_PAIRED = "This browser is no longer paired with the board.";
+
+function redeemed() {
+  return { status: 200, body: { token: TOKEN, name: "GitHub userscript" } };
+}
+
+function refusesToken(_method, request) {
+  return request.headers.Authorization
+    ? { status: 401, body: { error: "this device is not paired" } }
+    : status(null);
+}
+
+const headersOf = (requests) => requests.map((request) => request.headers);
+
+test("an unpaired userscript sends no token", async () => {
+  const page = await install(() => status(null));
+
+  await page.click();
+
+  assert.deepStrictEqual(headersOf(page.requests), [JSON_ONLY, JSON_ONLY]);
+});
+
+test("a paired userscript sends its token with every request", async () => {
+  const page = await install(() => status(null), { token: TOKEN });
+
+  await page.click();
+
+  assert.deepStrictEqual(headersOf(page.requests), [PAIRED, PAIRED]);
+});
+
+for (const [what, entered] of [
+  ["code", " ABCD-EFGH "],
+  ["link", "https://board.example/#pair=ABCD-EFGH"],
+]) {
+  test(`pairing with a ${what} redeems it without a token and keeps the one it gets`, async () => {
+    const page = await install(
+      (_method, request) =>
+        request.url.endsWith("/redeem") ? redeemed() : status(null),
+      { token: "abd_earlier", entered },
+    );
+    page.requests.length = 0;
+
+    await page.pair();
+
+    assert.deepStrictEqual(page.requests[0], {
+      method: "POST",
+      url: "http://127.0.0.1:7433/api/pairing-codes/redeem",
+      headers: JSON_ONLY,
+      body: { code: "ABCD-EFGH", name: "GitHub userscript" },
+    });
+    assert.strictEqual(page.token(), TOKEN);
+    assert.deepStrictEqual(page.alerts, [
+      "This browser is paired as GitHub userscript.",
+    ]);
+    assert.deepStrictEqual(headersOf(page.requests.slice(1)), [PAIRED]);
+  });
+}
+
+test("a refused pairing code is told in the server's words", async () => {
+  const page = await install(
+    (_method, request) =>
+      request.url.endsWith("/redeem")
+        ? { status: 400, body: { error: "this pairing code is wrong" } }
+        : status(null),
+    { entered: "ABCD-EFGH" },
+  );
+
+  await page.pair();
+
+  assert.deepStrictEqual(page.alerts, [
+    "Not paired: this pairing code is wrong",
+  ]);
+  assert.strictEqual(page.token(), undefined);
+});
+
+test("asking for a code and getting none sends nothing", async () => {
+  const page = await install(() => status(null));
+
+  await page.pair();
+
+  assert.strictEqual(page.requests.length, 1);
+  assert.deepStrictEqual(page.alerts, []);
+});
+
+test("a refused token is forgotten and the request made once more without it", async () => {
+  const page = await install(refusesToken, { token: TOKEN });
+
+  assert.deepStrictEqual(headersOf(page.requests), [PAIRED, JSON_ONLY]);
+  assert.strictEqual(page.token(), "");
+  assert.strictEqual(page.note(), NO_LONGER_PAIRED);
+
+  await page.poll();
+
+  assert.deepStrictEqual(headersOf(page.requests.slice(2)), [JSON_ONLY]);
+  assert.strictEqual(page.note(), NO_LONGER_PAIRED);
+});
+
+test("a request refused without a token is not repeated", async () => {
+  const page = await install(() => ({
+    status: 401,
+    body: { error: "pair this device first" },
+  }));
+
+  assert.strictEqual(page.requests.length, 1);
+  assert.strictEqual(page.note(), "pair this device first");
 });

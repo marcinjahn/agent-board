@@ -2,9 +2,12 @@
 // @name        Send to deploy-hub
 // @namespace   session-board
 // @description Adds a button to GitHub pull requests that hands the PR to the running deploy hub.
-// @version     1.3.2
+// @version     1.4.0
 // @match       https://github.com/*
 // @grant       GM_xmlhttpRequest
+// @grant       GM_getValue
+// @grant       GM_setValue
+// @grant       GM_registerMenuCommand
 // @connect     127.0.0.1
 // @run-at      document-idle
 // @downloadURL http://127.0.0.1:7433/deploy-hub.user.js
@@ -24,6 +27,9 @@
   var PULL_PATH = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/|$)/;
   var POLL_MS = 5000;
   var CONTAINER_ID = "deploy-hub-request";
+  var TOKEN_KEY = "deviceToken";
+  var DEVICE_NAME = "GitHub userscript";
+  var PAIRING_LINK = /#pair=([^&\s]+)/;
 
   // What the button says for each state of the deployment, in full and in the few words that
   // fit beside the merge button, and whether a click sends a request.
@@ -63,6 +69,9 @@
   // error lasts until a call succeeds, a refusal of this pull request until it is sent again.
   var shown = null;
 
+  // Set when the board refused the token this browser had, until it is paired again.
+  var pairingLost = false;
+
   function pullUrl() {
     var match = PULL_PATH.exec(location.pathname);
     return match
@@ -72,12 +81,14 @@
 
   // GitHub's content security policy stops the page itself from calling the board server, and
   // the server refuses cross-site JSON; the userscript manager's own request is bound by neither.
-  function call(method, path, body) {
+  function request(method, path, body, token) {
+    var headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
     return new Promise(function (resolve, reject) {
       GM_xmlhttpRequest({
         method: method,
         url: BOARD + path,
-        headers: { "Content-Type": "application/json" },
+        headers: headers,
         data: body ? JSON.stringify(body) : undefined,
         timeout: 10000,
         onload: function (response) {
@@ -108,6 +119,48 @@
         },
       });
     });
+  }
+
+  function storedToken() {
+    return GM_getValue(TOKEN_KEY, "");
+  }
+
+  // The server refuses a token it no longer knows on every route, so such a request is made
+  // again without one.
+  function call(method, path, body) {
+    var token = storedToken();
+    return request(method, path, body, token).catch(function (error) {
+      if (!token || error.status !== 401) throw error;
+      // A token stored meanwhile, by pairing again, is not the one that was refused.
+      if (storedToken() === token) GM_setValue(TOKEN_KEY, "");
+      pairingLost = true;
+      return request(method, path, body);
+    });
+  }
+
+  function pair() {
+    var entered = (
+      window.prompt("Pairing code or pairing link from the board:") || ""
+    ).trim();
+    if (!entered) return;
+    var link = PAIRING_LINK.exec(entered);
+    request("POST", "/api/pairing-codes/redeem", {
+      code: link ? link[1] : entered,
+      name: DEVICE_NAME,
+    }).then(
+      function (device) {
+        GM_setValue(TOKEN_KEY, device.token);
+        pairingLost = false;
+        window.alert("This browser is paired as " + device.name + ".");
+        if (shown) {
+          redraw();
+          refresh();
+        }
+      },
+      function (error) {
+        window.alert("Not paired: " + error.message);
+      },
+    );
   }
 
   function pullIsOver() {
@@ -168,6 +221,9 @@
     var failure =
       shown.error || (shown.refusal && "Not sent: " + shown.refusal + ".");
     var problem = failure;
+    if (!problem && pairingLost && !storedToken()) {
+      problem = "This browser is no longer paired with the board.";
+    }
     if (!problem && shown.status && !shown.status.hubListening && state.sends) {
       problem = "No deploy hub can be reached. Start one with /deploy-hub.";
     }
@@ -369,6 +425,7 @@
     });
   }).observe(document.body, { childList: true, subtree: true });
 
+  GM_registerMenuCommand("Pair with the board", pair);
   document.addEventListener("visibilitychange", refresh);
   setInterval(refresh, POLL_MS);
   render();
