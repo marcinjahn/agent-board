@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::time::Duration;
 
 use crate::common::github::{Gh, LEAK, SEVERAL, until};
+use crate::common::lifeline;
 use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
 use board_core::pull_request::PullRequest;
@@ -132,10 +133,7 @@ impl Desk {
     /// Adds a session that is live as long as its lifeline, the last one, is kept.
     fn session(&mut self, sid: &str, board: &Value) {
         self.board.write_board(sid, board);
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
+        let lifeline = lifeline::hold(&self.board.path("lifelines").join(sid));
         self.lifelines.push(lifeline);
     }
 

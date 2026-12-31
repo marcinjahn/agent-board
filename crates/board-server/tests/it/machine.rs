@@ -26,6 +26,7 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
+use crate::common::lifeline;
 use crate::common::{Harness, capture_logs, logged, no_machine_files};
 
 /// Long enough that a value which lasts from one sample to the next is not missed.
@@ -116,11 +117,7 @@ impl Machine {
                 "link": {"name": name, "programPid": program, "location": "host", "cwd": "/work"},
             }),
         );
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     /// Answers as the session host `name` with the pid `session_host`, which runs `program`.

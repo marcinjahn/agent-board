@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::common::lifeline;
 use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -62,10 +63,7 @@ impl Bench {
             sid,
             &json!({"version": 1, "seq": 1, "session": {}, "items": {}, "deliveries": {}}),
         );
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
+        let lifeline = lifeline::hold(&self.board.path("lifelines").join(sid));
         self.lifelines.push(lifeline);
     }
 

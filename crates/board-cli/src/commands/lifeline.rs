@@ -40,7 +40,7 @@ pub fn run(ctx: &Context, sid: &str, pid: &str) -> Result<ExitCode, Failure> {
     }
     // A pid that does not fit a process id is one that is gone.
     let pid = pid.parse::<u32>().ok();
-    let path = Store::new(&ctx.endpoint.state_dir).lifeline_file(&sid);
+    let path = Store::new(&ctx.endpoint.state_dir).lifeline_file(sid);
 
     // Not `create_dir_all`: a state directory that was removed since the command that started
     // this lifeline is not to come back, with a lifeline in it that nobody asks.

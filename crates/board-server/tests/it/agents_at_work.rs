@@ -6,6 +6,7 @@
 use std::fs::{self, File};
 use std::path::Path;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply};
 use axum::http::StatusCode;
 use board_core::config::TaskActivitySetting;
@@ -203,10 +204,7 @@ impl Work {
         let initiatives = tempfile::tempdir().expect("a directory for initiatives");
         write_initiative(initiatives.path());
         name_initiative(&board, initiatives.path()).await;
-        let lifelines = board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("the lifelines directory");
-        let lifeline = File::create(lifelines.join(SID)).expect("a lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
+        let lifeline = lifeline::hold(&board.path("lifelines").join(SID));
         Self {
             board,
             initiatives,

@@ -8,6 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
@@ -103,11 +104,7 @@ impl Desk {
 
     /// Marks session `s` as running for as long as the file is kept.
     fn live(&self) -> File {
-        let lifelines = self.state.join("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join("s")).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.state.join("lifelines").join("s"))
     }
 
     fn listen(&self) -> UnixListener {

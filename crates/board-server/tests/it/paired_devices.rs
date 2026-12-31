@@ -5,7 +5,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message as PageMessage};
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply, Served, capture_logs, logged, page_build_names};
 
 const CODES: &str = "/api/pairing-codes";
@@ -645,9 +646,7 @@ async fn a_revoked_device_ends_the_wait_within_a_second() {
             "link": {"name": "work", "programPid": 48211, "location": "host", "cwd": "/work"},
         }),
     );
-    fs::create_dir_all(board.path("lifelines")).expect("a lifelines directory");
-    let lifeline = File::create(board.path("lifelines/s")).expect("a lifeline");
-    lifeline.try_lock().expect("nothing else locks it");
+    let _lifeline = lifeline::hold(&board.path("lifelines/s"));
     let name: SessionName = "work".parse().expect("a session name");
     let _claim = sockets.claim(&name).expect("the name is free");
     let listener = UnixListener::bind(sockets.socket_path(&name)).expect("a socket");

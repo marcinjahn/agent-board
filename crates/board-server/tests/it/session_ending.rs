@@ -2,12 +2,13 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -113,11 +114,7 @@ impl Desk {
 
     /// Marks the session as running for as long as the file is kept.
     fn live(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     /// Asks to end session `sid`, as a client at `remote` does.

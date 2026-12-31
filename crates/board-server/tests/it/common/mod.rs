@@ -38,6 +38,7 @@ pub mod deploy_hub;
 pub mod desktop;
 pub mod followed_desk;
 pub mod github;
+pub mod lifeline;
 
 pub const PORT: u16 = 47433;
 

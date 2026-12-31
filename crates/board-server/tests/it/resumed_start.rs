@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::callers_record::{Host, bearer, pair};
 use crate::common::desktop::{LAUNCHER, launcher_option, terminal_commands, timings};
+use crate::common::lifeline;
 use crate::common::{Reply, capture_logs, logged};
 use crate::start_session::{Desk, serve_listings};
 
@@ -162,11 +163,7 @@ impl Bench {
 
     /// Makes the session live for as long as the file is kept.
     fn live(&self, sid: &str) -> File {
-        let lifelines = self.desk.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("the lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("a lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.desk.board.path("lifelines").join(sid))
     }
 
     /// Serves the session host of the next start, which reports the processes `pids` of itself.

@@ -3,10 +3,11 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::time::Duration;
 
 use crate::common::Harness;
+use crate::common::lifeline;
 use axum::http::StatusCode;
 use board_core::pause;
 use board_core::paused_and_silenced::set_silenced;
@@ -108,11 +109,7 @@ fn told(board: &Harness) -> Vec<String> {
 
 /// Holds the lifeline of the session, as a live one does, until the file is dropped.
 pub(crate) fn live(board: &Harness, sid: &str) -> File {
-    let lifelines = board.path("lifelines");
-    fs::create_dir_all(&lifelines).expect("lifelines directory");
-    let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-    lifeline.try_lock().expect("nothing else locks it");
-    lifeline
+    lifeline::hold(&board.path("lifelines").join(sid))
 }
 
 async fn until(what: &str, done: impl Fn() -> bool) {

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
@@ -70,11 +71,7 @@ impl Desk {
 
     /// Makes the session live for as long as the returned lifeline is kept.
     fn hold_lifeline(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("the lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("a lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     /// The session's initiative in the board's payload, and its plan, whose stamps are equal.

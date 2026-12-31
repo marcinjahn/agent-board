@@ -87,10 +87,12 @@ async function pressNewSession(page: Page) {
 
 test("a machine that cannot start a cage is offered the host only", async ({
   page,
-}, testInfo) => {
+  sessions,
+}, { project }) => {
   await scriptStarts(page, { locations: ["host"] });
-  await page.goto("/");
-  await openForm(page, testInfo.project.name);
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openForm(page, project.name);
 
   const offered = page.locator('input[name="start-location"]');
   await expect(offered).toHaveCount(1);

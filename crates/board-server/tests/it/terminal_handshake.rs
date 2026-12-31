@@ -3,9 +3,10 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::os::unix::net::UnixListener;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Served};
 use axum::body::Body;
 use axum::http::header::{HOST, ORIGIN};
@@ -83,11 +84,7 @@ impl Desk {
 
     /// Marks the session as running for as long as the file is kept.
     fn live(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     /// What the board answers to a WebSocket upgrade of the terminal of session `s` that comes

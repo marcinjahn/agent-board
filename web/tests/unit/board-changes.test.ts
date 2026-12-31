@@ -238,6 +238,10 @@ async function loaded(...items: object[]) {
   };
 }
 
+/* The first import of the page's modules compiles all of them, which on a busy machine can outlast
+   the time a test is given, so it is made before the tests. */
+await loaded();
+
 test("a tick is drawn and counted before the server is asked, and stays until a board has it", async () => {
   const page = await loaded(ACTION, DECISION);
   assert.strictEqual(page.counts.at(-1), 2);

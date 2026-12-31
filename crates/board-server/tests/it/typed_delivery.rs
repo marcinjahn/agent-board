@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, PORT, Reply, Served, capture_logs, logged};
 use axum::http::StatusCode;
 use axum::http::header::{HOST, ORIGIN};
@@ -266,11 +267,7 @@ impl Desk {
 
     /// Marks the session as running for as long as the file is kept.
     fn live(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     async fn hand_back(&self, sid: &str, item: &str, input: &Value) {

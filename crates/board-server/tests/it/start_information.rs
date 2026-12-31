@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use crate::common::lifeline;
 use crate::common::{self, Harness};
 use axum::http::StatusCode;
 use board_core::config::StartSettings;
@@ -70,10 +71,7 @@ impl Bench {
             }),
         );
         if running {
-            let lifelines = self.board.path("lifelines");
-            fs::create_dir_all(&lifelines).expect("lifelines directory");
-            let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-            lifeline.try_lock().expect("nothing else locks it");
+            let lifeline = lifeline::hold(&self.board.path("lifelines").join(sid));
             self.lifelines.push(lifeline);
         }
     }

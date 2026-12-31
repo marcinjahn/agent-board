@@ -26,6 +26,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::desktop::{self, Desktop, LAUNCHER, launcher_option, terminal_commands};
+use super::lifeline;
 use super::{Harness, Reply};
 
 /// Longer than anything a test waits for takes.
@@ -404,11 +405,7 @@ impl HubDesk {
     }
 
     fn lifeline(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("a lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     /// Ends the session with its session host.

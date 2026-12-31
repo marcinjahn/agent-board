@@ -9,6 +9,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply, assert_is_temporary, capture_logs, logged};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -450,8 +451,7 @@ async fn a_session_that_comes_into_use_after_the_listing_stays() {
     let listing = desk.list().await;
     assert_eq!(listing["entries"].as_array().map(Vec::len), Some(2));
 
-    let lifeline = File::open(desk.board.path("lifelines/revived")).expect("a lifeline");
-    lifeline.try_lock().expect("nothing else locks it");
+    let _lifeline = lifeline::hold(&desk.board.path("lifelines/revived"));
     let claim = SocketDirectory::new(desk.runtime.path().to_owned())
         .claim(&"work".parse().expect("a session name"))
         .expect("the name is free");

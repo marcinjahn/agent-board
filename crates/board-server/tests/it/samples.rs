@@ -23,6 +23,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply};
 use axum::http::StatusCode;
 use board_session_host::Size;
@@ -164,11 +165,7 @@ async fn until(board: &Harness, path: &str, shown: impl Fn(&Value) -> bool) -> V
 
 /// Marks the session `sid` as running for as long as the file is kept.
 fn live(board: &Harness, sid: &str) -> File {
-    let lifelines = board.path("lifelines");
-    fs::create_dir_all(&lifelines).expect("lifelines directory");
-    let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-    lifeline.try_lock().expect("nothing else locks it");
-    lifeline
+    lifeline::hold(&board.path("lifelines").join(sid))
 }
 
 fn session_name(name: &str) -> SessionName {

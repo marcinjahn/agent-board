@@ -3,7 +3,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +22,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::common::lifeline;
 use crate::common::{Harness, Reply, capture_logs, logged};
 
 /// Longer than anything a test waits for takes.
@@ -235,11 +236,7 @@ impl Desk {
 
     /// Marks the session as running for as long as the file is kept.
     fn live(&self, sid: &str) -> File {
-        let lifelines = self.board.path("lifelines");
-        fs::create_dir_all(&lifelines).expect("lifelines directory");
-        let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
-        lifeline.try_lock().expect("nothing else locks it");
-        lifeline
+        lifeline::hold(&self.board.path("lifelines").join(sid))
     }
 
     async fn press(&self, sid: &str, tag: Option<SessionTag>) -> Reply {

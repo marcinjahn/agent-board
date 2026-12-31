@@ -3,10 +3,11 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::File;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::common::lifeline;
 use crate::common::{Harness, PORT, Reply, capture_logs, logged};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -591,11 +592,7 @@ async fn this_machine_is_told_whether_the_user_is_at_it() {
 
 /// Makes the session `work` live for as long as the file returned is kept.
 fn hold_lifeline(harness: &Harness) -> File {
-    let lifelines = harness.path("lifelines");
-    fs::create_dir_all(&lifelines).expect("lifelines directory");
-    let lifeline = File::create(lifelines.join("work")).expect("lifeline");
-    lifeline.try_lock().expect("nothing else locks it");
-    lifeline
+    lifeline::hold(&harness.path("lifelines").join("work"))
 }
 
 /// Makes `items` what the session `work` has on the board.
