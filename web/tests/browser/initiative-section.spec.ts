@@ -1147,6 +1147,16 @@ const referenceName = (step: "task" | "phase") =>
 const referenceControl = (page: Page) =>
   openedSheet(page).locator(".sheet-head > .idc");
 
+/** Opens a task's sheet and waits for its block "Activity", which the host tells only after the
+ * sheet is open. A phone's sheet is as high as what it holds, so its head moves up when the block
+ * arrives. */
+async function openTask(page: Page, row: Locator): Promise<void> {
+  await openStep(page, row);
+  await expect(
+    openedSheet(page).getByRole("heading", { name: "Activity" }),
+  ).toBeVisible();
+}
+
 /** A session whose plan has a phase `phase` in progress with a task `task`, and `others` further
  * phases. */
 async function addNumberedPlan(
@@ -1456,7 +1466,7 @@ for (const { phase, task } of [
     const short = `P${phase} T${task}`;
 
     await atEachPhoneSize(page, async () => {
-      await openStep(page, stepRow(page, phase, task));
+      await openTask(page, stepRow(page, phase, task));
       const head = openedSheet(page).locator(".pane-head");
       const control = referenceControl(page);
       const close = head.getByRole("button", { name: "Close", exact: true });
@@ -1492,15 +1502,15 @@ for (const { phase, task } of [
     });
   });
 
-/** Presses the control in the sheet of each of `rows`, with a refused copy and with one that
+/** Presses the control in the sheet of each of `steps`, with a refused copy and with one that
  * succeeds, and holds that it is never narrower than at rest and that nothing beside it moves. */
 async function expectControlKeepsItsPlace(
   page: Page,
   command: Awaited<ReturnType<typeof standInForCopyCommand>>,
-  rows: Locator[],
+  steps: { of: "task" | "phase"; row: Locator }[],
 ): Promise<void> {
-  for (const row of rows) {
-    await openStep(page, row);
+  for (const { of, row } of steps) {
+    await (of === "task" ? openTask : openStep)(page, row);
     const head = openedSheet(page).locator(".pane-head");
     const control = referenceControl(page);
     const close = head.getByRole("button", { name: "Close", exact: true });
@@ -1552,8 +1562,8 @@ test("the control is never narrower after a press than before it, and stays in i
   await openPlan(page, sid);
 
   await expectControlKeepsItsPlace(page, command, [
-    stepRow(page, 86, 21),
-    stepRow(page, 86),
+    { of: "task", row: stepRow(page, 86, 21) },
+    { of: "phase", row: stepRow(page, 86) },
   ]);
 });
 
@@ -1571,8 +1581,8 @@ test("on a phone a control whose short form is cut is never narrower after a pre
 
   await atEachPhoneSize(page, () =>
     expectControlKeepsItsPlace(page, command, [
-      stepRow(page, phase, task),
-      stepRow(page, phase),
+      { of: "task", row: stepRow(page, phase, task) },
+      { of: "phase", row: stepRow(page, phase) },
     ]),
   );
 });
