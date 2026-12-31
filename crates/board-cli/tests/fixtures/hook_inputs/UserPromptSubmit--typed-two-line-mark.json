@@ -5,5 +5,5 @@
   "prompt_id": "00000030-0000-4000-8000-000000000030",
   "permission_mode": "default",
   "hook_event_name": "UserPromptSubmit",
-  "prompt": "Reply with the single word ok. Board: your answer to p28 test:\nblue [[run-mark-0003]]"
+  "prompt": "Reply with the single word ok. Board: your answer to oak test:\nblue [[run-mark-0003]]"
 }

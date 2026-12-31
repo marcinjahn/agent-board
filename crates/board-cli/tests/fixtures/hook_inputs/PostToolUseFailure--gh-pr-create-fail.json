@@ -14,7 +14,7 @@
   "hook_event_name": "PostToolUseFailure",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "gh pr create --draft --title \"p28 one\" --body \"$(printf 'x\\n\\n🤖 Generated with [Claude Code](https://claude.com/claude-code)')\"",
+    "command": "gh pr create --draft --title \"oak one\" --body \"$(printf 'x\\n\\n🤖 Generated with [Claude Code](https://claude.com/claude-code)')\"",
     "description": "Create draft PR with title and body"
   },
   "tool_use_id": "toolu_01C9ReabHkb9skgUz6nQvnLr",

@@ -14,8 +14,8 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "gh pr create --draft --title \"p28 four\" --body \"$(cat <<'EOF'\nline one\nline two\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nEOF\n)\"",
-    "description": "Create draft PR titled \"p28 four\""
+    "command": "gh pr create --draft --title \"oak four\" --body \"$(cat <<'EOF'\nline one\nline two\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nEOF\n)\"",
+    "description": "Create draft PR titled \"oak four\""
   },
   "tool_response": {
     "stdout": "https://github.com/example-owner/example-repo/pull/4",

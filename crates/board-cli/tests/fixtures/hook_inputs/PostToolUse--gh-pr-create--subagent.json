@@ -16,7 +16,7 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "gh pr create --draft --title \"p28 five\" --body \"x\"",
+    "command": "gh pr create --draft --title \"oak five\" --body \"x\"",
     "description": "Create draft PR with title and body"
   },
   "tool_response": {

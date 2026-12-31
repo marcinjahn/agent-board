@@ -14,11 +14,11 @@
   "hook_event_name": "PostToolUseFailure",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "gh pr create --draft --title \"p28 one\" --body \"x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\"",
+    "command": "gh pr create --draft --title \"oak one\" --body \"x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\"",
     "description": "Create draft PR with title and body"
   },
   "tool_use_id": "toolu_01GLBRisPECUoe54SFPU3Bx3",
-  "error": "Exit code 1\na pull request for branch \"p28\" into branch \"main\" already exists:\nhttps://github.com/example-owner/example-repo/pull/7",
+  "error": "Exit code 1\na pull request for branch \"oak\" into branch \"main\" already exists:\nhttps://github.com/example-owner/example-repo/pull/7",
   "is_interrupt": false,
   "duration_ms": 38
 }

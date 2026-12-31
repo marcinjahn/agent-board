@@ -14,8 +14,8 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "gh pr create --draft --title \"p28 one\" --body \"x\"",
-    "description": "Create draft PR \"p28 one\""
+    "command": "gh pr create --draft --title \"oak one\" --body \"x\"",
+    "description": "Create draft PR \"oak one\""
   },
   "tool_response": {
     "stdout": "https://github.com/example-owner/example-repo/pull/1",

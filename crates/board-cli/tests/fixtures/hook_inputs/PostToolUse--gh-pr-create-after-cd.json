@@ -14,8 +14,8 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "Bash",
   "tool_input": {
-    "command": "cd sub && gh pr create --draft --title \"p28 three\" --body \"x\"",
-    "description": "Create draft PR titled \"p28 three\" from sub directory"
+    "command": "cd sub && gh pr create --draft --title \"oak three\" --body \"x\"",
+    "description": "Create draft PR titled \"oak three\" from sub directory"
   },
   "tool_response": {
     "stdout": "https://github.com/example-owner/example-repo/pull/3",
