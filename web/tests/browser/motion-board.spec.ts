@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 
-import { openPlace } from "./navigation";
+import { backToList, openPlace } from "./navigation";
 import {
   listsScroller,
   openedSheet,
@@ -197,6 +197,41 @@ test("the row the place is kept on stays in every frame", async ({
   await stays();
 });
 
+test("a tick while rows are on their way leaves none of them standing", async ({
+  page,
+  context,
+  sessions,
+}) => {
+  const { sid } = await addShelves(sessions);
+  await page.clock.install();
+  await freezeMotions(page, context);
+  await page.goto(`/#${sid}`);
+
+  /* Only the sheet's own, so that the rows are still on their way at the next tick. */
+  const finishSheetMotions = () =>
+    page.evaluate(() => {
+      for (const motion of document.getAnimations())
+        if ((motion.effect as KeyframeEffect).target?.closest("dialog"))
+          motion.finish();
+    });
+  for (const item of ["shelf-01", "shelf-02"]) {
+    await rowOf(page, item).click();
+    await finishSheetMotions();
+    await openedSheet(page).locator(`#chk-${item}`).click();
+    await finishSheetMotions();
+    await expect(openedSheet(page)).toBeHidden();
+  }
+
+  expect(
+    await page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter((motion) => motion.playState === "paused").length,
+    ),
+  ).toBe(0);
+});
+
 test("a row that leaves fades while the rows below close up", async ({
   page,
   context,
@@ -217,6 +252,7 @@ test("a row that leaves fades while the rows below close up", async ({
   await expect(copy).toHaveAttribute("aria-hidden", "true");
   await expect(copy).toHaveAttribute("inert", "");
   await expect(copy).toHaveCSS("pointer-events", "none");
+  await expect(copy.locator("xpath=..")).toHaveCSS("position", "relative");
   await expect(copy).toContainText("Label shelf 01");
   await expect(copy.locator("[id], [data-item]")).toHaveCount(0);
   await expect(rowOf(page, "shelf-01")).toHaveCount(0);
@@ -230,17 +266,19 @@ test("a row that leaves fades while the rows below close up", async ({
       }),
   ).toBe(false);
 
-  await holdMotionsAt(page, 1600);
-  const after = (await rectangleOf(next)).top;
-  await holdMotionsAt(page, 210);
+  /* Within the glide, which the wait for what goes puts off. A motion held past its end is not
+     listed any more, so the clock only goes forward. */
+  await holdMotionsAt(page, 300);
   const between = (await rectangleOf(next)).top;
-  expect(after).toBeLessThan(before);
-  expect(between).toBeGreaterThan(after);
-  expect(between).toBeLessThan(before);
   await next.click();
   await expect(openedSheet(page)).toContainText("Label shelf 02");
   await finishMotions(page);
   await expect(copy).toHaveCount(0);
+  await expect(page.locator("[data-holds-leaving]")).toHaveCount(0);
+  const after = (await rectangleOf(next)).top;
+  expect(after).toBeLessThan(before);
+  expect(between).toBeGreaterThan(after);
+  expect(between).toBeLessThan(before);
 });
 
 test("the row the place is kept on stays while a row above it leaves", async ({
@@ -262,6 +300,76 @@ test("the row the place is kept on stays while a row above it leaves", async ({
   await expect(page.locator("#main-items .leaving")).toBeAttached();
   for (const at of await topsThroughMotion(page, read))
     expect(Math.abs(at - top)).toBeLessThanOrEqual(1);
+});
+
+test("the report of a pause all comes in at the foot of the list", async ({
+  page,
+  context,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({
+    turn: { state: "working", minutes: 1 },
+  });
+  await page.route("**/api/session-controls", (route) =>
+    route.fulfill({ json: { sessions: { [sid]: { pausable: true } } } }),
+  );
+  await page.route("**/api/pauses", (route) =>
+    route.fulfill({
+      json: {
+        asked: [{ sid, title: "Shop" }],
+        held: [],
+        notReached: [],
+        leftAlone: {
+          idle: 0,
+          alreadyPaused: 0,
+          cannotBePaused: 0,
+          starting: 0,
+        },
+      },
+    }),
+  );
+  await freezeMotions(page, context);
+  await page.goto(`/#${sid}`);
+  if (isMobile) await backToList(page);
+  await page.locator("#pause-all-open").click();
+  await finishMotions(page);
+
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  const report = page.locator("#pause-all-report");
+  await expect(report).toHaveAttribute("data-arrived", "");
+  await finishMotions(page);
+  await expect(report).not.toHaveAttribute("data-arrived");
+});
+
+test("the mark of a session at work breathes, and no other", async ({
+  page,
+  sessions,
+}) => {
+  const working = await sessions.add({
+    turn: { state: "working", minutes: 1 },
+  });
+  await sessions.add();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`/#${working.sid}`);
+  await expect(page.locator("#tabs .grouped-mark[data-working]")).toHaveCount(
+    1,
+  );
+
+  const breathing = () =>
+    page.evaluate(() =>
+      document.getAnimations().flatMap((motion) => {
+        const { target } = motion.effect as KeyframeEffect;
+        return (motion as CSSAnimation).animationName === "working-pulse"
+          ? [target!.matches("[data-working]")]
+          : [];
+      }),
+    );
+  await expect.poll(breathing).not.toEqual([]);
+  expect(await breathing()).not.toContain(false);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(breathing).toEqual([]);
 });
 
 test("nothing moves where motion is not wanted", async ({

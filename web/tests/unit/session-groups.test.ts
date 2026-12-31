@@ -53,6 +53,7 @@ const textsOf = (row: SessionRow) => row.parts.map((part) => part.text);
 
 const SQUARE = { drawing: "block", tone: "needs" } as const;
 const DOT = { drawing: "disc", tone: "accent" } as const;
+const WORKING = { ...DOT, working: true } as const;
 const CHECK = { drawing: "check", tone: "good" } as const;
 const RING = { drawing: "small-ring", tone: "idle" } as const;
 const PALE_RING = { drawing: "small-ring", tone: "faint" } as const;
@@ -97,7 +98,7 @@ const STATES: Record<
     given: [derived("working")],
     row: {
       group: "running",
-      mark: DOT,
+      mark: WORKING,
       parts: [{ text: "Working", since: SINCE }],
       words: ["Working"],
     },
@@ -240,7 +241,7 @@ test.each<[string, Fields, number, SessionRow["mark"], string[], string[]]>([
     "a working one",
     derived("working"),
     1,
-    DOT,
+    WORKING,
     ["1 to read", "Working"],
     ["1 to read", "Working"],
   ],
@@ -545,7 +546,7 @@ const BESIDE_COUNT: Record<StateName, SessionRow["mark"]> = {
   waiting: RING,
   blocked: RING,
   error: RING,
-  working: DOT,
+  working: WORKING,
   quiet: DOT,
   starting: DOT,
   ending: DOT,

@@ -429,6 +429,19 @@ const PALER_WITHOUT_TEXT = [
   '.pending-image[data-state="sending"] img',
   ".places-row[data-message-open] > *",
   '.wrap:not([data-keyboard]) .overview-foot[data-floating="closed"] :is(.message-close, .overview-foot-line, .delivery-box > *)',
+  ".grouped-rows > li[data-arrived]::after",
+];
+
+/* The ends and steps of a fade, which passes: a sheet that comes or goes, and the frames of the
+   animations. */
+const PALER_IN_A_FADE = [
+  ".sheet[open]",
+  ".sheet[open]::backdrop",
+  ".sheet:not([open])",
+  ".sheet:not([open])::backdrop",
+  "from",
+  "0%, 45%",
+  "50%",
 ];
 
 const RULES = ["base.css", "layout.css", "components.css"].flatMap((file) =>
@@ -875,5 +888,8 @@ test("no text is drawn paler than its colour", () => {
     ),
   ).map(({ selector }) => selector);
 
-  assert.deepStrictEqual([...new Set(paler)].sort(), PALER_WITHOUT_TEXT);
+  assert.deepStrictEqual(
+    [...new Set(paler)].sort(),
+    [...PALER_WITHOUT_TEXT, ...PALER_IN_A_FADE].sort(),
+  );
 });

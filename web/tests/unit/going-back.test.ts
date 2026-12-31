@@ -67,7 +67,13 @@ async function opened({
           }),
     ),
   );
-  const wrap = { getAttribute: () => layout.arrangement.value };
+  const wrap = {
+    getAttribute: (name: string) =>
+      name === "data-arrangement" ? layout.arrangement.value : null,
+    setAttribute() {},
+    removeAttribute() {},
+    getAnimations: () => [],
+  };
   const nowhere = {
     visibilityState: "visible",
     activeElement: null,

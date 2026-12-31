@@ -37,13 +37,12 @@ const WRITTEN = [
    focus is in, what a redraw moves, and the bars' colours, which one module writes. */
 const ASKS = {
   "appearance.ts": ['meta[name="theme-color"]'],
-  "cursor.ts": ["#app", "#app :is([data-item], [data-step])"],
+  "cursor.ts": ["#app", "#app :is([data-item], [data-step]):not(.leaving *)"],
   "layout.ts": ["#app", "#control"],
   "movement.ts": [
-    "#app, #main-scroll, #main-items, #main-initiative, #deploys-place, #sessions, #tabs, #sessions-rail, #places-row, #phone-bar, .custom-view, section.plan",
+    "#app, #main-scroll, #main-items, #main-initiative, #deploys-place, #sessions, #tabs, #list-foot, #sessions-rail, #places-row, #phone-bar, .custom-view, section.plan",
     ".grouped, .folded-end, .grouped-rows > li, .rail-session, .warnings-line, .note, .window-notice, .plan-head, .view-line, .pause-all, #pause-all-question, #pause-all-report, #deploys-hub, .empty",
-    ".grouped-mark, .count, .grouped-number, .plan-count",
-    "#sessions",
+    "#sessions, #list-foot",
     "[aria-labelledby], .grouped, .folded-end",
   ],
   "page-keys.ts": ["#control"],

@@ -1129,9 +1129,14 @@ with the script and the stylesheet it names.
   search. A row that only came to another group glides and leaves no copy.
 - The layout is final at once and movements are transforms, opacity and colour, played with
   `element.animate`, so that they stay apart from the reader's place, which is read from the layout.
+  The tint of a row is the exception: it is a CSS animation of the row's `::after`, which
+  `data-arrived` starts, as each `element.animate` of a pseudo-element makes the browser style the
+  page at once. For the same reason the motion tokens and the window's height are read before
+  anything is marked. A row whose way does not cross the window neither glides, comes in nor tints,
+  as a long list has most of its rows there.
   `keepPlace()` runs under `atRest()`, which holds every running movement at its end while the change
-  and the correction are made. `inMotion()` reads what is pushed aside where it is seen, and then
-  starts its new glide from there. `data-arrived`, `data-changed`, `data-grew` and `data-gliding`
+  and the correction are made; one that the change cancels stays cancelled. `inMotion()` reads what
+  is pushed aside where it is seen, and then starts its new glide from there. `data-arrived`, `data-changed`, `data-grew` and `data-gliding`
   stand on an element only while its movement runs, for the style sheets. Where motion is to be
   reduced nothing is read or played.
 

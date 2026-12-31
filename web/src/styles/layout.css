@@ -412,12 +412,12 @@
 
     /* A raised card would hide the copy that fades over it. What holds the copy is raised as a
        whole instead. */
-    .wrap[data-arrangement="desk"] .main-scroll :has(> .leaving) {
+    .wrap[data-arrangement="desk"] .main-scroll [data-holds-leaving] {
       position: relative;
       z-index: 4;
     }
 
-    .wrap[data-arrangement="desk"] .main-scroll :has(> .leaving) .grouped-rows {
+    .wrap[data-arrangement="desk"] .main-scroll [data-holds-leaving] .grouped-rows {
       z-index: auto;
     }
   }

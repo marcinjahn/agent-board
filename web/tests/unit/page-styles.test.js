@@ -52,6 +52,8 @@ const OWN = {
     "var(--places-radius)",
   ".place-button": "var(--places-mark-radius)",
   ".place-highlight": "var(--places-mark-radius)",
+  /* The tint of a row, which has the corners of the row. */
+  ".grouped-rows > li[data-arrived]::after": "inherit",
 };
 
 /* The parts of one control of two parts, whose corners are square where they meet. */

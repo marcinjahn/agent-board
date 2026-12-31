@@ -333,11 +333,15 @@ for (const size of [
       await expect(page.locator(".state-age")).toBeVisible();
       await expect(pauseAll(page)).toHaveAccessibleName("Pause all");
       await expect(pauseAll(page)).toHaveAttribute("aria-disabled", "true");
+      /* Nothing is shown as at work, which would set its mark breathing. */
+      const atWork = page.locator(".grouped-mark[data-working]");
+      await expect(atWork).toHaveCount(0);
       const before = await boxes();
 
       release();
       await expect(pauseAll(page)).toHaveAccessibleName(/\(\d+\)$/);
       await expect(page.locator(".state-age")).toHaveCount(0);
+      await expect(atWork.first()).toBeAttached();
       expect(await boxes()).toEqual(before);
     });
 
@@ -429,9 +433,13 @@ for (const size of [
         const over = await standingsOver(page, WIDTHS);
         /* Where something follows, the age may be cut and is whole in its tip. */
         if (followed)
-          await expect(age).toHaveAttribute("title", "Last read 5 min ago");
+          await expect(age).toHaveAttribute(
+            "title",
+            "Last read 5\u00a0min\u00a0ago",
+          );
         else expect(over[0].ageIsWhole).toBe(true);
-        if (isLong) expect(over[0].wordsAreCut).toBe(true);
+        /* A long reason is cut. Short words are not where the age gives way to them. */
+        if (isLong || followed) expect(over[0].wordsAreCut).toBe(isLong);
 
         release();
         await expect(age).toHaveCount(0);
@@ -444,11 +452,11 @@ for (const size of [
         expect(over.map(({ height }) => height)).toEqual(
           after.map(({ height }) => height),
         );
+        /* Where something follows, the age gives way at any width, to nothing at all. */
+        if (followed) return;
         const withRoom = over.filter(({ ageFits }) => ageFits);
-        if (!followed) {
-          expect(withRoom.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
-          expect(withRoom.some(({ wordsAreCut }) => wordsAreCut)).toBe(true);
-        }
+        expect(withRoom.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
+        expect(withRoom.some(({ wordsAreCut }) => wordsAreCut)).toBe(true);
         expect(over.some(({ ageFits }) => !ageFits)).toBe(true);
       });
 
@@ -468,7 +476,8 @@ for (const size of [
         const follower = page
           .locator("#session .state-line")
           .locator(".head-trouble, #head-resume");
-        await expect(page.locator(".state-age")).toBeVisible();
+        /* The age may be cut to nothing, so it need not be seen. */
+        await expect(page.locator(".state-age")).toBeAttached();
         const before = await rectangleOf(follower);
 
         release();

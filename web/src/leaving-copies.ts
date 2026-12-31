@@ -1,7 +1,12 @@
 /* Inert copies of the parts that have left a list. Each fades where its part was seen, while the
    list closes in the layout at once. */
 
-import { cssMilliseconds, cssValue } from "./css-values.ts";
+/* How a copy goes: how long it takes, where it ends and by what curve. */
+export type Departure = {
+  duration: number;
+  transform: string;
+  easing: string;
+};
 
 /* A part as it was drawn, told before the change that may take it away. */
 export type Drawn = {
@@ -14,6 +19,7 @@ export type Drawn = {
 type Copy = {
   key: string;
   area: string;
+  home: HTMLElement;
   layer: HTMLElement;
   fallback: ReturnType<typeof setTimeout>;
 };
@@ -32,13 +38,17 @@ const DROPPED = [
   "data-grew",
 ];
 
+/* Set on what holds a copy. The style sheets could ask with `:has()`, at the price of restyling far
+   more of the page whenever it changes. */
+const HOLDER = "data-holds-leaving";
+
 /* How long past its animation a copy may stay, where the animation does not run. */
 const FALLBACK_AFTER = 2000;
 
 const copies = new Set<Copy>();
 
 export function isInCopy(element: Element): boolean {
-  return element.closest(".leaving") !== null;
+  return copies.size > 0 && element.closest(".leaving") !== null;
 }
 
 /* Removes at once every copy that `stays` does not ask for. */
@@ -52,6 +62,8 @@ function drop(copy: Copy): void {
   clearTimeout(copy.fallback);
   copy.layer.remove();
   copies.delete(copy);
+  if (![...copies].some(({ home }) => home === copy.home))
+    copy.home.removeAttribute(HOLDER);
 }
 
 /* Fades a copy of `drawn` inside `home`, the element of its area, so that it scrolls with it. */
@@ -60,6 +72,7 @@ export function fadeCopy(
   area: string,
   home: HTMLElement,
   drawn: Drawn,
+  { duration, transform, easing }: Departure,
 ): void {
   const { box } = drawn;
   const shown = drawn.element.cloneNode(true) as HTMLElement;
@@ -80,6 +93,7 @@ export function fadeCopy(
       border: "0",
       minHeight: "0",
     });
+    shell.removeAttribute(HOLDER);
     shell.append(outermost);
     outermost = shell;
   }
@@ -94,20 +108,21 @@ export function fadeCopy(
   layer.inert = true;
   layer.setAttribute("aria-hidden", "true");
   layer.append(moved);
-  home.append(layer);
-
-  /* A part that reached beyond its area, as a panel beside the rail does, is not cut off. */
+  /* A part that reached beyond its area, as a panel beside the rail does, is not cut off. Measured
+     before the copy is put in, which leaves the area as it is, to lay the page out only once. */
   const room = home.getBoundingClientRect();
   if (box.left >= room.left - 1 && box.right <= room.right + 1)
     layer.style.overflowX = "clip";
+  home.setAttribute(HOLDER, "");
+  home.append(layer);
   const at = shown.getBoundingClientRect();
   moved.style.left = `${box.left - at.left}px`;
   moved.style.top = `${box.top - at.top}px`;
 
-  const duration = cssMilliseconds("--motion-leave");
   const copy: Copy = {
     key,
     area,
+    home,
     layer,
     fallback: setTimeout(() => drop(copy), duration + FALLBACK_AFTER),
   };
@@ -115,9 +130,9 @@ export function fadeCopy(
   const fade = moved.animate(
     [
       { opacity: 1, transform: "none" },
-      { opacity: 0, transform: cssValue("--motion-leave-to") },
+      { opacity: 0, transform },
     ],
-    { duration, easing: cssValue("--motion-leave-ease"), fill: "forwards" },
+    { duration, easing, fill: "forwards" },
   );
   fade.finished.then(
     () => drop(copy),

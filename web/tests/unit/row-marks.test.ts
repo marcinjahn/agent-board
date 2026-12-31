@@ -40,7 +40,7 @@ const BESIDE_COUNT: Record<StateName, RowMark> = {
   waiting: RING,
   blocked: RING,
   error: RING,
-  working: DOT,
+  working: { ...DOT, working: true },
   quiet: DOT,
   starting: DOT,
   ending: DOT,

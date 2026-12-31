@@ -36,6 +36,30 @@ type Reading = Drawing & {
 
 type Offset = { x: number; y: number };
 
+type Motion = ReturnType<typeof readMotion>;
+
+/* Read in one go, before anything is marked: a value read after a mark makes the browser style the
+   page anew, once for every block that moves. */
+function readMotion() {
+  return {
+    ease: cssValue("--motion-ease"),
+    followDelay: cssMilliseconds("--motion-follow-delay"),
+    enter: cssMilliseconds("--motion-enter"),
+    enterDelay: cssMilliseconds("--motion-enter-delay"),
+    enterFrom: cssValue("--motion-enter-from"),
+    glide: cssMilliseconds("--motion-glide"),
+    glideEase: cssValue("--motion-glide-ease"),
+    leave: {
+      duration: cssMilliseconds("--motion-leave"),
+      transform: cssValue("--motion-leave-to"),
+      easing: cssValue("--motion-leave-ease"),
+    },
+    mark: cssMilliseconds("--motion-mark"),
+    markFrom: cssValue("--motion-mark-from"),
+    grow: cssValue("--motion-grow"),
+  };
+}
+
 const glides = new Set<Animation>();
 const entries = new Set<Animation>();
 /* What each element's attribute of a movement was set for last. */
@@ -74,23 +98,35 @@ function changeAndPlay(change: () => void): void {
   /* What comes in is read where it will stand, what glides where it is seen. */
   withEnded([...entries], () => {
     const chosen = drawnChoices?.page;
-    const before = readPage(drawnChoices);
+    /* Areas of which the reader is about to see something else show no movement, so what they hold
+       is not read: not before the change where the choice is already made, nor after it. */
+    const next = choicesNow();
+    const before = readPage(
+      drawnChoices,
+      (area) =>
+        !!drawnChoices &&
+        choiceFor(area, drawnChoices) === choiceFor(area, next),
+    );
     /* The new movements start where these have brought the blocks. */
     for (const glide of glides) glide.cancel();
     glides.clear();
     change();
     drawnChoices = choicesNow();
-    const after = readPage(drawnChoices);
+    const after = readPage(
+      drawnChoices,
+      (_, key, scope) => before.areas.get(key) === scope,
+    );
     const news = newsOf(before, after);
     /* A copy stays only while its area does and its part has not come back. */
     if (drawnChoices.page !== chosen) dropCopies();
     else
       dropCopies((key, area) => news.known.has(area) && !after.places.has(key));
-    const faded = playLeaving(before, after, news);
+    const motion = readMotion();
+    const faded = playLeaving(before, after, news, motion);
     /* What closes up waits for what goes. */
-    const delay = faded ? cssMilliseconds("--motion-follow-delay") : 0;
-    playBlocks(before, after, news, delay);
-    playSigns(after, news);
+    const delay = faded ? motion.followDelay : 0;
+    playBlocks(before, after, news, delay, motion);
+    playSigns(after, news, motion);
   });
 }
 
@@ -101,7 +137,8 @@ function withEnded(animations: Animation[], run: () => void): void {
     animation.currentTime =
       animation.effect?.getComputedTiming().endTime ?? time;
     return () => {
-      animation.currentTime = time;
+      /* One cancelled meanwhile is over: setting its clock would bring it back, paused. */
+      if (animation.playState !== "idle") animation.currentTime = time;
     };
   });
   try {
@@ -142,6 +179,12 @@ function hasBox(element: Element): boolean {
   return element.getClientRects().length > 0;
 }
 
+/* On a phone the list and the column of the workspace have no box of their own, though what they
+   hold is seen. */
+function holdsBoxes(area: Element): boolean {
+  return hasBox(area) || getComputedStyle(area).display === "contents";
+}
+
 function nearest<Found>(
   found: ReadonlyMap<Element, Found>,
   element: Element | null,
@@ -167,32 +210,61 @@ function nameOf(block: HTMLElement): string {
   return block.className;
 }
 
-/* `choices` are those the page was drawn with; null where that is not known. */
-function readPage(choices: Choices | null): Reading {
+/* What the reader chose to see in `area`. */
+function choiceFor(area: Element, choices: Choices): string {
+  return area.closest("#sessions, #list-foot")
+    ? choices.sessions
+    : choices.page;
+}
+
+/* `choices` are those the page was drawn with; null where that is not known. Of the areas on screen
+   only the `wanted` ones are read. */
+function readPage(
+  choices: Choices | null,
+  wanted: (area: Element, key: string, scope: string) => boolean,
+): Reading {
   const areas = new Map<string, string>();
   const areaKeys = new Map<Element, string>();
   const areaElements = new Map<string, HTMLElement>();
   for (const area of document.querySelectorAll<HTMLElement>(
-    "#app, #main-scroll, #main-items, #main-initiative, #deploys-place, #sessions, #tabs, #sessions-rail, #places-row, #phone-bar, .custom-view, section.plan",
+    "#app, #main-scroll, #main-items, #main-initiative, #deploys-place, #sessions, #tabs, #list-foot, #sessions-rail, #places-row, #phone-bar, .custom-view, section.plan",
   )) {
     if (isInCopy(area)) continue;
     const outer = nearest(areaKeys, area.parentElement) ?? "";
     const key = area.id || outer + "/" + area.dataset.view;
     areaKeys.set(area, key);
-    if (!choices || !hasBox(area)) continue;
+    if (!choices || !holdsBoxes(area)) continue;
+    const scope = JSON.stringify([
+      choiceFor(area, choices),
+      area.getAttribute("aria-busy"),
+    ]);
+    if (!wanted(area, key, scope)) continue;
     areaElements.set(key, area);
-    const chosen = area.closest("#sessions") ? choices.sessions : choices.page;
-    areas.set(key, JSON.stringify([chosen, area.getAttribute("aria-busy")]));
+    areas.set(key, scope);
   }
-
   const blocks: Block[] = [];
   const places = new Map<string, Place>();
+  const signs: Sign[] = [];
+  const signElements = new Map<string, HTMLElement>();
+  const reading = { areas, blocks, signs, areaElements, places, signElements };
+  /* Only what is inside them is searched: the page holds much more. */
+  const wantedElements = new Set<Element>(areaElements.values());
+  const roots = [...areaElements.values()].filter((area) => {
+    for (let at = area.parentElement; at; at = at.parentElement)
+      if (wantedElements.has(at)) return false;
+    return true;
+  });
   const blockKeys = new Map<Element, string>();
-  for (const element of document.querySelectorAll<HTMLElement>(
-    ".grouped, .folded-end, .grouped-rows > li, .rail-session, .warnings-line, .note, .window-notice, .plan-head, .view-line, .pause-all, #pause-all-question, #pause-all-report, #deploys-hub, .empty",
-  )) {
+  for (const element of roots.flatMap((root) => [
+    ...root.querySelectorAll<HTMLElement>(
+      ".grouped, .folded-end, .grouped-rows > li, .rail-session, .warnings-line, .note, .window-notice, .plan-head, .view-line, .pause-all, #pause-all-question, #pause-all-report, #deploys-hub, .empty",
+    ),
+  ])) {
     const area = nearest(areaKeys, element);
-    if (area === undefined || !hasBox(element) || isInCopy(element)) continue;
+    if (area === undefined || !areas.has(area) || isInCopy(element)) continue;
+    /* One measure says both whether it has a box and where. */
+    const box = element.getBoundingClientRect();
+    if (!box.width && !box.height) continue;
     let key = area + "|" + nameOf(element);
     while (places.has(key)) key += "+";
     const holder = element.parentElement?.closest(
@@ -214,7 +286,7 @@ function readPage(choices: Choices | null): Reading {
     places.set(key, {
       element,
       within,
-      box: element.getBoundingClientRect(),
+      box,
       isPart: element.matches(PARTS),
       head: head && {
         element: head,
@@ -225,13 +297,14 @@ function readPage(choices: Choices | null): Reading {
     blockKeys.set(element, key);
   }
 
-  const signs: Sign[] = [];
-  const signElements = new Map<string, HTMLElement>();
-  for (const element of document.querySelectorAll<HTMLElement>(
-    ".grouped-mark, .count, .grouped-number, .plan-count",
-  )) {
+  for (const element of roots.flatMap((root) => [
+    ...root.querySelectorAll<HTMLElement>(
+      ".grouped-mark, .count, .grouped-number, .plan-count",
+    ),
+  ])) {
     const area = nearest(areaKeys, element);
-    if (area === undefined || !hasBox(element) || isInCopy(element)) continue;
+    if (area === undefined || !areas.has(area)) continue;
+    if (!hasBox(element) || isInCopy(element)) continue;
     const isMark = element.matches(".grouped-mark");
     const holder = element.closest("[id]")?.id;
     let key = `${area}|${holder}|${isMark ? "mark" : "count"}`;
@@ -249,7 +322,7 @@ function readPage(choices: Choices | null): Reading {
     signElements.set(key, element);
   }
 
-  return { areas, blocks, signs, areaElements, places, signElements };
+  return reading;
 }
 
 /* ---------- playing ---------- */
@@ -281,7 +354,12 @@ function track(running: Set<Animation>, animation: Animation): Animation {
 }
 
 /* Says whether anything fades out. */
-function playLeaving(before: Reading, after: Reading, news: News): boolean {
+function playLeaving(
+  before: Reading,
+  after: Reading,
+  news: News,
+  motion: Motion,
+): boolean {
   const covered = new Map<Element, true>();
   const stayed = [...before.places]
     .filter(([key]) => after.places.has(key))
@@ -301,10 +379,19 @@ function playLeaving(before: Reading, after: Reading, news: News): boolean {
     const drawn = keepsRows ? place.head : place;
     if (!drawn) continue;
     if (!keepsRows) covered.set(element, true);
-    fadeCopy(key, area, home, drawn);
+    fadeCopy(key, area, home, drawn, motion.leave);
     faded = true;
   }
   return faded;
+}
+
+/* Says of two boxes whether any of the way from one to the other crosses the window. What moves
+   outside it shows nothing, and a long list has most of its rows there. The height is read once:
+   each reading styles the page anew where something was marked since. */
+function seenInWindow(): (from: DOMRect, to?: DOMRect) => boolean {
+  const height = innerHeight;
+  return (from, to = from) =>
+    Math.min(from.top, to.top) < height && Math.max(from.bottom, to.bottom) > 0;
 }
 
 function playBlocks(
@@ -312,12 +399,19 @@ function playBlocks(
   after: Reading,
   news: News,
   delay: number,
+  motion: Motion,
 ): void {
   const shifts = new Map<Element, Offset>();
   const entered = new Map<Element, true>();
   const stayed = [...after.places]
     .filter(([key]) => before.places.has(key))
     .map(([, { element }]) => element);
+  const isSeen = seenInWindow();
+  const inSight = new Set(
+    [...after.places.values()]
+      .filter(({ box }) => isSeen(box))
+      .map(({ element }): Element => element),
+  );
   for (const { key, area } of after.blocks) {
     if (!news.known.has(area)) continue;
     const { element, box, isPart } = after.places.get(key)!;
@@ -328,15 +422,18 @@ function playBlocks(
       /* A holder carries what it holds along. */
       const carried = nearest(shifts, element.parentElement) ?? { x: 0, y: 0 };
       shifts.set(element, full);
+      if (!isSeen(old.box, box)) continue;
       glide(
         element,
         { x: full.x - carried.x, y: full.y - carried.y },
         arrival === "moved",
         delay,
+        motion,
       );
     } else if (
       arrival === "new" &&
       isPart &&
+      inSight.has(element) &&
       !nearest(entered, element.parentElement)
     ) {
       /* A group that takes rows over brings only its heading. */
@@ -346,55 +443,49 @@ function playBlocks(
         : element;
       if (!part) continue;
       if (part === element) entered.set(element, true);
-      enter(part);
+      enter(part, motion, inSight);
     }
   }
 }
 
-function tint(row: Element): Animation {
-  const strength = cssValue("--motion-tint");
-  return row.animate(
-    [
-      { opacity: strength },
-      { opacity: strength, offset: 0.45 },
-      { opacity: 0 },
-    ],
-    {
-      pseudoElement: "::after",
-      duration: cssMilliseconds("--motion-tint-time"),
-      delay: cssMilliseconds("--motion-enter-delay"),
-      fill: "backwards",
-    },
-  );
+/* Has the style sheets tint the row. They run that animation and no script does: one that starts an
+   animation of a pseudo-element makes the browser style the page at once, once for each row. */
+function tint(row: Element, value: "" | "moved"): void {
+  row.setAttribute("data-arrived", value);
+  row.addEventListener("animationend", endTint);
+  row.addEventListener("animationcancel", endTint);
 }
 
-function enter(element: HTMLElement): void {
+function endTint(event: Event): void {
+  const { target, currentTarget, animationName } = event as AnimationEvent;
+  if (target === currentTarget && animationName === "arrival-tint")
+    (currentTarget as Element).removeAttribute("data-arrived");
+}
+
+function enter(
+  element: HTMLElement,
+  motion: Motion,
+  inSight: ReadonlySet<Element>,
+): void {
   const entry = track(
     entries,
     element.animate(
       [
-        { opacity: 0, transform: cssValue("--motion-enter-from") },
+        { opacity: 0, transform: motion.enterFrom },
         { opacity: 1, transform: "none" },
       ],
       {
-        duration: cssMilliseconds("--motion-enter"),
-        delay: cssMilliseconds("--motion-enter-delay"),
-        easing: cssValue("--motion-glide-ease"),
+        duration: motion.enter,
+        delay: motion.enterDelay,
+        easing: motion.glideEase,
         fill: "backwards",
       },
     ),
   );
-  const rows = element.matches("li")
-    ? [element]
-    : [...element.querySelectorAll(".grouped-rows > li")];
+  if (element.matches("li")) return tint(element, "");
   mark(element, "data-arrived", "", [entry]);
-  for (const row of rows)
-    mark(
-      row,
-      "data-arrived",
-      "",
-      row === element ? [entry, tint(row)] : [tint(row)],
-    );
+  for (const row of element.querySelectorAll(".grouped-rows > li"))
+    if (inSight.has(row)) tint(row, "");
 }
 
 function glide(
@@ -402,6 +493,7 @@ function glide(
   from: Offset,
   travelled: boolean,
   delay: number,
+  motion: Motion,
 ): void {
   const tinted = travelled && element.matches("li");
   const moves = Math.abs(from.x) >= 0.5 || Math.abs(from.y) >= 0.5;
@@ -415,8 +507,8 @@ function glide(
           { transform: "none" },
         ],
         {
-          duration: cssMilliseconds("--motion-glide"),
-          easing: cssValue("--motion-glide-ease"),
+          duration: motion.glide,
+          easing: motion.glideEase,
           delay,
           fill: "backwards",
           /* On top of an entry that is still running. */
@@ -427,15 +519,15 @@ function glide(
     animations.push(movement);
     mark(element, "data-gliding", travelled ? "across" : "", [movement]);
   }
-  if (tinted) mark(element, "data-arrived", "moved", [tint(element)]);
+  if (tinted) tint(element, "moved");
 }
 
-function playSigns(after: Reading, news: News): void {
+function playSigns(after: Reading, news: News, motion: Motion): void {
   const timing: KeyframeAnimationOptions = {
-    duration: cssMilliseconds("--motion-mark"),
-    easing: cssValue("--motion-ease"),
+    duration: motion.mark,
+    easing: motion.ease,
   };
-  const from = cssValue("--motion-mark-from");
+  const from = motion.markFrom;
   for (const key of news.changed) {
     const element = after.signElements.get(key)!;
     mark(element, "data-changed", "", [
@@ -450,7 +542,7 @@ function playSigns(after: Reading, news: News): void {
       element.animate(
         [
           { transform: "scale(1)" },
-          { transform: `scale(${cssValue("--motion-grow")})` },
+          { transform: `scale(${motion.grow})` },
           { transform: "scale(1)" },
         ],
         { ...timing, composite: "add" },

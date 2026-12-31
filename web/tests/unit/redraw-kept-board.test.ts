@@ -67,6 +67,7 @@ test("the terminal of the session on screen is opened by the first read, not on 
   vi.stubGlobal("window", {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const opened: (string | null)[] = [];
   for (const [module, exports] of Object.entries(DRAWING))
     vi.doMock(module, () => exports);

@@ -106,7 +106,7 @@ const WORKING_WITH_A_QUESTION: Session = {
   updatedAt: new Date().toISOString(),
   derivedState: { state: "working", since: "2026-01-01T09:00:00.000Z" },
 };
-const AT_WORK = { drawing: "disc", tone: "accent" };
+const AT_WORK = { drawing: "disc", tone: "accent", working: true };
 
 test("the bar marks a session that works as working, whatever else waits in it", async () => {
   const { Board } = await loaded("phone");

@@ -6,6 +6,7 @@ import { ICON_ATTRIBUTES, pathsOf } from "../drawings.ts";
 import type { DrawingName } from "../drawings.ts";
 import * as Marks from "../marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
+import * as BoardStore from "../stores/board.ts";
 
 export function Icon({ name }: { name: DrawingName }) {
   return (
@@ -28,10 +29,13 @@ export function Mark({
   id?: string;
   label?: string;
 }) {
+  /* Nothing is known to be at work over the kept board. */
+  const working = mark.working && BoardStore.phase.value !== "kept";
   return (
     <span
       id={id}
       class={"grouped-mark " + mark.tone + (mark.square ? " on-square" : "")}
+      data-working={working ? "" : undefined}
       role={label ? "img" : undefined}
       title={label}
       aria-label={label}

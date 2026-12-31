@@ -781,6 +781,7 @@ async function openedAtDeploys() {
   vi.doMock("preact/hooks", async (importOriginal) => ({
     ...(await importOriginal<object>()),
     useRef: (current: unknown) => ({ current }),
+    useState: (value: unknown) => [value, () => {}],
     useLayoutEffect: (effect: () => void) => effect(),
   }));
   const run = await opened();

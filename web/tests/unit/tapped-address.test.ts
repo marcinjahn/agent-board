@@ -47,7 +47,13 @@ async function started(hash = "") {
     Promise.resolve(new Response(JSON.stringify({ sessions: SESSIONS }))),
   );
   vi.stubGlobal("HTMLElement", class {});
-  const wrap = { getAttribute: () => "phone" };
+  const wrap = {
+    getAttribute: (name: string) =>
+      name === "data-arrangement" ? "phone" : null,
+    setAttribute() {},
+    removeAttribute() {},
+    getAnimations: () => [],
+  };
   vi.stubGlobal("document", {
     visibilityState: "visible",
     activeElement: null,

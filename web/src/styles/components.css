@@ -613,6 +613,14 @@
     box-shadow: inset 0 0 0 1px var(--figure-edge);
   }
 
+  /* No shadow is drawn there; an outline is, and takes no room. */
+  @media (forced-colors: active) {
+    .grouped-row[data-step] .meter {
+      outline: 1px solid var(--figure-edge);
+      outline-offset: -1px;
+    }
+  }
+
   .grouped-note {
     margin: 0;
     padding: 6px 28px 0;
@@ -1448,8 +1456,11 @@
     max-width: max-content;
   }
 
-  .state-line > .state-held > .state-room {
+  .state-line > .state-held {
     --mark-room: calc(10px + var(--space-2));
+  }
+
+  .state-line > .state-held > .state-room {
     box-sizing: border-box;
     width: max-content;
     /* Words that are wider than the line stay wider by the least that counts, which sends the room of
@@ -1484,6 +1495,12 @@
   .state-held:has(~ :not(.head-figure)) > .state-kept > .state-said {
     flex: none;
     max-width: 100%;
+  }
+
+  /* The words stay whole, so that the gap behind them gives way and not they. */
+  .state-held:has(~ :not(.head-figure)) .state-label {
+    flex: none;
+    max-width: calc(100% - var(--mark-room));
   }
 
   .state-held:has(~ :not(.head-figure)) .state-age {
@@ -1905,9 +1922,13 @@
       transition: transform var(--motion-bar) var(--motion-ease);
     }
 
-    /* The marks of sessions alone, where one is at work: a step of a plan does not breathe, and what
-       waits for the user has another tone. */
-    :is(.tab > .grouped-mark, .rail-session > .grouped-mark, #session-mark, #bar-mark).accent {
+    /* The marks of sessions alone, where Claude works now: a step of a plan does not breathe. */
+    :is(
+      .tab > .grouped-mark,
+      .rail-session > .grouped-mark,
+      #session-mark,
+      #bar-mark
+    )[data-working] {
       animation: working-pulse var(--motion-pulse) ease-in-out infinite;
     }
 
@@ -1963,7 +1984,7 @@
       left: 0;
     }
 
-    :where(:has(> .leaving)) {
+    :where([data-holds-leaving]) {
       position: relative;
     }
 
@@ -1981,6 +2002,7 @@
       background: var(--accent);
       opacity: 0;
       pointer-events: none;
+      animation: arrival-tint var(--motion-tint-time) linear var(--motion-enter-delay) backwards;
     }
 
     /* What the reader's move has brought into sight, see markArrival(). Nothing that holds the
@@ -2000,6 +2022,14 @@
     .changed-file[data-unfolding] > :is(.diff, [role="status"], .changes-status),
     .step-work[data-unfolding] > :not(h3, .changes-status) {
       animation: row-unfolds var(--motion-enter) var(--motion-ease) backwards;
+    }
+
+    /* Held for its first part, then let go to the opacity the tint rests at, which is none. */
+    @keyframes arrival-tint {
+      0%,
+      45% {
+        opacity: var(--motion-tint);
+      }
     }
 
     @keyframes content-arrives {

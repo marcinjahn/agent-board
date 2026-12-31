@@ -12,6 +12,8 @@ export type RowMark = {
   tone: "needs" | "accent" | "good" | "warn" | "bad" | "idle" | "faint";
   /** The drawing stands on a square of its own. */
   square?: boolean;
+  /** Claude works at this very time in the session that the mark is of. */
+  working?: true;
 };
 
 /* `needs`: the user has to do something about it. */
@@ -60,7 +62,11 @@ export function stateMark(state: StateName): RowMark {
   if (state === "ended") return { drawing: "small-ring", tone: "faint" };
   if (state === "finished") return DONE;
   if (state === "your_turn" || state === "none") return QUIET;
-  return { drawing: "disc", tone: "accent" };
+  return {
+    drawing: "disc",
+    tone: "accent",
+    ...(state === "working" && { working: true }),
+  };
 }
 
 /* `kind` is the item's own, or "dialog" for one that is open in the session's terminal. */
