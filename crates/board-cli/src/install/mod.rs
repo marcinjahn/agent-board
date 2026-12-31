@@ -3,7 +3,6 @@
 //! Every function takes an [`InstallContext`] instead of reading the process
 //! environment, so the whole module can be exercised against temporary directories.
 
-pub mod deploy_watch;
 pub mod prerequisites;
 pub mod service;
 pub mod service_files;
@@ -25,10 +24,6 @@ use crate::running_sessions::{self, SessionsNotEnded};
 use crate::service::{Service, Systemctl, SystemctlError};
 use board_core::config::Endpoint;
 
-/// How `deploy-watch`'s test support names the board's test support: through the `board` skill
-/// link, beside `deploy-watch`'s own directory.
-const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
-    r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
 const INSTALLED_BINARY: &str = "agent-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
 
@@ -110,33 +105,6 @@ impl InstallContext {
     pub fn env_file_path(&self) -> PathBuf {
         env_file::path(&self.config_home)
     }
-
-    /// The directory holding the user's Claude configuration.
-    #[must_use]
-    pub fn claude_dir(&self) -> PathBuf {
-        self.home.join(".claude")
-    }
-
-    /// The directory the skill loader scans for skills.
-    #[must_use]
-    pub fn skills_dir(&self) -> PathBuf {
-        self.claude_dir().join("skills")
-    }
-
-    /// The test support of the `deploy-watch` skill.
-    #[must_use]
-    pub fn deploy_watch_test_support_path(&self) -> PathBuf {
-        self.skills_dir()
-            .join("deploy-watch")
-            .join("tests")
-            .join("support.py")
-    }
-
-    /// The Python fixture that starts the board for tests outside this repository.
-    #[must_use]
-    pub fn python_fixture_path(&self) -> PathBuf {
-        self.repo_root.join("tests").join("support.py")
-    }
 }
 
 fn refuse_in_cage(in_cage: bool) -> Result<(), InstallError> {
@@ -196,9 +164,8 @@ pub fn run_reporting(
     refuse_in_cage(ctx.in_cage)?;
     // Sessions run this binary.
     running_sessions::require_none(&ctx.socket_dir)?;
-    let steps: [Step; 4] = [
+    let steps: [Step; 3] = [
         prerequisites::check,
-        deploy_watch::repoint_test_support,
         service_files::install,
         service::start,
     ];
@@ -213,17 +180,6 @@ pub fn run_reporting(
 pub enum Action {
     /// The user's systemd answers `systemctl --user`.
     SystemdUserAvailable,
-    /// The `deploy-watch` test support now loads the Python fixture by its absolute path.
-    DeployWatchRepointed { path: PathBuf, fixture: PathBuf },
-    /// The `deploy-watch` test support already loads the Python fixture by its absolute path.
-    DeployWatchAlreadyRepointed { path: PathBuf, fixture: PathBuf },
-    /// The `deploy-watch` test support loads no board test support.
-    DeployWatchNoFixtureImport { path: PathBuf },
-    /// The `deploy-watch` test support loads a test support that is not known to be this
-    /// checkout's, and was left alone.
-    DeployWatchLeft { path: PathBuf, loaded: PathBuf },
-    /// There is no `deploy-watch` skill.
-    DeployWatchMissing { path: PathBuf },
     /// The board service's unit was written for the first time.
     UnitWritten { path: PathBuf },
     /// The board service's unit differed and was rewritten.
@@ -251,32 +207,6 @@ impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SystemdUserAvailable => write!(f, "systemd user services are available"),
-            Self::DeployWatchRepointed { path, fixture } => write!(
-                f,
-                "updated {} to load the board's Python fixture {}",
-                path.display(),
-                fixture.display()
-            ),
-            Self::DeployWatchAlreadyRepointed { path, fixture } => write!(
-                f,
-                "{} already loads the board's Python fixture {}",
-                path.display(),
-                fixture.display()
-            ),
-            Self::DeployWatchNoFixtureImport { path } => write!(
-                f,
-                "{} loads no board test support to update; nothing changed",
-                path.display()
-            ),
-            Self::DeployWatchLeft { path, loaded } => write!(
-                f,
-                "left {} as it is: it loads {}, which is not known to be this checkout's",
-                path.display(),
-                loaded.display()
-            ),
-            Self::DeployWatchMissing { path } => {
-                write!(f, "no deploy-watch skill at {}; skipped", path.display())
-            }
             Self::UnitWritten { path } => {
                 write!(f, "wrote the board service unit {}", path.display())
             }
@@ -346,12 +276,6 @@ pub enum InstallError {
          (<checkout>/.bin/agent-board); run scripts/build first"
     )]
     NotInstalledBinary,
-
-    #[error(
-        "the board's Python fixture path {} is not valid UTF-8, so deploy-watch cannot load it",
-        path.display()
-    )]
-    FixturePathNotUtf8 { path: PathBuf },
 
     #[error(
         "systemd user services are not available ({detail}); the board server runs as a systemd \
@@ -534,7 +458,7 @@ mod tests {
 
     #[test]
     fn a_running_session_refuses_the_run_and_every_file_stays_as_it_is() {
-        let fixture = Fixture::prepared(unused_port());
+        let fixture = Fixture::bare(unused_port());
         let socket_dir = &fixture.ctx.socket_dir;
         socket_dir.ensure().unwrap();
         let name = "api".parse().unwrap();
@@ -591,16 +515,14 @@ mod tests {
              which a cage cannot reach"
         );
 
-        let mut fixture = Fixture::prepared(unused_port());
+        let mut fixture = Fixture::bare(unused_port());
         fixture.ctx.in_cage = true;
-        let deploy_watch = fixture.deploy_watch();
 
         let error = run(&fixture.ctx).unwrap_err();
 
         assert!(matches!(error, InstallError::InCage), "{error}");
         assert!(!fixture.ctx.config_home.exists());
         assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());
-        assert_eq!(fixture.deploy_watch(), deploy_watch);
     }
 
     fn lines(ctx: &InstallContext) -> Vec<String> {
@@ -610,12 +532,10 @@ mod tests {
     #[test]
     fn a_fresh_install_runs_every_step_in_order() {
         let port = unused_port();
-        let fixture = Fixture::prepared(port);
+        let fixture = Fixture::bare(port);
         let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
         let ctx = &fixture.ctx;
         let unit = ctx.service();
-        let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
-        let python_fixture = ctx.python_fixture_path().display().to_string();
         let unit_file = ctx.unit_path().display().to_string();
         let env_file = ctx.env_file_path().display().to_string();
 
@@ -623,9 +543,6 @@ mod tests {
             lines(ctx),
             [
                 "systemd user services are available".to_owned(),
-                format!(
-                    "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
-                ),
                 format!("wrote the board service unit {unit_file}"),
                 format!("created the board service's environment file {env_file}"),
                 format!("enabled {unit}, so it starts with your user session"),
@@ -637,15 +554,13 @@ mod tests {
     #[test]
     fn a_present_install_is_updated_and_keeps_its_environment_file() {
         let port = unused_port();
-        let fixture = Fixture::prepared(port);
+        let fixture = Fixture::bare(port);
         let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
         let ctx = &fixture.ctx;
         run(ctx).unwrap();
         fs::write(ctx.unit_path(), "[Service]\nExecStart=/work/old serve\n").unwrap();
         fs::write(ctx.env_file_path(), "AGENT_BOARD_PORT=4\n").unwrap();
         let unit = ctx.service();
-        let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
-        let python_fixture = ctx.python_fixture_path().display().to_string();
         let unit_file = ctx.unit_path().display().to_string();
         let env_file = ctx.env_file_path().display().to_string();
 
@@ -653,7 +568,6 @@ mod tests {
             lines(ctx),
             [
                 "systemd user services are available".to_owned(),
-                format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
                 format!("updated the board service unit {unit_file}"),
                 format!("kept the board service's environment file {env_file} as it is"),
                 format!("{unit} is already enabled"),

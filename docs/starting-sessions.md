@@ -406,8 +406,8 @@ A session without a board is answered with 404. A body that is not valid is answ
 
 ### Session locations
 
-A session that ran on the host can be started again on the host or in a cage. One that ran in a cage
-can be started in a cage only; it is not offered the host, also when it came from the host. A session
+A session that ran on the host can be started again on the host or, where `claude-cage` is
+installed, in a cage. One that ran in a cage can be started in a cage only; it is not offered the host, also when it came from the host. A session
 that ran in the home directory itself is offered the host alone, since a cage has a scratch directory
 in its place and would not find the conversation. The home is compared as it is configured, so a
 home reached through a symlink may still be offered a cage.

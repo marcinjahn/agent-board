@@ -20,16 +20,6 @@ use tempfile::TempDir;
 use super::InstallContext;
 use crate::service::Systemctl;
 
-/// The head of `deploy-watch`'s test support, with the line that loads the board's test support.
-pub const DEPLOY_WATCH_SUPPORT_TEXT: &str = r#"HERE = Path(__file__).resolve().parent
-DEPLOY_WATCH = HERE.parent / "bin" / "deploy-watch"
-
-# The board's tests are no package, and their module has the name of this one.
-_board_support = importlib.util.spec_from_file_location("board_test_support", HERE.parent.parent / "board" / "tests" / "support.py")
-board_support = importlib.util.module_from_spec(_board_support)
-_board_support.loader.exec_module(board_support)
-"#;
-
 /// A `systemctl` stand-in that records its arguments, one call per line, and keeps each
 /// unit's state in marker files beside itself: `enabled-<unit>`, and `active-<unit>` holding the
 /// time of the last start in nanoseconds since the epoch. As with the real one, a unit without a
@@ -65,7 +55,7 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    /// A home holding only the empty `.claude` directory, and a checkout in `~/code/board`.
+    /// A home that holds only a checkout, in `~/code/board`.
     pub fn bare(port: u16) -> Self {
         let root = TempDir::new().unwrap();
         let home = root.path().join("home");
@@ -77,7 +67,6 @@ impl Fixture {
         let state_dir = root.path().join("state");
         let config_home = root.path().join("config");
         let socket_dir = SocketDirectory::new(root.path().join("session-sockets"));
-        fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(repo_root.join("bin")).unwrap();
         fs::create_dir_all(repo_root.join(".bin")).unwrap();
         fs::write(repo_root.join("Cargo.toml"), "").unwrap();
@@ -100,24 +89,6 @@ impl Fixture {
                 in_cage: false,
             },
         }
-    }
-
-    /// As [`Fixture::bare`], with a `deploy-watch` skill that loads the board's test support
-    /// through a skill named `board` beside its own.
-    pub fn prepared(port: u16) -> Self {
-        let fixture = Self::bare(port);
-        fixture.write_deploy_watch(DEPLOY_WATCH_SUPPORT_TEXT);
-        fixture
-    }
-
-    pub fn write_deploy_watch(&self, text: &str) {
-        let path = self.ctx.deploy_watch_test_support_path();
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    pub fn deploy_watch(&self) -> String {
-        fs::read_to_string(self.ctx.deploy_watch_test_support_path()).unwrap()
     }
 
     /// The directory that holds everything of the fixture.
@@ -219,22 +190,6 @@ pub fn contents_below(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     contents
-}
-
-/// Backdates the file's modification time, so that a later rewrite shows.
-pub fn backdate(path: &Path) -> std::time::SystemTime {
-    let past = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-    fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(past)
-        .unwrap();
-    past
-}
-
-pub fn modified(path: &Path) -> std::time::SystemTime {
-    fs::metadata(path).unwrap().modified().unwrap()
 }
 
 /// A port nothing listens on.

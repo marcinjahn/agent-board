@@ -32,7 +32,7 @@ pub(crate) const NEW_FILE_MODE: u32 = 0o644;
 /// so a reader sees either the old or the new content and the permissions are kept.
 ///
 /// A symlink is followed, so the file it points to is edited and the link stays.
-pub(super) fn replace(path: &Path, content: &str) -> Result<(), InstallError> {
+fn replace(path: &Path, content: &str) -> Result<(), InstallError> {
     let target = fs::canonicalize(path).map_err(InstallError::io("resolve", path))?;
     let permissions = fs::metadata(&target)
         .map_err(InstallError::io("inspect", &target))?

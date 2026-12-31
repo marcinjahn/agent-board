@@ -175,13 +175,6 @@ else.
   a temporary directory, and checks
   its directories with the assertions of `crates/board-cli/tests/it/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
-- `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it. It gives each
-  server a temporary private directory and a runtime directory, and calls the board as each kind of
-  caller: `sb` with the session key of a stand-in session (the real launcher with a stand-in
-  `claude`), `request_deploy` with the device token of a device it pairs over the owner's channel.
-  `make_hub(sid)` makes a session the accepted deploy hub: it restarts the server without a deploy
-  queue, which is then made from the boards, so a test writes its rows before it calls anything that
-  adds to the queue.
 - `web/tests/unit/` holds the Vitest tests, `.test.ts` or `.test.js`, of the page's logic that needs
   no browser (`terminal-queue.ts` against xterm.js itself), with their data in
   `web/tests/fixtures/`. `page-build.test.js` reads `web/dist`, so build the page before `npm test`.

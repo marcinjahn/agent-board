@@ -15,16 +15,13 @@ runs, one that does not answer or cannot be read included: it names each with it
 nothing until you have ended them (`agent-board kill <name>`, or `agent-board kill --force <name>`
 for one that does not answer). Then it does the following:
 
-1. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`),
-   where that skill is there, at the checkout's `tests/support.py`, the Python fixture, by its
-   absolute path.
-2. Writes the unit `~/.config/systemd/user/agent-board.service` (under `$XDG_CONFIG_HOME` when it
+1. Writes the unit `~/.config/systemd/user/agent-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/agent-board/agent-board.env` when there
    is none, with every setting commented out (see [Opening the board on a
    phone](phone-and-network.md#opening-the-board-on-a-phone)). An existing environment file is never overwritten.
-3. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+2. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
-4. Restarts the unit and waits until the board answers.
+3. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
 The board then runs as `agent-board.service` on the same port (7433) and with the same state
@@ -155,7 +152,7 @@ something is written there.
 | Boards                | `<state>/boards/<sid>.json`                                                                                              | The server's start removes bare ones and those of sessions dead for 30 days.                                            | Yes, of dead sessions.                               |
 | Registration records  | `<state>/sessions/<sid>.json`                                                                                            | Nothing writes them any more.                                                                                           | Yes, with a dead session, or when there is no board. |
 | Lifeline files        | `<state>/lifelines/<sid>`                                                                                                | They go with a board the server removes.                                                                                | Yes, with a dead session, or when there is no board. |
-| Images                | `<state>/images/<session host>/`                                                                                         | See [Images](images.md): 24 hours, 20 per session host, 200 MiB in all.                                                   | Yes, with a dead session, or when no board links it. |
+| Images                | `<state>/images/<session host>/`                                                                                         | See [Images](images.md): 24 hours, 20 per session host, 200 MiB in all.                                                 | Yes, with a dead session, or when no board links it. |
 | Watcher directories   | `<state>/watchers/<watcher>/`                                                                                            | Nothing writes them any more.                                                                                           | Yes, when unmarked for over an hour.                 |
 | Window layout notes   | `<state>/layouts/<window>.json`                                                                                          | Nothing writes them any more.                                                                                           | Yes.                                                 |
 | Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp`                                      | The server's start removes those of boards.                                                                             | Yes.                                                 |
@@ -166,7 +163,7 @@ something is written there.
 | Server lock           | `<state>/server.lock`                                                                                                    | One empty file.                                                                                                         | No.                                                  |
 | Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                                                      | One file each.                                                                                                          | No.                                                  |
 | Push key              | `<private>/push-key.json`                                                                                                | One file, made on first use and never replaced.                                                                         | No.                                                  |
-| Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](notifications.md#push-notifications).                                                               | No.                                                  |
+| Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](notifications.md#push-notifications).                                               | No.                                                  |
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Deploy queue          | `<private>/deploy-queue.json`                                                                                            | The server's start removes deployments finished for more than 30 days.                                                  | No.                                                  |
 | Deploy readings       | `<private>/deploy-readings.json`                                                                                         | A reading goes with its entry; a workflow's jobs are forgotten after 90 days unused.                                    | No.                                                  |

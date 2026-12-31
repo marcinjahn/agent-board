@@ -99,7 +99,7 @@
     with the rasters generated from it by `scripts/render-rasters` (the ICO that browsers request
     unasked, the phone home-screen icon and the icons that the manifest names), `symbols.ttf` and
     `symbols-v2.ttf`, links to the fonts in `vendor/nerd-fonts/` and `vendor/nerd-fonts-2/`, and
-    `symbols-v2-licences.txt`, a link to the licences of the second.
+    `symbols-licences.txt` and `symbols-v2-licences.txt`, links to the licences of the two.
   - `web/build/`: the two plugins of the page build (the development server, and further views for
     a test), the comment that puts a package's licence into the page, and the licence check of the
     page's packages.
@@ -151,9 +151,6 @@
 - `scripts/render-rasters`: generates the favicon's rasters and the app's icons.
 - `scripts/check-docs.mjs`: checks the links of the documents and, given a binary, the commands they
   name.
-- `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
-  starts the board with `bin/agent-board serve`, and its `make_hub(sid)` makes a session the
-  accepted deploy hub. Every board test is in Rust, except the page's, which are in `web/tests/`.
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -167,7 +164,6 @@ On the host:
 - `jj`, for the update procedure below.
 - `git` 2.45 or later, on the server's `PATH`, which the board server runs for [the changes of tasks
   and phases](initiatives.md#the-changes-of-tasks-and-phases).
-- Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 - Node 22.12 or later with npm, and access to the npm registry (`registry.npmjs.org`), to build the
   page and so the board. The browser tests and the picture script also need Playwright's Chromium:
   `npx playwright install --only-shell chromium` in `web/`.
