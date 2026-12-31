@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::commit_address::CommitAddress;
+use board_core::deploy_follow::PullState;
 use board_core::deploy_lines;
 use board_core::pull_request::PullRequest;
 use board_core::task_changes::CommitId;
@@ -88,6 +89,7 @@ pub struct PullRequestReading {
     pub head: Option<CommitId>,
     /// GitHub's word for what reviewers decided, absent or empty where no review is required.
     pub review_decision: Option<String>,
+    pub title: Option<String>,
 }
 
 impl PullRequestReading {
@@ -102,6 +104,18 @@ impl PullRequestReading {
             self.review_decision.as_deref(),
             checks_pass,
         )
+    }
+}
+
+impl From<PrState> for PullState {
+    fn from(state: PrState) -> Self {
+        match state {
+            PrState::Merged => Self::Merged,
+            PrState::Closed => Self::Closed,
+            PrState::Open | PrState::Draft | PrState::Approved | PrState::ChangesRequested => {
+                Self::Open
+            }
+        }
     }
 }
 
@@ -204,6 +218,7 @@ struct Answer {
     review_decision: Option<String>,
     status_check_rollup: Option<Vec<Check>>,
     head_ref_oid: Option<String>,
+    title: Option<String>,
 }
 
 /// One entry of the rollup: a check run, which ends with a `conclusion`, or a commit status,
@@ -226,6 +241,7 @@ fn reading(output: &[u8]) -> Result<PullRequestReading, NotRead> {
             .max(),
         head: answer.head_ref_oid.as_deref().and_then(CommitId::from_text),
         review_decision: answer.review_decision,
+        title: answer.title,
     })
 }
 
@@ -481,6 +497,7 @@ mod tests {
                 checks: None,
                 head: None,
                 review_decision: None,
+                title: None,
             })
         );
     }
@@ -618,7 +635,7 @@ printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":
             &format!(
                 r#"printf '%s\n' "$@" "$GH_PROMPT_DISABLED" "$GH_NO_UPDATE_NOTIFIER" "$NO_COLOR" "${{PATH:+inherited}}" > '{record}'
 readlink /proc/$$/fd/0 /proc/$$/fd/2 /proc/$$/cwd >> '{record}'
-printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}],"headRefOid":"{SHA}"}}'"#,
+printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}],"headRefOid":"{SHA}","title":"Add a lamp"}}'"#,
                 record = record.display()
             ),
         );
@@ -632,12 +649,13 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
                 checks: Some(Checks::Passing),
                 head: CommitId::from_text(SHA),
                 review_decision: Some("APPROVED".to_owned()),
+                title: Some("Add a lamp".to_owned()),
             })
         );
         assert_eq!(
             fs::read_to_string(record).expect("recorded"),
             format!(
-                "pr\nview\n{URL}\n--json\nstate,isDraft,reviewDecision,statusCheckRollup,headRefOid\n\
+                "pr\nview\n{URL}\n--json\nstate,isDraft,reviewDecision,statusCheckRollup,headRefOid,title\n\
                  1\n1\n1\ninherited\n/dev/null\n/dev/null\n/\n"
             )
         );
@@ -714,6 +732,7 @@ printf '{"state":"FAILURE"}]}'"#,
                 checks: Some(Checks::Failing),
                 head: None,
                 review_decision: None,
+                title: None,
             })
         );
     }

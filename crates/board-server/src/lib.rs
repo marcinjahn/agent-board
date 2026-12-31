@@ -12,6 +12,7 @@ mod deploy_facts;
 mod deploy_follow;
 mod deploy_lines;
 mod deploy_queue;
+mod deployment_waits;
 mod directory_checks;
 mod ending;
 mod error;
@@ -287,7 +288,8 @@ impl App {
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
     /// and of what the plans of initiatives name, following the deploy queue on GitHub, unless that
-    /// is switched off, keeping the images directory within its limits,
+    /// is switched off, answering what the sessions wait for, keeping the images directory within
+    /// its limits,
     /// typing the input that is due into its sessions, telling the session hosts the session tags
     /// once, sending the push notifications that are due, when they are on, reading the usage of
     /// the Claude subscriptions, when that is on, sampling the CPU and memory of the machine and
@@ -315,6 +317,11 @@ impl App {
                 self.shutdown.clone(),
             ));
         }
+        tasks.spawn(deployment_waits::judge_forever(
+            Arc::clone(&self.state),
+            self.sweep_interval,
+            self.shutdown.clone(),
+        ));
         tasks.spawn(images::keep_bounded(
             Arc::clone(&self.state),
             self.shutdown.clone(),

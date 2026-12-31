@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::board::{Board, Fields};
 use crate::delivery::Applied;
+use crate::deployment_wait;
 use crate::events::PendingEvent;
 use crate::json::is_truthy;
 use crate::pause::{self, PauseFacts};
@@ -73,13 +74,14 @@ pub fn set_silenced(board: &mut Board, sid: &str, silenced: bool, at: Timestamp)
     Applied::changed(PendingEvent::new(name, [("session", sid.into())]))
 }
 
-/// The pause, the silence and the session tag of a session, taken off its board. A session that
-/// goes on under a new id keeps each, and each is on one board only.
+/// The pause, the silence, the session tag and the deployment waits of a session, taken off its
+/// board. A session that goes on under a new id keeps each, and each is on one board only.
 #[derive(Debug)]
 pub struct Moved {
     pause: Option<Value>,
     silence: Option<Value>,
     tag: Option<SessionTag>,
+    waits: deployment_wait::Taken,
 }
 
 impl Moved {
@@ -95,14 +97,17 @@ impl Moved {
             session.remove(SILENCED);
         }
         let tag = session_tag::take(board);
+        let waits = deployment_wait::take(board);
         Self {
             pause,
             silence,
             tag,
+            waits,
         }
     }
 
-    /// Gives the board each that it has none of itself, and tells whether that was anything.
+    /// Gives the board each that it has none of itself, the waits being told apart by address and
+    /// point, and tells whether that was anything.
     pub fn give_to(self, board: &mut Board) -> bool {
         let pause_given = self.pause.is_some_and(|stored| pause::give(board, stored));
         let mut session = board.session_mut();
@@ -114,7 +119,8 @@ impl Moved {
             session.set(SILENCED, silence);
         }
         let tag_given = self.tag.is_some_and(|tag| session_tag::give(board, tag));
-        pause_given || silence_given || tag_given
+        let waits_given = deployment_wait::give(board, self.waits);
+        pause_given || silence_given || tag_given || waits_given
     }
 }
 

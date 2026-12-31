@@ -113,9 +113,11 @@ pub(crate) struct AppState {
     pub tag_senders: SessionRuns,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
-    /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
-    /// yet.
-    pub automatic_pr_listed: Notify,
+    /// Told whenever there is a new pull request to read: an automatic PR item was made or a
+    /// session began to wait. It keeps the news for one who is not waiting yet.
+    pub pull_refresh_wanted: Notify,
+    /// Told whenever something changed that may answer what a session waits for.
+    pub waits_to_judge: Notify,
     pub refused_names: RefusedNames,
     /// Shared, as its work blocks and so runs on other threads; it has a lock of its own.
     pub images: Arc<ImagesDirectory>,
@@ -208,7 +210,8 @@ impl AppState {
             messages: SessionMessages::default(),
             tag_senders: SessionRuns::default(),
             starting: StartingSessions::default(),
-            automatic_pr_listed: Notify::new(),
+            pull_refresh_wanted: Notify::new(),
+            waits_to_judge: Notify::new(),
             refused_names: RefusedNames::default(),
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),
             push: Err(PushUnavailable::Off(PushOff::NotOn)),
@@ -834,6 +837,7 @@ impl<'a> Locked<'a> {
         if is_queue_changed {
             self.boards.queue.put(queue)?;
             self.app.deploy_follow.wake();
+            self.app.waits_to_judge.notify_one();
         }
         let are_lines_changed = lines != *self.boards.lines.get();
         if are_lines_changed && let Err(error) = self.boards.lines.put(lines) {

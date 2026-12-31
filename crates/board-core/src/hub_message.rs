@@ -1,4 +1,5 @@
-//! A message that is typed into the deploy hub, whatever it tells of, and how far it got.
+//! A message that the board types into a session of its own accord, whatever it tells of, and how
+//! far it got: the lines of the deploy hub and the [answers of a wait](crate::deployment_wait).
 //!
 //! 1. A send is recorded before its first byte is written, so a message is not typed twice whatever
 //!    stops in between. One that failed or stays unconfirmed is typed again only when the owner

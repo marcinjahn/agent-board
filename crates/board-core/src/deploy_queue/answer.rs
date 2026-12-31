@@ -13,8 +13,9 @@ use super::facts::{Facts, HubFacts, Offer, ShownSession, Standing};
 use super::lines::{Line, ShownKind};
 use super::refusal::{KEYLESS, QueueRefusal};
 use crate::deploy::{DEPLOY_OVER, taken_pull};
-use crate::deploy_follow::Followed;
+use crate::deploy_follow::{Followed, FollowedPullView};
 use crate::deploy_lines::ReadingKind;
+use crate::deployment_wait::WaitingView;
 use crate::deployments::{Address, RowState, RunState, run_state};
 use crate::hub_message::HubMessage;
 use crate::pull_request::PullRequest;
@@ -29,6 +30,9 @@ pub struct DeploysAnswer {
     pub hub: HubView,
     pub entries: Vec<EntryView>,
     pub offers: Vec<Offer>,
+    /// The pull requests waited for that the queue does not hold and are followed all the same.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub followed: Vec<FollowedPullView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -204,6 +208,9 @@ pub struct EntryView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<Need>,
     pub can: Vec<Action>,
+    /// The sessions that wait for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingView>,
     /// What was read of it from GitHub. The queue itself knows nothing of that.
     #[serde(flatten)]
     pub followed: Option<Followed>,
@@ -290,12 +297,13 @@ impl DeployQueue {
             hub,
             entries,
             offers,
+            followed: Vec::new(),
         }
         .stamped()
     }
 
-    /// What the board's own answer tells, or `None` while there is no entry, no offer and no
-    /// session to accept.
+    /// What the board's own answer tells, or `None` while there is no entry, no offer, no session
+    /// to accept and nothing followed for a waiting session.
     #[must_use]
     pub fn summary(&self, facts: &Facts<'_>) -> Option<DeploysSummary> {
         self.summary_of(&self.answer(facts), facts)
@@ -305,7 +313,9 @@ impl DeployQueue {
     /// what was read from GitHub.
     #[must_use]
     pub fn summary_of(&self, answer: &DeploysAnswer, facts: &Facts<'_>) -> Option<DeploysSummary> {
-        if answer.entries.is_empty() && answer.offers.is_empty() && facts.hub.declared.is_none() {
+        let is_empty =
+            answer.entries.is_empty() && answer.offers.is_empty() && answer.followed.is_empty();
+        if is_empty && facts.hub.declared.is_none() {
             return None;
         }
         let calls = self.calls(answer, facts);
@@ -465,6 +475,7 @@ impl DeployQueue {
             waits,
             needs: heard.need.filter(|_| waits == Some(Waits::NeedsHub)),
             can,
+            waiting: Vec::new(),
             followed: None,
         }
     }
@@ -669,7 +680,7 @@ impl DeploysAnswer {
     /// The answer with the stamp of what it holds now.
     pub(crate) fn stamped(self) -> Self {
         Self {
-            stamp: stamp(&(&self.hub, &self.entries, &self.offers)),
+            stamp: stamp(&(&self.hub, &self.entries, &self.offers, &self.followed)),
             ..self
         }
     }

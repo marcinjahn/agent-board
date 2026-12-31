@@ -1,9 +1,10 @@
-//! Typed delivery: hands the user's hand-backs and messages, the messages of a pause and, to the
-//! accepted deploy hub, the lines of the deploy queue to a session by having its session host type
-//! them.
+//! Typed delivery: hands the user's hand-backs and messages, the messages of a pause, the answers to
+//! what a session waits for and, to the accepted deploy hub, the lines of the deploy queue to a
+//! session by having its session host type them.
 //!
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`],
-//! [`board_core::pause`], [`crate::session_messages`] and [`board_core::deploy_queue`]. Here is what
+//! [`board_core::pause`], [`crate::session_messages`], [`board_core::deployment_wait`] and
+//! [`board_core::deploy_queue`]. Here is what
 //! carries it out: at most one run per session, which gives what is due one after the other, each
 //! over a connection of its own. Only an open dialog is looked for before, and it holds only the
 //! message of a pause or a resume.
@@ -18,6 +19,9 @@ use board_core::board::{Board, Input};
 use board_core::delivery::Applied;
 use board_core::delivery_mark::mark;
 use board_core::deploy_queue::{DueLine, ShownKind};
+use board_core::deployment_wait::{
+    DueAnswer, due_answers, record_answer_failed, record_answer_sent,
+};
 use board_core::pause;
 use board_core::store::{LoadError, StoreError};
 use board_core::time::epoch_seconds;
@@ -140,8 +144,9 @@ async fn look_through(app: &Arc<AppState>) {
 }
 
 /// Settles the pauses of the sessions that are not live, and answers which sessions have something
-/// to be typed. An archived one has only the message of its pause and what the user wrote in its
-/// message box. A board that cannot be checked is logged and passed over.
+/// to be typed. An archived one has only the message of its pause, what the user wrote in its
+/// message box and the answers it asked for. A board that cannot be checked is logged and passed
+/// over.
 fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
     settle_ended_hubs(locked);
     let hub = locked.deploy_queue().hub().map(|hub| hub.sid.clone());
@@ -174,6 +179,17 @@ fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
             }
             Err(error) => tracing::error!(
                 "cannot settle the messages of session {sid}:\n{}",
+                chain(&error)
+            ),
+        }
+        match answers_to_type(locked, &sid, &board) {
+            Ok(answers) if answers.is_empty() => {}
+            Ok(_) => {
+                sessions.extend(Id::parse(&sid));
+                continue;
+            }
+            Err(error) => tracing::error!(
+                "cannot tell what session {sid} waited for:\n{}",
                 chain(&error)
             ),
         }
@@ -222,6 +238,19 @@ fn has_message_to_type(locked: &Locked<'_>, sid: &str) -> Result<bool, StoreErro
         locked.fail_unsent_messages(sid);
     }
     Ok(is_live)
+}
+
+/// The answers to type into the session now, none while it is paused or not running.
+fn answers_to_type(
+    locked: &Locked<'_>,
+    sid: &str,
+    board: &Board,
+) -> Result<Vec<DueAnswer>, StoreError> {
+    let answers = due_answers(board);
+    if answers.is_empty() || locked.is_paused(sid, board) || !locked.store().is_live(sid)? {
+        return Ok(Vec::new());
+    }
+    Ok(answers)
 }
 
 /// The delivery of everything due to one session.
@@ -321,6 +350,8 @@ enum Due {
     Input(Input),
     /// What the user wrote in the message box.
     Message(MessageId),
+    /// The answer to something the session waited for.
+    Answer(DueAnswer),
     /// A line of the deploy queue.
     Line(DueLine),
 }
@@ -330,6 +361,7 @@ enum Sent {
     PauseMessage { mark: String },
     Input(Input),
     Message(MessageId),
+    Answer { answer: DueAnswer, reference: i64 },
     Line { line: DueLine, reference: i64 },
 }
 
@@ -348,7 +380,7 @@ pub(crate) fn is_pause_message_to_type(
 
 /// The first thing to type now, none once the server stops. The message of a pause goes ahead of
 /// the user's inputs and messages, unless it is held. These go in the order the user gave them, and
-/// ahead of the lines of the deploy queue.
+/// ahead of the answers to what the session waits for and the lines of the deploy queue.
 fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     if locked.app().shutdown.is_cancelled() {
         return Ok(None);
@@ -364,6 +396,12 @@ fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     let Some(waiting) = locked.app().messages.next_unsent(sid.as_str()) else {
         if let Some(input) = due(&board)?.into_iter().next() {
             return Ok(Some(Due::Input(input)));
+        }
+        if let Some(answer) = answers_to_type(locked, sid.as_str(), &board)?
+            .into_iter()
+            .next()
+        {
+            return Ok(Some(Due::Answer(answer)));
         }
         let line = due_lines(locked, sid.as_str()).into_iter().next();
         return Ok(line.map(Due::Line));
@@ -389,9 +427,27 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>
         Some(Due::PauseMessage) => take_pause_message(locked, sid),
         Some(Due::Input(input)) => take_input(locked, sid, input),
         Some(Due::Message(id)) => Ok(take_message(locked, sid, id)),
+        Some(Due::Answer(answer)) => take_answer(locked, sid, answer),
         Some(Due::Line(line)) => take_line(locked, sid, line),
         None => Ok(None),
     }
+}
+
+fn take_answer(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    answer: DueAnswer,
+) -> Result<Option<(Sent, String)>, Error> {
+    let mut board = locked.load(sid)?;
+    let reference = locked.store().touch(&mut board)?;
+    let sent = record_answer_sent(&mut board, sid.as_str(), &answer, reference, locked.at());
+    if !sent.changed {
+        return Ok(None);
+    }
+    locked.save(sid.as_str(), &board)?;
+    locked.record(sent.events);
+    let text = answer.message(sid.as_str(), reference);
+    Ok(Some((Sent::Answer { answer, reference }, text)))
 }
 
 fn take_message(locked: &Locked<'_>, sid: &Id, id: MessageId) -> Option<(Sent, String)> {
@@ -525,6 +581,16 @@ fn record_undeliverable(
             }
             vec![failed.events]
         }
+        Due::Answer(answer) => {
+            let reference = locked.store().touch(&mut board)?;
+            let at = locked.at();
+            let sent = record_answer_sent(&mut board, sid.as_str(), answer, reference, at);
+            if !sent.changed {
+                return Ok(());
+            }
+            let failed = record_answer_failed(&mut board, sid.as_str(), answer, reference);
+            vec![sent.events, failed.events]
+        }
         Due::Input(input) => {
             let now = epoch_seconds(locked.at());
             let sent = record_sent(&mut board, sid.as_str(), input, now)?;
@@ -551,6 +617,9 @@ fn record_failure(locked: &mut Locked<'_>, sid: &Id, sent: &Sent) -> Result<(), 
         }
         Sent::PauseMessage { mark } => pause::typing_failed(&mut board, sid.as_str(), mark),
         Sent::Input(input) => record_failed(&mut board, sid.as_str(), input),
+        Sent::Answer { answer, reference } => {
+            record_answer_failed(&mut board, sid.as_str(), answer, *reference)
+        }
         Sent::Message(id) => {
             let reason = TYPING_FAILED.to_owned();
             let failed = locked.app().messages.fail(sid.as_str(), id, reason);

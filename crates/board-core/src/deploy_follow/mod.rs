@@ -20,6 +20,7 @@ mod standing;
 mod template;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod tracked;
 mod view;
 
 use std::collections::BTreeMap;
@@ -36,21 +37,23 @@ pub use self::reading::{AttachedBy, PullState};
 pub use self::record::Why;
 pub use self::schedule::{DueRead, Round};
 pub use self::standing::{DerivedStanding, StandingKind, StopKind};
-pub use self::view::{Followed, NotRead, PullView};
+pub use self::tracked::{Following, PullOutcome};
+pub use self::view::{Followed, FollowedPullView, NotRead, PullView};
 
 use self::belonging::{Found, Subject, belonging, is_deploying_event};
 use self::reading::{EntryReading, RunKey, RunReading};
 use self::record::{Mark, Pause};
-use self::standing::{differs_since, last_end, standing, stops};
+use self::standing::{differs_since, standing, stops};
 use self::template::RunTemplate;
+use self::tracked::Tracked;
 use crate::deploy_queue::{DeployQueue, Entry, EntryState};
 use crate::deployments::{RowState, RunState};
 
-/// What is known from GitHub of the queue's entries.
+/// What is known from GitHub of what is [followed](Following).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeployReadings {
-    /// By the entry's id.
+    /// By the entry's id, or the one an entry for a followed pull request would have.
     entries: BTreeMap<String, EntryReading>,
     runs: Vec<RunReading>,
     templates: Vec<RunTemplate>,
@@ -73,39 +76,17 @@ pub struct Stop {
     pub kind: StopKind,
 }
 
-/// An entry with the runs its address and its hub name.
-struct Followable<'a> {
-    entry: &'a Entry,
-    own_run: Option<RunKey>,
-    hub_runs: Vec<RunKey>,
-}
-
-impl<'a> Followable<'a> {
-    fn new(entry: &'a Entry) -> Self {
-        Self {
-            entry,
-            own_run: RunKey::from_url(&entry.url),
-            hub_runs: entry
-                .runs
-                .iter()
-                .filter_map(|run| RunKey::from_url(run.get("url")?.as_str()?))
-                // The owner takes deployments of their own repositories only, so nothing else is
-                // read because a hub named it.
-                .filter(|key| key.repository.owner.eq_ignore_ascii_case(&entry.owner))
-                .collect(),
-        }
-    }
-}
-
 impl DeployReadings {
-    /// Draws the conclusions from what was read and from what the queue says now. Doing it twice
+    /// Draws the conclusions from what was read and from what is followed now. Doing it twice
     /// changes nothing more.
-    pub fn settle(&mut self, queue: &DeployQueue, now: Timestamp) {
-        self.keep_up_with(queue);
-        self.find_runs(queue, now);
-        self.learn(queue, now);
-        self.compare_with_hub(queue, now);
-        self.forget(queue, now);
+    pub fn settle<'a>(&mut self, following: impl Into<Following<'a>>, now: Timestamp) {
+        let following = following.into();
+        let tracked = following.tracked();
+        self.keep_up_with(&tracked, now);
+        self.find_runs(&tracked, now);
+        self.learn(&tracked, now);
+        self.compare_with_hub(following.queue, now);
+        self.forget(following, &tracked, now);
     }
 
     /// Whether both say the same, apart from when it was read last and how many reads are left. Then
@@ -134,14 +115,14 @@ impl DeployReadings {
         told
     }
 
-    /// Begins to follow what is new in the queue or requested anew, and drops what left it.
-    fn keep_up_with(&mut self, queue: &DeployQueue) {
+    /// Begins to follow what is new or requested anew, and drops what is not followed any more.
+    fn keep_up_with(&mut self, tracked: &[Tracked<'_>], now: Timestamp) {
         let mut begun_anew = Vec::new();
         self.entries.retain(|id, reading| {
-            let Ok(entry) = queue.entry(id) else {
+            let Some(tracked) = tracked.iter().find(|tracked| tracked.id == id.as_str()) else {
                 return false;
             };
-            let is_same = is_same_round(reading, entry);
+            let is_same = tracked.is_read_by(reading);
             if !is_same {
                 begun_anew.push(reading.repository.clone());
             }
@@ -149,35 +130,33 @@ impl DeployReadings {
         });
         self.marks
             .retain(|mark| !begun_anew.contains(&mark.request.repository));
-        for entry in queue.entries() {
-            if !entry.state.is_finished() && !self.entries.contains_key(&entry.id) {
+        for tracked in tracked {
+            if !tracked.is_finished() && !self.entries.contains_key(tracked.id.as_ref()) {
                 self.entries
-                    .insert(entry.id.clone(), EntryReading::new(entry));
+                    .insert(tracked.id.to_string(), tracked.new_reading(now));
             }
         }
     }
 
-    fn find_runs(&mut self, queue: &DeployQueue, now: Timestamp) {
-        let followed: Vec<Followable<'_>> = queue
-            .entries()
+    fn find_runs(&mut self, tracked: &[Tracked<'_>], now: Timestamp) {
+        let followed: Vec<&Tracked<'_>> = tracked
             .iter()
-            .filter(|entry| self.entries.contains_key(&entry.id))
-            .map(Followable::new)
+            .filter(|tracked| self.entries.contains_key(tracked.id.as_ref()))
             .collect();
         let subjects: Vec<Subject<'_>> = followed
             .iter()
             .filter_map(|followed| {
                 Some(Subject {
-                    reading: self.entries.get(&followed.entry.id)?,
+                    reading: self.entries.get(followed.id.as_ref())?,
                     own_run: followed.own_run.as_ref(),
                     hub_runs: &followed.hub_runs,
-                    is_finished: followed.entry.state.is_finished(),
+                    is_finished: followed.is_finished(),
                 })
             })
             .collect();
         let found = belonging(&subjects, &self.runs, &self.templates);
         for (followed, found) in followed.iter().zip(found) {
-            let reading = self.entries.get_mut(&followed.entry.id);
+            let reading = self.entries.get_mut(followed.id.as_ref());
             if let Some((reading, found)) = reading.zip(found) {
                 take_found(reading, found, &self.templates, now);
             }
@@ -185,12 +164,12 @@ impl DeployReadings {
     }
 
     /// Makes the templates from each deployment that ended well, once.
-    fn learn(&mut self, queue: &DeployQueue, now: Timestamp) {
-        for entry in queue.entries() {
-            let Some(reading) = self.entries.get(&entry.id) else {
+    fn learn(&mut self, tracked: &[Tracked<'_>], now: Timestamp) {
+        for tracked in tracked {
+            let Some(reading) = self.entries.get(tracked.id.as_ref()) else {
                 continue;
             };
-            if reading.has_taught || !self.can_teach(entry, reading) {
+            if reading.has_taught || !self.can_teach(tracked.entry, reading) {
                 continue;
             }
             let learned: Vec<RunTemplate> = self
@@ -206,19 +185,22 @@ impl DeployReadings {
                 });
                 self.templates.push(template);
             }
-            if let Some(reading) = self.entries.get_mut(&entry.id) {
+            if let Some(reading) = self.entries.get_mut(tracked.id.as_ref()) {
                 reading.has_taught = true;
             }
         }
     }
 
-    /// Whether the entry's deployment ended well and everything a template is made of was read.
-    fn can_teach(&self, entry: &Entry, reading: &EntryReading) -> bool {
-        let is_finished = entry.state.is_finished();
-        let is_unwell = matches!(
-            entry.state,
-            EntryState::Taken(RowState::Failed | RowState::Cancelled)
-        );
+    /// Whether the deployment ended well and everything a template is made of was read. `entry` is
+    /// `None` for one the queue does not hold.
+    fn can_teach(&self, entry: Option<&Entry>, reading: &EntryReading) -> bool {
+        let is_finished = entry.is_some_and(|entry| entry.state.is_finished());
+        let is_unwell = entry.is_some_and(|entry| {
+            matches!(
+                entry.state,
+                EntryState::Taken(RowState::Failed | RowState::Cancelled)
+            )
+        });
         let is_done = self
             .standing_of(reading, is_finished)
             .is_some_and(|standing| standing.kind == StandingKind::Done);
@@ -244,9 +226,13 @@ impl DeployReadings {
         }
     }
 
-    /// Drops what no entry needs any more.
-    fn forget(&mut self, queue: &DeployQueue, now: Timestamp) {
-        let open: Vec<&EntryReading> = self.open_readings(queue);
+    /// Drops what nothing followed needs any more.
+    fn forget(&mut self, following: Following<'_>, tracked: &[Tracked<'_>], now: Timestamp) {
+        let open: Vec<&EntryReading> = tracked
+            .iter()
+            .filter(|tracked| !tracked.is_finished())
+            .filter_map(|tracked| self.entries.get(tracked.id.as_ref()))
+            .collect();
         let used: Vec<RunKey> = open
             .iter()
             .flat_map(|reading| &reading.runs)
@@ -275,17 +261,7 @@ impl DeployReadings {
                 });
             may_come_to_belong || entries.values().any(|reading| reading.has_run(&run.key))
         });
-        self.forget_marks(queue, now);
-    }
-
-    /// The readings of the entries that are not finished.
-    fn open_readings(&self, queue: &DeployQueue) -> Vec<&EntryReading> {
-        queue
-            .entries()
-            .iter()
-            .filter(|entry| !entry.state.is_finished())
-            .filter_map(|entry| self.entries.get(&entry.id))
-            .collect()
+        self.forget_marks(following, now);
     }
 
     fn run(&self, key: &RunKey) -> Option<&RunReading> {
@@ -344,11 +320,8 @@ impl DeployReadings {
     /// time after done is shown.
     #[must_use]
     pub fn is_settled(&self, entry: &Entry) -> bool {
-        self.reading_of(entry).is_some_and(|reading| {
-            self.standing_of(reading, false)
-                .is_some_and(|standing| standing.kind == StandingKind::Done)
-                && reading.is_settled(last_end(self.runs_of(reading).into_iter().flatten()))
-        })
+        self.reading_of(entry)
+            .is_some_and(|reading| self.is_done_for_good(reading))
     }
 }
 

@@ -11,6 +11,7 @@ pub mod deploy;
 pub mod deploy_follow;
 pub mod deploy_lines;
 pub mod deploy_queue;
+pub mod deployment_wait;
 pub mod deployments;
 pub mod derived_state;
 pub mod dialog;

@@ -17,7 +17,7 @@ const HOST: &str = "github.com";
 pub const RUNS_PAGE: usize = 100;
 
 /// The fields of the answer that `github.rs` reads of a pull request.
-const PULL_REQUEST_FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup,headRefOid";
+const PULL_REQUEST_FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup,headRefOid,title";
 
 /// Asks for the checks of one commit, its check runs and commit statuses taken together. The
 /// address goes in as variables only, never into this text.

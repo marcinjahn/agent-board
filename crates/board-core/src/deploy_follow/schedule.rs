@@ -10,7 +10,7 @@ use super::facts::{Read, Request};
 use super::reading::{EntryReading, Merge, RunKey, RunReading};
 use super::record::Why;
 use super::standing::last_end;
-use super::{DeployReadings, StandingKind};
+use super::{DeployReadings, Following, StandingKind};
 use crate::deploy_queue::DeployQueue;
 use crate::deployments::RunState;
 
@@ -65,19 +65,34 @@ pub struct DueRead {
 /// A read and the least time between two of it.
 #[derive(Debug, PartialEq, Eq)]
 struct Wanted {
+    /// Whether no entry wants it, only a pull request the queue does not hold. Such a read waits
+    /// for those of the entries.
+    is_outside_queue: bool,
     request: Request,
     every: SignedDuration,
 }
 
 #[derive(Default)]
-struct Wishes(Vec<Wanted>);
+struct Wishes {
+    reads: Vec<Wanted>,
+    /// Whether what is added now is wanted for a pull request the queue does not hold.
+    is_outside_queue: bool,
+}
 
 impl Wishes {
-    /// Two entries can want the same read. It is made at the faster pace of the two.
+    /// Two can want the same read. It is made at the faster pace of the two.
     fn add(&mut self, request: Request, every: SignedDuration) {
-        match self.0.iter_mut().find(|known| known.request == request) {
-            Some(known) => known.every = known.every.min(every),
-            None => self.0.push(Wanted { request, every }),
+        let is_outside_queue = self.is_outside_queue;
+        match self.reads.iter_mut().find(|known| known.request == request) {
+            Some(known) => {
+                known.every = known.every.min(every);
+                known.is_outside_queue &= is_outside_queue;
+            }
+            None => self.reads.push(Wanted {
+                is_outside_queue,
+                request,
+                every,
+            }),
         }
     }
 
@@ -100,11 +115,17 @@ pub(super) fn later(at: Timestamp, by: SignedDuration) -> Timestamp {
 }
 
 impl DeployReadings {
-    /// Settles, and tells what to read now. The one that is longest overdue comes first.
+    /// Settles, and tells what to read now. Those of the entries come first, and among them the one
+    /// that is longest overdue.
     #[must_use = "the reads count as started"]
-    pub fn begin_round(&mut self, queue: &DeployQueue, now: Timestamp) -> Round {
-        self.settle(queue, now);
-        let mut wanted = self.wanted(queue, now);
+    pub fn begin_round<'a>(
+        &mut self,
+        following: impl Into<Following<'a>>,
+        now: Timestamp,
+    ) -> Round {
+        let following = following.into();
+        self.settle(following, now);
+        let mut wanted = self.wanted(following, now);
         if let Some((_, until)) = self.stopped(now) {
             return Round {
                 reads: Vec::new(),
@@ -113,10 +134,10 @@ impl DeployReadings {
         }
         self.starts
             .retain(|start| *start <= now && now.duration_since(*start) < MINUTE);
-        wanted.sort_by_key(|wanted| self.due(wanted));
+        wanted.sort_by_key(|wanted| (wanted.is_outside_queue, self.due(wanted)));
         let reads: Vec<DueRead> = wanted
             .iter()
-            .take_while(|wanted| self.due(wanted) <= now)
+            .filter(|wanted| self.due(wanted) <= now)
             .take(STARTS_PER_MINUTE.saturating_sub(self.starts.len()))
             .map(|wanted| DueRead {
                 request: wanted.request.clone(),
@@ -172,9 +193,9 @@ impl DeployReadings {
 
     /// Drops the times of reads nobody wants any more, their failures at once, and the counts whose
     /// reset has passed.
-    pub(super) fn forget_marks(&mut self, queue: &DeployQueue, now: Timestamp) {
+    pub(super) fn forget_marks(&mut self, following: Following<'_>, now: Timestamp) {
         self.counts.retain(|count| count.reset > now);
-        let wanted = self.wanted(queue, now);
+        let wanted = self.wanted(following, now);
         self.marks.retain_mut(|mark| {
             // A clock that was set back does not stop the reads.
             mark.at = mark.at.min(now);
@@ -200,15 +221,29 @@ impl DeployReadings {
             .collect()
     }
 
-    fn wanted(&self, queue: &DeployQueue, now: Timestamp) -> Vec<Wanted> {
-        let open = self.open_readings(queue);
-        let closing = self.closing_readings(queue, now);
-        let jobs_pace = self.jobs_pace(&[open.as_slice(), closing.as_slice()].concat());
+    fn wanted(&self, following: Following<'_>, now: Timestamp) -> Vec<Wanted> {
+        let open: Vec<(bool, &EntryReading)> = following
+            .tracked()
+            .iter()
+            .filter(|tracked| !tracked.is_finished())
+            .filter_map(|tracked| {
+                let reading = self.entries.get(tracked.id.as_ref())?;
+                Some((tracked.entry.is_none(), reading))
+            })
+            .collect();
+        let closing = self.closing_readings(following.queue, now);
+        let under_way: Vec<&EntryReading> = open
+            .iter()
+            .map(|(_, reading)| *reading)
+            .chain(closing.iter().copied())
+            .collect();
+        let jobs_pace = self.jobs_pace(&under_way);
         let mut wishes = Wishes::default();
         for found in closing.iter().flat_map(|reading| &reading.runs) {
             want_the_end(&found.key, self.run(&found.key), jobs_pace, &mut wishes);
         }
-        for reading in open {
+        for (is_outside_queue, reading) in open {
+            wishes.is_outside_queue = is_outside_queue;
             let is_done = self
                 .standing_of(reading, false)
                 .is_some_and(|standing| standing.kind == StandingKind::Done);
@@ -230,11 +265,11 @@ impl DeployReadings {
             }
         }
         if self.is_low(now) {
-            for wanted in &mut wishes.0 {
+            for wanted in &mut wishes.reads {
                 wanted.every = wanted.every.max(MINUTE);
             }
         }
-        wishes.0
+        wishes.reads
     }
 
     /// How often the jobs of a run are read, by how many runs are under way.
@@ -375,7 +410,7 @@ mod tests {
     /// The reads that are wanted at the second, with their paces.
     fn paces(readings: &DeployReadings, queue: &DeployQueue, second: i64) -> Vec<(Read, i64)> {
         readings
-            .wanted(queue, at(second))
+            .wanted(queue.into(), at(second))
             .into_iter()
             .map(|wanted| (wanted.request.read, wanted.every.as_secs()))
             .collect()
@@ -607,7 +642,7 @@ mod tests {
             merged_at: None,
             ..pull(MERGE, 1)
         }));
-        let request = readings.wanted(&queue, at(0)).remove(0).request;
+        let request = readings.wanted((&queue).into(), at(0)).remove(0).request;
         readings.record(&request, unmerged, None, at(10));
         assert_eq!(readings.begin_round(&queue, at(69)).reads, []);
         let round = readings.begin_round(&queue, at(70));

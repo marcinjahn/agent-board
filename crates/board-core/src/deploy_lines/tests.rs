@@ -116,7 +116,7 @@ impl Board {
     fn call_keys(&self, second: i64) -> Vec<String> {
         let owners = owners();
         let facts = facts(ENDED, &owners, at(second));
-        let summary = self.deployments().summary(&facts).unwrap();
+        let summary = self.deployments().summary(&facts, &[]).unwrap();
         summary.calls.into_iter().map(|call| call.key).collect()
     }
 

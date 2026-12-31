@@ -4,7 +4,11 @@ use super::board::show_title;
 use super::{check, replace};
 use crate::common::Harness;
 use crate::common::deploy_hub::{DeployHub, HubDesk, PULL, done, mark_of};
-use crate::common::followed_desk::{FollowedDesk, comparison_address, pull_address, run_url};
+use crate::common::followed_desk::{
+    FollowedDesk, comparison_address, jobs_address, pull_address, run_url,
+};
+use crate::common::github::until;
+use axum::http::Method;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -279,6 +283,55 @@ async fn deploys_told_to_the_hub() {
     .await;
     site.until_taken_in().await;
     check_followed("deploys-lines.ts", site.desk.deploys().await);
+}
+
+async fn wait_for(desk: &HubDesk, waiter: &DeployHub, number: u64, point: &str) {
+    let url = format!("https://github.com/example-org/shop/pull/{number}");
+    let path = format!("/api/sessions/{}/deployment-waits", waiter.sid);
+    let body = json!({"url": url, "for": point});
+    done(&desk.as_hub(waiter, Method::POST, &path, Some(&body)).await);
+}
+
+/// A session waiting for a queued pull request, and for two the queue does not hold: one under way
+/// and one that cannot be read.
+#[tokio::test]
+async fn deploys_waited_for() {
+    let mut site = FollowedDesk::refreshing_often();
+    site.start();
+    site.learn().await;
+    let hub = site.desk.accepted("hub").await;
+    // It is told of the queue it takes over.
+    hub.until_typed_count(1).await;
+    let waiter = site.desk.session("s");
+    show_title(&site.desk.board, "s", "Waits for the shop").await;
+
+    site.serve_pull(43, None);
+    site.gh.answers(43, &json!({"state": "OPEN"}));
+    site.request_from(&hub, 43).await;
+    wait_for(&site.desk, &waiter, 43, "merged").await;
+    wait_for(&site.desk, &waiter, 43, "deployed").await;
+
+    let mut build = site.job(1, "Build", "in_progress");
+    build["started_at"] = site.time(300).into();
+    build["steps"] = json!([{"name": "Compile", "status": "in_progress", "number": 1}]);
+    site.serve_pull(42, Some(0));
+    site.serve_runs(42, &[site.run(9, 8, 42, "in_progress")]);
+    site.serve_jobs(9, &[build]);
+    site.gh
+        .responds(&pull_address(47), "502 Bad Gateway", &[], "");
+    for (number, title) in [(42, "Add a cart"), (47, "Add a quay")] {
+        let pull = json!({"state": "MERGED", "title": title});
+        site.gh.answers(number, &pull);
+        wait_for(&site.desk, &waiter, number.into(), "deployed").await;
+    }
+
+    until(
+        || site.reads_of(&jobs_address(9)) > 0 && site.reads_of(&pull_address(47)) > 0,
+        "both followed",
+    )
+    .await;
+    site.until_taken_in().await;
+    check_followed("deploys-waiting.ts", site.desk.deploys().await);
 }
 
 /// A queue without an entry, an offer or a hub, so that every field shown is one the server always

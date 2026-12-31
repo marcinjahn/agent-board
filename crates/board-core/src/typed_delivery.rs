@@ -134,6 +134,15 @@ pub(crate) fn deployment_text(what: &str, url: &str, id: &str) -> String {
     format!("Board: {what}: {url} (deployment {id})")
 }
 
+/// What answers a session that waits for a pull request: `what`, which is fixed words, the address
+/// as the server parsed it and, for one without success, `why`, a fixed word.
+pub(crate) fn wait_text(what: &str, url: &str, why: Option<&str>) -> String {
+    why.map_or_else(
+        || format!("Board: {what}: {url}"),
+        |why| format!("Board: {what}: {url} ({why})"),
+    )
+}
+
 /// What the message of a hand-back says.
 fn hand_back_text(item_id: &str, item: &Item<&Fields>) -> Option<String> {
     let user = item.user()?;

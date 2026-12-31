@@ -108,3 +108,16 @@ Arguments:
 Options:
       --session <SID>  Another session than the one this runs in
   -h, --help           Print this help
+----
+Have the board tell the session when a pull request is merged or deployed
+
+Usage: agent-board deployment wait [OPTIONS] <URL> [POINT]
+
+Arguments:
+  <URL>    The address of the pull request
+  [POINT]  merged or deployed
+
+Options:
+      --session <SID>  Another session than the one this runs in
+      --none           Take back what the session waits for of this pull request
+  -h, --help           Print this help

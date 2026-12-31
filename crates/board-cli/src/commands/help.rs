@@ -53,7 +53,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the deploy queue: hub, add, show, state, hold, run, note, list, find
+      the deploy queue: hub, add, show, state, hold, run, note, list, find, wait
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note";
@@ -424,6 +424,8 @@ pub fn deployment_after_help() -> String {
                          tab-separated: id, state, ended/all runs, title, note
   find <URL>...          what the queue says of these pull requests, as JSON
                          (null: no row); exit 3 refused, 4 no server answers
+  wait <URL> merged|deployed|--none
+                         have the board tell you then; --none: no more
   --session <SID>        another session than the one this runs in (any verb)
 
 States:     {row_states}
@@ -432,7 +434,7 @@ Run states: {run_states}
 <URL> is a GitHub pull request or workflow run, <RUN_URL> a workflow run
 (https://github.com/<owner>/<repo>/actions/runs/<run id>).
 The accepted hub alone works on the queue. The user accepts one on the Deploys
-place, unless the board started it. Any other session may use only hub and find.
+place, unless the board started it. Others may use only hub, find and wait.
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is and says
@@ -441,9 +443,7 @@ Only add, show, list and find print on success. A failure prints why, exits 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
-  agent-board deployment hub --notes
   agent-board deployment add https://github.com/example-org/shop/pull/12
-  agent-board deployment state deploy-example-org-shop-12 deploying
   agent-board deployment run deploy-example-org-shop-12 \\
     https://github.com/example-org/shop/actions/runs/901 running --label build
   agent-board deployment state deploy-example-org-shop-12 succeeded"

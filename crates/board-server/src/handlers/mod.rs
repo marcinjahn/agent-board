@@ -5,6 +5,7 @@ pub(crate) mod board;
 pub(crate) mod callers;
 pub(crate) mod cleanup;
 pub(crate) mod deploy;
+pub(crate) mod deployment_waits;
 pub(crate) mod deployments;
 pub(crate) mod devices;
 pub(crate) mod directories;

@@ -7,6 +7,7 @@ use std::time::Instant;
 use board_core::automatic_pr;
 use board_core::board::{Board, Fields};
 use board_core::delivery::Applied;
+use board_core::deployment_wait::confirm_answers_by_marks;
 use board_core::derived_state::begins_turn;
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::pause;
@@ -196,6 +197,7 @@ fn take_in(
     let arrived = locked.app().messages.confirm(sid.as_str(), &event.marks);
     locked.record(arrived);
     let confirmed = confirm(locked, sid, &mut board, &event.marks)?;
+    let answered = confirm_answers_by_marks(&mut board, &event.marks);
     let paused = locked
         .activities()
         .read(sid.as_str(), stored.as_ref(), |activity| {
@@ -204,17 +206,19 @@ fn take_in(
     if state_changed
         || listed
         || confirmed.as_ref().is_some_and(|applied| applied.changed)
+        || answered.changed
         || paused.changed
     {
         locked.save(sid.as_str(), &board)?;
     }
     if listed {
-        locked.app().automatic_pr_listed.notify_one();
+        locked.app().pull_refresh_wanted.notify_one();
     }
     locked.record(PendingEvents::from(log_entry(sid, event)));
     if let Some(confirmed) = confirmed {
         locked.record(confirmed.events);
     }
+    locked.record(answered.events);
     locked.record(paused.events);
     if !event.marks.is_empty() && locked.deploy_queue().is_hub(sid.as_str()) {
         locked.update_deployments(|queue, lines, _| {

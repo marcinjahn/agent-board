@@ -655,6 +655,19 @@ impl Board {
         self.0.insert("seq".to_owned(), seq.into());
     }
 
+    /// Writes a member of the board that its own module reads and writes, or removes it, which
+    /// leaves the others in their order.
+    pub(crate) fn set_member(&mut self, key: &str, value: Option<Value>) {
+        match value {
+            Some(value) => {
+                self.0.insert(key.to_owned(), value);
+            }
+            None => {
+                self.0.shift_remove(key);
+            }
+        }
+    }
+
     /// The controllable session the board's session belongs to. A `link` that is no object or
     /// lacks a field of its type counts as none.
     #[must_use]

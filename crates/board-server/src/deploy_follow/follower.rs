@@ -5,13 +5,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::delivery::Applied;
-use board_core::deploy_follow::{DeployReadings, DueRead, Outcome, Request};
+use board_core::deploy_follow::{DeployReadings, DueRead, Following, Outcome, Request};
 use board_core::deploy_queue::DeployQueue;
 use futures_util::{StreamExt, stream};
 use jiff::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::reads::{Told, read};
+use crate::deployment_waits;
 use crate::error::{Error, chain};
 use crate::github::{Cause, Github, GithubSettings, READS_AT_ONCE, Tag};
 use crate::state::AppState;
@@ -91,11 +92,18 @@ impl Follower {
     async fn catch_up(&mut self) -> Result<Option<Timestamp>, Error> {
         let mut tally = Tally::default();
         loop {
-            let queue = self
+            let (queue, waited) = self
                 .app
-                .with_lock(|locked| Ok(locked.deploy_queue().clone()))
+                .with_lock(|locked| {
+                    let waited = deployment_waits::followed(locked)?;
+                    Ok((locked.deploy_queue().clone(), waited))
+                })
                 .await?;
-            let round = self.readings.begin_round(&queue, self.app.now());
+            let following = Following {
+                queue: &queue,
+                waited: &waited,
+            };
+            let round = self.readings.begin_round(following, self.app.now());
             if round.reads.is_empty() {
                 self.keep().await?;
                 self.failing.forget_old(self.app.now());
@@ -106,7 +114,7 @@ impl Follower {
                 return Ok(round.next);
             }
             self.make(round.reads, &mut tally).await;
-            self.readings.settle(&queue, self.app.now());
+            self.readings.settle(following, self.app.now());
             self.keep().await?;
         }
     }
@@ -197,6 +205,7 @@ impl Follower {
     async fn serve(&self, readings: Arc<DeployReadings>) -> Result<(), Error> {
         typed_delivery::start_for_hub_after(&self.app, move |locked| {
             locked.app().deploy_follow.kept.put(readings);
+            locked.app().waits_to_judge.notify_one();
             locked.update_deployments(|_, _, _| Applied::unchanged(()))
         })
         .await

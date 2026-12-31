@@ -7,6 +7,7 @@ mod common;
 mod deploy;
 mod deploy_follow;
 mod deploy_lines;
+mod deployment_waits;
 mod deployments;
 mod deploys;
 mod github;

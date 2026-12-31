@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::deploy_facts::{DeployFacts, settle_ended_hubs};
+use crate::deployment_waits;
 use crate::error::Error;
 use crate::handlers::hub_start::start_if_needed;
 use crate::handlers::{optional_text, text};
@@ -40,11 +41,15 @@ fn status(locked: &Locked<'_>, pull: &PullRequest, facts: &DeployFacts) -> Resul
     })?)
 }
 
-/// The whole queue, what is offered for it and how its hub stands.
+/// The whole queue, what is offered for it, how its hub stands and what sessions wait for.
 pub(crate) fn list(locked: &Locked<'_>) -> Result<Value, Error> {
-    let facts = DeployFacts::gather(locked)?;
+    let boards = locked.store().boards()?;
+    let boards = boards.iter().map(|(sid, board)| (sid.as_str(), board));
+    let facts = DeployFacts::of_boards(locked, boards.clone());
     let facts = facts.all(&locked.app().config.deploy_owners);
-    let answer = locked.with_deployments(|deployments| deployments.answer(&facts));
+    let waiters = deployment_waits::waiters_of(locked, boards);
+    let answer =
+        locked.with_deployments(|deployments| deployments.answer_with_waiting(&facts, &waiters));
     Ok(serde_json::to_value(answer)?)
 }
 

@@ -9,6 +9,7 @@ use crate::deploy_queue::{
     DeployQueue, DeploysAnswer, DeploysSummary, Entry, EntryView, Facts, Heard, HubView, Need,
     QueueRefusal, ShownKind,
 };
+use crate::deployment_wait::Waiter;
 
 /// The three parts of the deployments, which the answers and what is due are made of.
 #[derive(Debug, Clone, Copy)]
@@ -29,10 +30,19 @@ impl Deployments<'_> {
             .with_readings(self.readings, facts.now)
     }
 
-    /// The [queue's summary](DeployQueue::summary) of [`answer`](Self::answer).
+    /// The [`answer`](Self::answer) with the sessions that wait.
     #[must_use]
-    pub fn summary(&self, facts: &Facts<'_>) -> Option<DeploysSummary> {
-        self.queue.summary_of(&self.answer(facts), facts)
+    pub fn answer_with_waiting(&self, facts: &Facts<'_>, waiters: &[Waiter]) -> DeploysAnswer {
+        self.answer(facts)
+            .with_waiting(waiters, self.readings, facts.now)
+    }
+
+    /// The [queue's summary](DeployQueue::summary) of
+    /// [`answer_with_waiting`](Self::answer_with_waiting).
+    #[must_use]
+    pub fn summary(&self, facts: &Facts<'_>, waiters: &[Waiter]) -> Option<DeploysSummary> {
+        self.queue
+            .summary_of(&self.answer_with_waiting(facts, waiters), facts)
     }
 
     /// One entry as the [`answer`](Self::answer) has it.

@@ -18,6 +18,7 @@ use board_core::pull_request::PullRequest;
 use futures_util::{StreamExt, stream};
 use tokio_util::sync::CancellationToken;
 
+use crate::deployment_waits;
 use crate::error::{Error, chain};
 use crate::github::{
     Checks, Github, GithubSettings, NotRead, PrState, PullRequestReading, READS_AT_ONCE,
@@ -47,7 +48,7 @@ impl Default for PullRequestRefreshSettings {
 }
 
 /// Reads the pull requests in rounds until the server stops, which also ends the `gh`s of a round
-/// that is under way. A new automatic PR item starts a round without waiting for the pause.
+/// that is under way. A new automatic PR item or wait starts a round without waiting for the pause.
 pub(crate) async fn refresh_forever(
     state: Arc<AppState>,
     settings: PullRequestRefreshSettings,
@@ -61,7 +62,7 @@ pub(crate) async fn refresh_forever(
                 tracing::error!("refreshing the pull requests failed:\n{}", chain(&error));
             }
             tokio::select! {
-                () = state.automatic_pr_listed.notified() => {}
+                () = state.pull_refresh_wanted.notified() => {}
                 () = tokio::time::sleep(settings.pause) => {}
             }
         }
@@ -72,8 +73,9 @@ pub(crate) async fn refresh_forever(
     }
 }
 
-/// One round: every pull request of an open item is read once, and its items are written as soon
-/// as it is, and so are the addresses that plans need and whose turn it is.
+/// One round: every pull request of an open item, of the queue or of a wait is read once, and what
+/// it is read for is written as soon as it is, and so are the addresses that plans need and whose
+/// turn it is.
 async fn refresh(
     state: &Arc<AppState>,
     github: &Github,
@@ -82,16 +84,16 @@ async fn refresh(
     let Listed {
         pull_requests,
         queued,
+        waited,
         directories,
     } = state.with_lock(list).await?;
     let needs = needs_of_plans(state, &directories);
     let mut listed = pull_requests.clone();
-    listed.extend(
-        queued
-            .iter()
-            .filter(|pull_request| !pull_requests.contains(pull_request))
-            .cloned(),
-    );
+    for pull_request in queued.iter().chain(&waited) {
+        if !listed.contains(pull_request) {
+            listed.push(pull_request.clone());
+        }
+    }
     failing.keep_only(|address| match address {
         Address::PullRequest(pull_request) if listed.contains(pull_request) => true,
         _ => needs.addresses.contains(address),
@@ -117,6 +119,13 @@ async fn refresh(
                     && queued.contains(&pull_request)
                 {
                     note_ready(state, &pull_request, reading.is_ready()).await?;
+                }
+                if let Some(reading) = &reading
+                    && waited.contains(&pull_request)
+                {
+                    let title = reading.title.clone();
+                    deployment_waits::note_read(state, &pull_request, reading.state.into(), title)
+                        .await?;
                 }
                 if pull_requests.contains(&pull_request) {
                     state
@@ -177,6 +186,8 @@ struct Listed {
     /// Those the deploy queue waits to see merged, whether or not the session that offered one
     /// still runs.
     queued: Vec<PullRequest>,
+    /// Those a session that runs waits for.
+    waited: Vec<PullRequest>,
     /// The initiative directories the sessions name.
     directories: BTreeSet<String>,
 }
@@ -200,6 +211,7 @@ fn list(locked: &mut Locked<'_>) -> Result<Listed, Error> {
             .iter()
             .filter_map(|url| PullRequest::from_url(url))
             .collect(),
+        waited: deployment_waits::pulls_to_read(locked)?,
         ..Listed::default()
     };
     for (_, board) in refreshed_boards(locked)? {

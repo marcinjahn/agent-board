@@ -29,8 +29,8 @@ const COMMANDS_WITH_HELP: [&str; 19] = [
     "noctalia",
 ];
 const NOCTALIA_VERBS: [&str; 3] = ["install", "status", "uninstall"];
-const VERBS: [&str; 9] = [
-    "hub", "add", "show", "state", "hold", "run", "note", "list", "find",
+const VERBS: [&str; 10] = [
+    "hub", "add", "show", "state", "hold", "run", "note", "list", "find", "wait",
 ];
 const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
 

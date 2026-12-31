@@ -13,6 +13,7 @@ use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
 use crate::deploy_facts::DeployFacts;
+use crate::deployment_waits;
 use crate::error::Error;
 use crate::handlers::initiative::named_directories;
 use crate::images;
@@ -116,9 +117,10 @@ pub(crate) fn deploys(locked: &Locked<'_>, boards: &[ListedBoard]) -> Option<Dep
     let readable = boards
         .iter()
         .filter_map(|(sid, board)| Some((sid.as_str(), board.as_ref().ok()?)));
-    let facts = DeployFacts::of_boards(locked, readable);
+    let facts = DeployFacts::of_boards(locked, readable.clone());
     let facts = facts.all(&locked.app().config.deploy_owners);
-    locked.with_deployments(|deployments| deployments.summary(&facts))
+    let waiters = deployment_waits::waiters_of(locked, readable);
+    locked.with_deployments(|deployments| deployments.summary(&facts, &waiters))
 }
 
 /// Takes the bodies of the reports the user is done with off a session of the payload, which every

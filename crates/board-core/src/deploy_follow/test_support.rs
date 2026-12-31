@@ -3,11 +3,11 @@ use std::ops::RangeInclusive;
 
 use jiff::Timestamp;
 
-use super::DeployReadings;
 use super::facts::{
     Answer, JobFacts, Outcome, PullFacts, Read, Repository, Request, RunFacts, RunList,
 };
 use super::reading::{EntryReading, PullReading};
+use super::{DeployReadings, Following};
 use crate::deploy_queue::{
     DeployQueue, DeployRequest, DeploysAnswer, DeploysSummary, Facts, HubFacts,
 };
@@ -98,8 +98,7 @@ pub(super) fn merged(commit: &str, second: i64) -> PullReading {
 
 /// The reading of a pull request that was not read yet.
 pub(super) fn reading_of(number: u64) -> EntryReading {
-    let url = format!("https://github.com/example-org/shop/pull/{number}");
-    EntryReading::new(&queue_of(&url).entries()[0])
+    EntryReading::begin(repository(), Some(number), at(0))
 }
 
 pub(crate) fn queue_of(url: &str) -> DeployQueue {
@@ -239,16 +238,17 @@ impl GitHub {
 }
 
 /// Follows the queue as the server does, with a round each second, and returns what was asked.
-pub(crate) fn follow(
+pub(crate) fn follow<'a>(
     readings: &mut DeployReadings,
-    queue: &DeployQueue,
+    following: impl Into<Following<'a>>,
     github: &GitHub,
     seconds: RangeInclusive<i64>,
 ) -> Vec<Request> {
+    let following = following.into();
     let mut asked = Vec::new();
     for second in seconds {
         loop {
-            let round = readings.begin_round(queue, at(second));
+            let round = readings.begin_round(following, at(second));
             if round.reads.is_empty() {
                 break;
             }
@@ -258,7 +258,7 @@ pub(crate) fn follow(
                 asked.push(read.request);
             }
         }
-        readings.settle(queue, at(second));
+        readings.settle(following, at(second));
     }
     asked
 }

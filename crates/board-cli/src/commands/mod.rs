@@ -807,7 +807,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the deploy queue: hub, add, show, state, hold, run, note, list, find
+      the deploy queue: hub, add, show, state, hold, run, note, list, find, wait
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note"

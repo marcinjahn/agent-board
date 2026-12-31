@@ -207,6 +207,8 @@ pub(crate) enum LockedRoute {
     Deployments(Id),
     /// The deployments of pull requests, for the session that waits for them.
     PullDeployments(Id),
+    /// What the session waits to be told about a pull request, made or taken back.
+    DeploymentWaits(Id),
     AddDeployment(Id),
     /// One deployment as its hub reads it, with the deploy note.
     Deployment(Id, Id),
@@ -304,6 +306,9 @@ impl Route {
             ("POST", ["sessions", sid, "silenced"]) => LockedRoute::SetSilenced(Id::parse(sid)?),
             ("GET", ["sessions", sid, "pull-deployments"]) => {
                 LockedRoute::PullDeployments(Id::parse(sid)?)
+            }
+            ("POST", ["sessions", sid, "deployment-waits"]) => {
+                LockedRoute::DeploymentWaits(Id::parse(sid)?)
             }
             (method, ["sessions", sid, "deployments", rest @ ..]) => {
                 LockedRoute::parse_deployments(method, Id::parse(sid)?, rest)?
@@ -642,6 +647,7 @@ impl LockedRoute {
             Self::DeclareDeployments(_) => "POST /api/sessions/<sid>/deployments/hub",
             Self::Deployments(_) => "GET /api/sessions/<sid>/deployments",
             Self::PullDeployments(_) => "GET /api/sessions/<sid>/pull-deployments",
+            Self::DeploymentWaits(_) => "POST /api/sessions/<sid>/deployment-waits",
             Self::AddDeployment(_) => "POST /api/sessions/<sid>/deployments",
             Self::Deployment(..) => "GET /api/sessions/<sid>/deployments/<row>",
             Self::SetDeploymentState(..) => "POST /api/sessions/<sid>/deployments/<row>/state",
@@ -665,6 +671,7 @@ impl LockedRoute {
             | Self::DeclareDeployments(sid)
             | Self::Deployments(sid)
             | Self::PullDeployments(sid)
+            | Self::DeploymentWaits(sid)
             | Self::AddDeployment(sid)
             | Self::Deployment(sid, _)
             | Self::SetDeploymentState(sid, _)
@@ -717,6 +724,7 @@ impl LockedRoute {
             Self::DeclareDeployments(sid) => handlers::deployments::declare(locked, &sid, input),
             Self::Deployments(sid) => handlers::deployments::list(locked, &sid),
             Self::PullDeployments(_) => handlers::deploy::rows_of(locked, input),
+            Self::DeploymentWaits(sid) => handlers::deployment_waits::set(locked, &sid, input),
             Self::AddDeployment(sid) => handlers::deployments::add(locked, &sid, input),
             Self::Deployment(sid, row) => handlers::deployments::show(locked, &sid, &row),
             Self::SetDeploymentState(sid, row) => {

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::facts::{
     JobFacts, JobState, PullFacts, Repository, RunFacts, is_full_commit, job_state, run_state,
 };
-use crate::deploy_queue::Entry;
 use crate::deployments::RunState;
 use crate::time;
 use crate::workflow_run::WorkflowRun;
@@ -181,14 +180,12 @@ pub(super) struct Look {
 }
 
 impl EntryReading {
-    pub fn new(entry: &Entry) -> Self {
+    /// The reading of something of which nothing was read yet.
+    pub fn begin(repository: Repository, number: Option<u64>, requested_at: Timestamp) -> Self {
         Self {
-            repository: Repository {
-                owner: entry.owner.clone(),
-                name: entry.repo.clone(),
-            },
-            number: entry.number,
-            requested_at: entry.requested_at,
+            repository,
+            number,
+            requested_at,
             pull: None,
             runs: Vec::new(),
             questions: Questions::default(),
@@ -202,6 +199,10 @@ impl EntryReading {
             has_taught: false,
             looks: BTreeMap::new(),
         }
+    }
+
+    pub fn is_of(&self, repository: &Repository, number: Option<u64>) -> bool {
+        self.repository == *repository && self.number == number
     }
 
     pub fn merge(&self) -> Option<&Merge> {

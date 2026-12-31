@@ -11,7 +11,9 @@ use super::standing::{DerivedStanding, StandingKind, disagrees};
 use super::template::{RunTemplate, TemplateJob, estimated_end};
 use super::{DeployReadings, PullState};
 use crate::board::Fields;
-use crate::deploy_queue::{DeploysAnswer, EntryView};
+use crate::deploy_queue::{DeploysAnswer, EntryState, EntryView};
+use crate::deployment_wait::{Waiter, WaitingView};
+use crate::pull_request::PullRequest;
 use crate::time;
 
 /// What the readings add to an entry beside its runs.
@@ -68,6 +70,24 @@ pub struct NotRead {
         skip_serializing_if = "Option::is_none"
     )]
     pub until: Option<Timestamp>,
+}
+
+/// A pull request that is waited for and followed without the queue holding it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowedPullView {
+    pub url: String,
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub waiting: Vec<WaitingView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Value>,
+    /// `None` while nothing was read of it.
+    #[serde(flatten)]
+    pub followed: Option<Followed>,
 }
 
 /// What the readings add to a run.
@@ -134,6 +154,47 @@ impl DeploysAnswer {
             .collect();
         Self { entries, ..self }.stamped()
     }
+
+    /// The answer with who waits for what: on the entries, and in a list of its own for the merged
+    /// pull requests waited for until deployed that no entry is of. Without a wait it is the same.
+    #[must_use]
+    pub fn with_waiting(
+        mut self,
+        waiters: &[Waiter],
+        readings: &DeployReadings,
+        now: Timestamp,
+    ) -> Self {
+        let mut waiters: Vec<&Waiter> = waiters.iter().collect();
+        waiters.sort_by(|a, b| (a.view.since, &a.view.sid).cmp(&(b.view.since, &b.view.sid)));
+        for entry in &mut self.entries {
+            entry.waiting = waiting_for(&waiters, &entry.url);
+        }
+        for waiter in &waiters {
+            let url = waiter.pull.url();
+            let is_listed = |known: &str| known.eq_ignore_ascii_case(&url);
+            if !waiter.is_followed_outside_queue()
+                || self.entries.iter().any(|entry| is_listed(&entry.url))
+                || self.followed.iter().any(|known| is_listed(&known.url))
+            {
+                continue;
+            }
+            let title = waiters
+                .iter()
+                .filter(|other| is_listed(&other.pull.url()))
+                .find_map(|other| other.pull_title.clone());
+            let followed = readings.pull_view(&waiter.pull, waiting_for(&waiters, &url), now);
+            self.followed.push(FollowedPullView { title, ..followed });
+        }
+        self.stamped()
+    }
+}
+
+fn waiting_for(waiters: &[&Waiter], url: &str) -> Vec<WaitingView> {
+    waiters
+        .iter()
+        .filter(|waiter| waiter.pull.url().eq_ignore_ascii_case(url))
+        .map(|waiter| waiter.view.clone())
+        .collect()
 }
 
 impl EntryView {
@@ -143,46 +204,46 @@ impl EntryView {
         let Some(reading) = readings.entries.get(&self.id) else {
             return self;
         };
-        let followed = readings.followed(reading, &self, now);
+        let followed = readings.followed(reading, Some(self.state), now);
         if followed.read_at.is_none() && followed.not_read.is_none() {
             return self;
         }
-        for found in &reading.runs {
-            if let Some(run) = readings.run(&found.key) {
-                self.add_run(found, run, readings.template_of(run));
-            }
-        }
+        readings.add_runs(reading, &mut self.runs);
         self.followed = Some(followed);
         self
     }
+}
 
-    /// Adds what was read to the run of the address, or the run if the hub did not write one. What
-    /// the hub wrote stays.
-    fn add_run(&mut self, found: &FoundRun, run: &RunReading, template: Option<&RunTemplate>) {
-        let Ok(Value::Object(read)) = serde_json::to_value(run_view(found, run, template)) else {
-            return;
-        };
-        let known = self
-            .runs
-            .iter_mut()
-            .filter_map(Value::as_object_mut)
-            .find(|known| {
-                known
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .and_then(RunKey::from_url)
-                    .as_ref()
-                    == Some(&found.key)
-            });
-        if let Some(known) = known {
-            known.extend(read);
-        } else {
-            let mut added = Fields::new();
-            added.insert("url".to_owned(), found.key.url().into());
-            added.insert("state".to_owned(), run.shown_state().as_str().into());
-            added.extend(read);
-            self.runs.push(Value::Object(added));
-        }
+/// Adds what was read to the run of the address, or the run if the hub did not write one. What the
+/// hub wrote stays.
+fn add_run(
+    runs: &mut Vec<Value>,
+    found: &FoundRun,
+    run: &RunReading,
+    template: Option<&RunTemplate>,
+) {
+    let Ok(Value::Object(read)) = serde_json::to_value(run_view(found, run, template)) else {
+        return;
+    };
+    let known = runs
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .find(|known| {
+            known
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(RunKey::from_url)
+                .as_ref()
+                == Some(&found.key)
+        });
+    if let Some(known) = known {
+        known.extend(read);
+    } else {
+        let mut added = Fields::new();
+        added.insert("url".to_owned(), found.key.url().into());
+        added.insert("state".to_owned(), run.shown_state().as_str().into());
+        added.extend(read);
+        runs.push(Value::Object(added));
     }
 }
 
@@ -242,8 +303,50 @@ impl DeployReadings {
         self.templates.iter().find(|template| template.is_of(run))
     }
 
-    fn followed(&self, reading: &EntryReading, entry: &EntryView, now: Timestamp) -> Followed {
-        let is_finished = entry.state.is_finished();
+    fn add_runs(&self, reading: &EntryReading, runs: &mut Vec<Value>) {
+        for found in &reading.runs {
+            if let Some(run) = self.run(&found.key) {
+                add_run(runs, found, run, self.template_of(run));
+            }
+        }
+    }
+
+    /// A pull request the queue does not hold, with what was read of it.
+    fn pull_view(
+        &self,
+        pull: &PullRequest,
+        waiting: Vec<WaitingView>,
+        now: Timestamp,
+    ) -> FollowedPullView {
+        let mut view = FollowedPullView {
+            url: pull.url(),
+            owner: pull.owner().to_owned(),
+            repo: pull.repository().to_owned(),
+            number: pull.number(),
+            title: None,
+            waiting,
+            runs: Vec::new(),
+            followed: None,
+        };
+        let Some(reading) = self.reading_of_pull(pull) else {
+            return view;
+        };
+        let followed = self.followed(reading, None, now);
+        if followed.read_at.is_some() || followed.not_read.is_some() {
+            self.add_runs(reading, &mut view.runs);
+            view.followed = Some(followed);
+        }
+        view
+    }
+
+    /// `state` is that of the reading's entry, `None` for a pull request the queue does not hold.
+    fn followed(
+        &self,
+        reading: &EntryReading,
+        state: Option<EntryState>,
+        now: Timestamp,
+    ) -> Followed {
+        let is_finished = state.is_some_and(EntryState::is_finished);
         // A finished entry is soon not read any more, so what was under way at its last reading
         // would seem to be so for ever.
         let standing = self.standing_of(reading, is_finished).filter(|standing| {
@@ -259,9 +362,12 @@ impl DeployReadings {
                 merge_commit: pull.merge.as_ref().map(|merge| merge.commit.clone()),
                 merged_at: pull.merge.as_ref().map(|merge| merge.at),
             }),
-            disagrees: standing.as_ref().is_some_and(|standing| {
-                disagrees(reading.differs_since, standing, entry.state, now)
-            }),
+            disagrees: standing
+                .as_ref()
+                .zip(state)
+                .is_some_and(|(standing, state)| {
+                    disagrees(reading.differs_since, standing, state, now)
+                }),
             eta: reading
                 .read_at
                 .filter(|_| is_moving)

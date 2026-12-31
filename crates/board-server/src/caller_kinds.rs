@@ -285,9 +285,9 @@ impl LockedRoute {
             | Self::ReportDeploymentRun(..)
             | Self::SetDeploymentNote(..)
             | Self::HoldDeployment(..) => Row::DEPLOY_HUB,
-            // It tells of what other sessions have, so it is enforced although most things for a
-            // session are not.
-            Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
+            // One tells of what other sessions have, the other has the board type to a session, so
+            // both are enforced although most things for a session are not.
+            Self::PullDeployments(_) | Self::DeploymentWaits(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
             Self::Item(..) | Self::DismissWindowNotice(_) | Self::Waiting => Row::DEVICE_OR_OWNER,
@@ -512,7 +512,10 @@ mod tests {
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),
             (
                 Row::SESSION.of_own_tab(),
-                &[(&get, "/api/sessions/s/pull-deployments")],
+                &[
+                    (&get, "/api/sessions/s/pull-deployments"),
+                    (&post, "/api/sessions/s/deployment-waits"),
+                ],
             ),
             (
                 Row::DEVICE_OR_OWNER.enforced(),

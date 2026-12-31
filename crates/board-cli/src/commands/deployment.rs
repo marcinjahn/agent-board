@@ -128,6 +128,19 @@ pub enum Verb {
         #[arg(long)]
         all: bool,
     },
+    /// Have the board tell the session when a pull request is merged or deployed
+    Wait {
+        #[command(flatten)]
+        session: SessionOption,
+        /// The address of the pull request
+        url: String,
+        /// merged or deployed
+        #[arg(required_unless_present = "none", conflicts_with = "none")]
+        point: Option<String>,
+        /// Take back what the session waits for of this pull request
+        #[arg(long)]
+        none: bool,
+    },
     /// Print as JSON what the deploy queue says of each pull request
     Find {
         #[command(flatten)]
@@ -151,6 +164,7 @@ impl Verb {
             | Self::Run { session, .. }
             | Self::Note { session, .. }
             | Self::List { session, .. }
+            | Self::Wait { session, .. }
             | Self::Find { session, .. } => session,
         }
     }
@@ -194,7 +208,20 @@ struct Shown {
     text: String,
 }
 
-/// Runs one verb for session `sid`. Only `add`, `show`, `list` and `find` print anything.
+#[derive(Deserialize)]
+struct Waiting {
+    /// Whether the session still waits for something of the pull request.
+    waiting: bool,
+    /// Whether the board can type the answer into the session.
+    typed: bool,
+}
+
+/// Said on standard error, for a session that then has to watch the pull request itself.
+const NOT_TYPED: &str =
+    "deployment wait: the board cannot type into this session, so watch the pull request yourself";
+
+/// Runs one verb for session `sid`. Only `add`, `show`, `list` and `find` print anything on
+/// standard output.
 ///
 /// # Errors
 ///
@@ -241,6 +268,14 @@ pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
             write(ctx, sid, &format!("{id}/note"), &json!({"note": text}))?;
         }
         Verb::List { all, .. } => list(ctx, sid, all)?,
+        Verb::Wait { url, point, .. } => {
+            // `clap` leaves the point out only with `--none`.
+            let body = match point {
+                Some(point) => json!({"url": url, "for": point}),
+                None => json!({"url": url, "none": true}),
+            };
+            wait(ctx, sid, &body)?;
+        }
         Verb::Find { urls, .. } => find(ctx, sid, &urls)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -267,8 +302,22 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
         route.push('/');
         route.push_str(path);
     }
+    post(ctx, sid, &route, body)
+}
+
+fn wait(ctx: &Context, sid: &str, body: &Value) -> Result<(), Failure> {
+    let reply = post(ctx, sid, &format!("sessions/{sid}/deployment-waits"), body)?;
+    let answer = read::<Waiting>(&reply)?;
+    if answer.waiting && !answer.typed {
+        eprintln!("{NOT_TYPED}");
+    }
+    Ok(())
+}
+
+/// Posts `body` to `route`, keeps the session alive and returns the server's answer.
+fn post(ctx: &Context, sid: &str, route: &str, body: &Value) -> Result<String, Failure> {
     let reply = Client::of_session(ctx)
-        .request("POST", &route, Some(&body.to_string()))
+        .request("POST", route, Some(&body.to_string()))
         .map_err(|error| server_failure(&error))?;
     current_session::keep_alive(ctx, sid);
     Ok(reply)

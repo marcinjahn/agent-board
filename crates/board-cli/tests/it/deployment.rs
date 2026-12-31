@@ -3,6 +3,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::thread;
@@ -95,6 +96,42 @@ fn a_hub_without_a_session_key_is_refused() {
         refused("This hub has no key of its own; start a fresh one")
     );
     assert_eq!(session(&board).get("declaredViews"), None);
+}
+
+#[test]
+fn a_session_says_what_it_waits_for_and_takes_it_back_in_silence() {
+    let board = Board::serving();
+    board.run_session("s");
+
+    let waits = || {
+        let text = fs::read_to_string(board.state().join("boards/s.json")).expect("the board");
+        serde_json::from_str::<Value>(&text).expect("JSON")["deploymentWaits"].clone()
+    };
+
+    silent(&board, &["wait", "--session", "s", PULL, "deployed"]);
+    assert_eq!(waits()[0]["for"], "deployed");
+
+    silent(&board, &["wait", "--session", "s", PULL, "--none"]);
+    assert_eq!(waits(), Value::Null);
+}
+
+#[test]
+fn a_wait_of_a_session_the_board_cannot_type_into_is_said_to_be_the_sessions_to_watch() {
+    let mut board = Board::without_service();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    board.port = listener.local_addr().expect("an address").port();
+    older_server(listener, (200, r#"{"waiting": true, "typed": false}"#));
+
+    assert_eq!(
+        without_key(&board, &["wait", "--session", "s", PULL, "merged"]),
+        Output {
+            code: Some(0),
+            stdout: String::new(),
+            stderr: "deployment wait: the board cannot type into this session, so watch the pull \
+                     request yourself\n"
+                .to_owned(),
+        }
+    );
 }
 
 #[test]
@@ -504,6 +541,7 @@ fn an_older_server_is_named_by_every_verb() {
         &["note", "--session", "s", ROW, "text"],
         &["list", "--session", "s"],
         &["find", "--session", "s", PULL],
+        &["wait", "--session", "s", PULL, "merged"],
     ] {
         assert_eq!(
             without_key(&board, args),

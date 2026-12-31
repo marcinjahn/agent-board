@@ -239,6 +239,7 @@ mod tests {
             checks: None,
             head: None,
             review_decision: None,
+            title: None,
         }
     }
 
