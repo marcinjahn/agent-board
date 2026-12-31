@@ -642,6 +642,7 @@
   }
 
   .places-bar {
+    position: relative;
     flex: 0 1 auto;
     display: flex;
     gap: var(--space-1);
@@ -779,6 +780,8 @@
       env(safe-area-inset-right, 0px)
     );
     box-sizing: border-box;
+    /* Also once closed, while it is still on its way out. */
+    position: fixed;
     top: var(--frame-top, 0px);
     bottom: calc(100% - var(--frame-top, 0px) - var(--frame-height, 100%));
     width: min(var(--sheet-width), 100% - 2 * var(--side-room));
@@ -808,6 +811,69 @@
 
   .sheet::backdrop {
     background: var(--dim);
+  }
+
+  /* A sheet rises to its place as its scrim comes. It goes the same way back where the browser can
+     keep a closed one above the page until then; elsewhere it closes at once. */
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet[open] {
+      transition:
+        transform var(--motion-reveal-in) var(--motion-ease),
+        opacity var(--motion-reveal-in) var(--motion-ease);
+    }
+
+    .sheet[open]::backdrop {
+      transition: opacity var(--motion-reveal-in) var(--motion-ease);
+    }
+
+    @starting-style {
+      .sheet[open] {
+        transform: var(--motion-sheet-from);
+        opacity: 0;
+      }
+
+      .sheet[open]::backdrop {
+        opacity: 0;
+      }
+    }
+
+    @media (max-width: 700px) {
+      @starting-style {
+        .sheet[open] {
+          transform: var(--motion-sheet-from-narrow);
+          opacity: 1;
+        }
+      }
+    }
+
+    @supports (overlay: auto) and (transition-behavior: allow-discrete) {
+      .sheet:not([open]) {
+        transform: var(--motion-sheet-from);
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          transform var(--motion-reveal-out) var(--motion-ease),
+          opacity var(--motion-reveal-out) var(--motion-ease),
+          overlay var(--motion-reveal-out) allow-discrete,
+          display var(--motion-reveal-out) allow-discrete;
+      }
+
+      .sheet:not([open])::backdrop {
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity var(--motion-reveal-out) var(--motion-ease),
+          overlay var(--motion-reveal-out) allow-discrete,
+          display var(--motion-reveal-out) allow-discrete;
+      }
+
+      @media (max-width: 700px) {
+        .sheet:not([open]) {
+          transform: var(--motion-sheet-from-narrow);
+          opacity: 1;
+        }
+      }
+    }
   }
 
   .sheet-box {

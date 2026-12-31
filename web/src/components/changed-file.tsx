@@ -19,6 +19,7 @@ import type { Told } from "../stores/step-work.ts";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { FileDiff } from "./file-diff.tsx";
 import { Icon } from "./marks.tsx";
+import { markUnfolding } from "./unfolding.ts";
 
 type ChangedFileProps = {
   file: File;
@@ -57,7 +58,10 @@ export class ChangedFile extends DrawnOnChange<ChangedFileProps> {
             type="button"
             class="step-unfold changed-row"
             aria-expanded={isUnfolded ? "true" : "false"}
-            onClick={() => onPress(file.path)}
+            onClick={(event) => {
+              markUnfolding(event.currentTarget);
+              onPress(file.path);
+            }}
           >
             <Icon name="fold" />
             <RowText file={file} />

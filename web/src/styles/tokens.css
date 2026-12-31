@@ -94,8 +94,12 @@
     /* What opens over its place and goes again. */
     --motion-reveal-in: 240ms;
     --motion-reveal-out: 180ms;
+    /* Where a sheet comes from: a little below, or in a narrow window from beyond the lower edge. */
+    --motion-sheet-from: translateY(16px);
+    --motion-sheet-from-narrow: translateY(100%);
     /* Other content takes a place. */
     --motion-fade: 160ms;
+    --motion-fade-from: 0.5;
     /* A highlight goes to where the user went. */
     --motion-move: 220ms;
     --motion-bar: 240ms;

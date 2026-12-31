@@ -5,6 +5,7 @@ import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
 import { openControlPane } from "./layout.ts";
 import { closeOpenedRow } from "./opened-row.ts";
+import { moveTo } from "./own-moves.ts";
 import { tellHistory } from "./page-history.ts";
 import {
   closeSessionMenu,
@@ -95,17 +96,19 @@ export function openNoticedDeploy(entry: string | null): void {
 function goTo(
   target: { sid: string; place: Place } | DeploysAddress | null,
 ): void {
-  TapStore.awaited.value = null;
-  hideStartForm();
-  if (!target) selectNone();
-  else if (target.sid === null) selectDeploys(target.entry);
-  else selectSession(target.sid, target.place);
-  /* Another session or place leaves the session menu and a pending confirmation behind. */
-  closeSessionMenu();
-  confirmEnd(null);
-  redraw();
-  /* Beside the terminal the lists stay on screen, and with them the row that is open by itself. */
-  closeOpenedRow();
+  moveTo(() => {
+    TapStore.awaited.value = null;
+    hideStartForm();
+    if (!target) selectNone();
+    else if (target.sid === null) selectDeploys(target.entry);
+    else selectSession(target.sid, target.place);
+    /* Another session or place leaves the session menu and a pending confirmation behind. */
+    closeSessionMenu();
+    confirmEnd(null);
+    redraw();
+    /* Beside the terminal the lists stay on screen, and with them the row that is open by itself. */
+    closeOpenedRow();
+  });
 }
 
 export function toggleEnded(): void {

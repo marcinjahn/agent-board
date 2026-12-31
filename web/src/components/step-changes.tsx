@@ -23,6 +23,7 @@ import { LineParts } from "./line-parts.tsx";
 import { Icon } from "./marks.tsx";
 import { PhaseFiles } from "./phase-files.tsx";
 import { SafeLink } from "./row-parts.tsx";
+import { markUnfolding } from "./unfolding.ts";
 
 /* How many files in sight are remembered: some of them may be gone after a reading. */
 const REMEMBERED = 8;
@@ -129,7 +130,10 @@ export class StepChanges extends Component<StepChangesProps> {
             type="button"
             class="step-unfold"
             aria-expanded={isUnfolded ? "true" : "false"}
-            onClick={foldChanges}
+            onClick={(event) => {
+              markUnfolding(event.currentTarget);
+              foldChanges();
+            }}
           >
             <Icon name="fold" />
             <span>Changes</span>

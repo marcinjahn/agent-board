@@ -6,6 +6,7 @@ import { useRef } from "preact/hooks";
 
 import { queueShown } from "../deploy-form.ts";
 import { acceptHub, startHub } from "../deploys-presses.ts";
+import { changeDeployedFold } from "../folds.ts";
 import { hostReached, whyNotReached } from "../host-reached.ts";
 import { deploysNow } from "../kept-clock.ts";
 import { openEntry } from "../opened-deploy.ts";
@@ -15,7 +16,6 @@ import type {
   DeployHub,
   DeployOffer,
 } from "../payloads.ts";
-import { keepPlace } from "../place.ts";
 import {
   claimWords,
   deployChip,
@@ -426,10 +426,7 @@ function Deployed({
       fold={{
         id: "deploys-deployed-toggle",
         open,
-        onToggle: (header) =>
-          keepPlace(() => {
-            DeploysStore.deployedOpen.value = !open;
-          }, header),
+        onToggle: (header) => changeDeployedFold(!open, header),
       }}
     >
       <ListGroup

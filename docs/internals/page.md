@@ -623,6 +623,17 @@ What browsers do, as read on 2026-12-30:
   colour, and ends in the look the page has without it. A bar's fill is moved within its clipped
   track, the mark of a working session pulses, and the mark of a tapped notification fades out
   (`data-fading`, which `notices.ts` sets once `data-landed` is taken off).
+- What the reader's own move brings into sight fades in: `own-moves.ts` (a switch of list, session
+  or place) and `layout.ts` (a pane closed or opened) mark it with `markArrival()` of `frame.ts`,
+  which takes the mark off when the fade ends. `components/unfolding.ts` does the same for a block
+  that unfolds within a sheet. Nothing that holds the terminal fades. The ground of the chosen place
+  slides along the bar of places as an element of its own (`.place-highlight`).
+- A sheet rises and its scrim fades by CSS transitions of the `dialog`. `close()` is called at the
+  press; where the browser can keep a closed dialog above the page (`overlay` with
+  `allow-discrete`), `components/sheet.tsx` keeps its content, inert, until it has gone, and
+  elsewhere it closes at once.
+- A change of the colour scheme is shown at once: `instant-scheme.ts` finishes the colour
+  transitions that it starts on the controls.
 - The bar and the button are translucent. The open box is not, as it is read and written in.
 - The box's controls are told by their fills. The field's border is transparent, not gone: forced
   colours draw it, and with `prefers-contrast: more` it takes `--edge`. In the `desk` arrangement's
@@ -1105,10 +1116,10 @@ with the script and the stylesheet it names.
   lets the redraw run, reads again and plays the difference. What is new is told by the pure
   `rules/arrivals.ts` from the two readings, never by a CSS entry animation, which would run again
   each time an element comes back on screen. A part of the page counts only where it was drawn before
-  with the same choices of the reader: session, place, search, arrangement, widths, open folds. So
-  nothing is new at the first drawing, after the kept board, after a switch or a search, and nor is
-  the content of a custom view whose details have only just come (a plan says so by `aria-busy`). A
-  row is told by its id, and one that stands in another group than before has arrived there. A mark
+  with the same choices of the reader: session, place, search, arrangement, widths. So
+  nothing is new at the first drawing, after the kept board, after a switch or a search, nor is the
+  content of a custom view whose details have only just come (a plan says so by `aria-busy`). The
+  rows of an opened fold do arrive, and those of a closed one leave. A row is told by its id, and one that stands in another group than before has arrived there. A mark
   that turns from amber to grey with the same drawing has changed its colour alone.
 - What has left a list, in the same sense, fades out as a copy (`leaving-copies.ts`) while the list
   closes in the layout at once; what closes up waits `--motion-follow-delay` for it. The copy is

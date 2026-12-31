@@ -154,14 +154,15 @@ test("nothing comes in after a switch of place or a search", async ({
   await openPlace(page, "items");
   await expect(rowOf(page, "new-shelf")).toBeVisible();
   await expect(page.locator("#main-items [data-arrived]")).toHaveCount(0);
-  expect(await motions(page, "#main-items")).toEqual([]);
+  /* The place itself fades in; nothing within it moves. */
+  expect(await motions(page, "#main-items > *")).toEqual([]);
 
   const search = page.getByRole("searchbox", { name: "Search items" });
   for (const query of ["shelf 1", ""]) {
     await search.fill(query);
     await expect(rowOf(page, "shelf-02")).toHaveCount(query ? 0 : 1);
     await expect(page.locator("#main-items [data-arrived]")).toHaveCount(0);
-    expect(await motions(page, "#main-items")).toEqual([]);
+    expect(await motions(page, "#main-items > *")).toEqual([]);
   }
 });
 

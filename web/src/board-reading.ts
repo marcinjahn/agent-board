@@ -8,6 +8,7 @@ import { hideNeedsYouCount, showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
 import { leaveSession } from "./open-session.ts";
 import { dropEntry } from "./opened-deploy.ts";
+import { moveTo } from "./own-moves.ts";
 import {
   isReturning,
   settleReturn,
@@ -283,17 +284,19 @@ function showEntry(): void {
   /* Showing the entry may change its address. */
   const arrival = takeArrival();
   const asking = sessionAsked !== null && hashTarget()?.sid === sessionAsked;
-  if (BoardStore.phase.value === "kept") showOnKeptBoard();
-  if (BoardStore.phase.value === "ready" && !asking) {
-    const left = takeAddressedItem();
-    const shown = addressShown();
-    if (left || !shown) TapStore.awaited.value = null;
-    if (!shown) {
-      if (LayoutStore.arrangement.value === "phone" && !hashTarget())
-        leaveSession();
-      else showAddressed();
+  moveTo(() => {
+    if (BoardStore.phase.value === "kept") showOnKeptBoard();
+    if (BoardStore.phase.value === "ready" && !asking) {
+      const left = takeAddressedItem();
+      const shown = addressShown();
+      if (left || !shown) TapStore.awaited.value = null;
+      if (!shown) {
+        if (LayoutStore.arrangement.value === "phone" && !hashTarget())
+          leaveSession();
+        else showAddressed();
+      }
     }
-  }
+  });
   tellHistory(arrival);
 }
 

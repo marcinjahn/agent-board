@@ -3,10 +3,12 @@
 
 import { createRef } from "preact";
 
+import { cssMilliseconds, cssValue } from "../css-values.ts";
 import { frameBox } from "../frame.ts";
 import * as Marks from "../marks.ts";
 import { openSession } from "../open-session.ts";
 import type { MessageTarget } from "../rules/message-button.ts";
+import type { Place } from "../rules/places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
 import * as MessageStore from "../stores/messages.ts";
 import { Icon, PlaceCount } from "./marks.tsx";
@@ -17,6 +19,48 @@ const GAP_ABOVE = 8;
 
 const row = createRef<HTMLDivElement>();
 const bar = createRef<HTMLElement>();
+const highlight = createRef<HTMLSpanElement>();
+
+function currentButton(): HTMLElement | null {
+  return (
+    bar.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? null
+  );
+}
+
+/* Has the ground of the current place slide from where it was to the button that now is current. */
+function slideHighlight(from: number): void {
+  const ground = highlight.current;
+  const to = currentButton();
+  if (!ground || !to || to.offsetLeft === from) return;
+  if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  for (const slide of ground.getAnimations()) slide.cancel();
+  ground.style.left = `${to.offsetLeft}px`;
+  ground.style.top = `${to.offsetTop}px`;
+  ground.style.width = `${to.offsetWidth}px`;
+  ground.style.height = `${to.offsetHeight}px`;
+  ground.dataset.sliding = "";
+  const slide = ground.animate(
+    [
+      { transform: `translateX(${from - to.offsetLeft}px)` },
+      { transform: "none" },
+    ],
+    {
+      duration: cssMilliseconds("--motion-move"),
+      easing: cssValue("--motion-ease"),
+    },
+  );
+  /* A slide that another one has cancelled leaves the ground to that one. */
+  slide.finished.then(
+    () => delete ground.dataset.sliding,
+    () => {},
+  );
+}
+
+function goTo(sid: string, place: Place): void {
+  const from = currentButton()?.offsetLeft;
+  openSession(sid, place);
+  if (from !== undefined) slideHighlight(from);
+}
 
 /* The bar and the message button. The message box opens over the row, which then keeps its place
    unseen. */
@@ -59,12 +103,13 @@ function PlacesBar({
       aria-label={Marks.PLACES_LABEL}
       inert={inert}
     >
+      <span ref={highlight} class="place-highlight" aria-hidden="true" />
       {places.map((place) => (
         <button
           key={place}
           {...Marks.placeAttributes(place, current)}
           class="place-button"
-          onClick={() => openSession(sid, place)}
+          onClick={() => goTo(sid, place)}
         >
           <span class="place-drawing">
             <Icon name={Marks.PLACE_DRAWINGS[place]} />

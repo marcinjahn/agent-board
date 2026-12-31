@@ -25,6 +25,7 @@ import {
   readStoredWidths,
   updateLayout,
 } from "./layout.ts";
+import { switchSchemeAtOnce } from "./instant-scheme.ts";
 import { closeMessageBox, openedBox } from "./message-opening.ts";
 import { followKeyboard } from "./on-screen-keyboard.ts";
 import { followOutsideTaps } from "./outside-tap.ts";
@@ -92,6 +93,7 @@ followTerminalPointer();
 window.addEventListener("resize", updateLayout);
 finePointer.addEventListener("change", updateLayout);
 applyAppearance();
+switchSchemeAtOnce();
 followColours();
 followHiding();
 if (document.fonts) {

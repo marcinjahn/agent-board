@@ -51,6 +51,7 @@ const OWN = {
   ".places-bar, .message-button, .wrap:not([data-keyboard]) .overview-foot[data-floating]":
     "var(--places-radius)",
   ".place-button": "var(--places-mark-radius)",
+  ".place-highlight": "var(--places-mark-radius)",
 };
 
 /* The parts of one control of two parts, whose corners are square where they meet. */

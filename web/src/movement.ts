@@ -134,7 +134,7 @@ function choicesNow(): Choices {
       DeploysStore.deployedWhole.value,
     ]),
     /* The list of the sessions stays as it is through a switch of session or place. */
-    sessions: JSON.stringify([frame, SelectionStore.showEnded.value]),
+    sessions: JSON.stringify(frame),
   };
 }
 
@@ -181,14 +181,8 @@ function readPage(choices: Choices | null): Reading {
     areaKeys.set(area, key);
     if (!choices || !hasBox(area)) continue;
     areaElements.set(key, area);
-    const open = [...area.querySelectorAll('[aria-expanded="true"]')].map(
-      (element) => element.closest("[id]")?.id,
-    );
     const chosen = area.closest("#sessions") ? choices.sessions : choices.page;
-    areas.set(
-      key,
-      JSON.stringify([chosen, open, area.getAttribute("aria-busy")]),
-    );
+    areas.set(key, JSON.stringify([chosen, area.getAttribute("aria-busy")]));
   }
 
   const blocks: Block[] = [];

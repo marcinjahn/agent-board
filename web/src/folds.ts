@@ -13,6 +13,7 @@ import * as SelectionStore from "./stores/selection.ts";
 import { framedView, termsFor } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type { ViewModule } from "./views.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 
 /* One fold of finished things, at a press of `header`. It lasts until another session is selected.
    A search has it open and remembers nothing. */
@@ -26,6 +27,12 @@ export function changeFinishedFold(
     const others = opened.value.filter((other) => other !== key);
     opened.value = open ? [...others, key] : others;
   }
+  redraw({ keep: header });
+}
+
+/* The fold of what has been deployed, at a press of `header`. */
+export function changeDeployedFold(open: boolean, header: Element): void {
+  DeploysStore.deployedOpen.value = open;
   redraw({ keep: header });
 }
 

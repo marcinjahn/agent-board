@@ -2,7 +2,7 @@
    nothing of what it shows. In a wide window it stands in the middle. */
 
 import type { ComponentChildren, RefObject } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { noteModalOpened } from "../modal-stack.ts";
 import type { SheetRoom } from "../rules/page-layout.ts";
@@ -44,24 +44,27 @@ type SheetProps = {
   children?: ComponentChildren;
 };
 
-export function Sheet({
-  id,
-  label,
-  open,
-  head,
-  foot,
-  over = "page",
-  clearOfPlaces = false,
-  underHead = false,
-  dialogRef,
-  bodyRef,
-  fillsNarrow = false,
-  back,
-  width,
-  onClose,
-  onEscape = onClose,
-  children,
-}: SheetProps) {
+export function Sheet(props: SheetProps) {
+  const { open } = props;
+  /* What the sheet showed while it was last open, kept while a closed one is on its way out. */
+  const leaving = useRef<SheetProps | null>(null);
+  const [, setGone] = useState(0);
+  if (open) leaving.current = closesWithMotion() ? props : null;
+  const shown = (!open && leaving.current) || props;
+  const {
+    id,
+    label,
+    head,
+    foot,
+    over = "page",
+    clearOfPlaces = false,
+    underHead = false,
+    fillsNarrow = false,
+    back,
+    width,
+    children,
+  } = shown;
+  const { dialogRef, bodyRef, onClose, onEscape = onClose } = props;
   const ownDialog = useRef<HTMLDialogElement>(null);
   const dialog = dialogRef ?? ownDialog;
   const ownBody = useRef<HTMLDivElement>(null);
@@ -72,11 +75,22 @@ export function Sheet({
 
   useLayoutEffect(() => {
     const element = dialog.current;
-    if (!element || element.open === open) return;
+    if (!element) return;
     if (!open) {
-      element.close();
+      if (element.open) element.close();
+      /* The browser may have closed it already, so what is kept of it is dropped either way. */
+      if (!leaving.current) return;
+      element.inert = true;
+      const going = element.getAnimations().map(({ finished }) => finished);
+      void Promise.allSettled(going).then(() => {
+        if (element.open) return;
+        leaving.current = null;
+        setGone((times) => times + 1);
+      });
       return;
     }
+    if (element.open) return;
+    element.inert = false;
     element.showModal();
     noteModalOpened(element);
     /* The body outlives a close, and the browser gives it back where it was scrolled to. It can be
@@ -149,12 +163,21 @@ export function Sheet({
         </div>
         <div class="sheet-content">
           <div ref={body} class="pane-body" tabIndex={bodyRef ? -1 : undefined}>
-            {open && children}
+            {(open || shown !== props) && children}
           </div>
           {foot && <div class="pane-foot">{foot}</div>}
         </div>
       </div>
     </dialog>
+  );
+}
+
+/* Whether the style sheet moves a sheet that closes. */
+function closesWithMotion(): boolean {
+  return (
+    matchMedia("(prefers-reduced-motion: no-preference)").matches &&
+    CSS.supports("overlay", "auto") &&
+    CSS.supports("transition-behavior", "allow-discrete")
   );
 }
 

@@ -18,6 +18,7 @@ import { askEarlier } from "../step-work.ts";
 import * as StepWorkStore from "../stores/step-work.ts";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { Icon, Mark } from "./marks.tsx";
+import { markUnfolding } from "./unfolding.ts";
 
 /* What the box showed before a change of its lines. */
 type Place = {
@@ -194,7 +195,10 @@ function Unfolding({
         type="button"
         class="step-unfold"
         aria-expanded={open ? "true" : "false"}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          markUnfolding(event.currentTarget);
+          setOpen(!open);
+        }}
       >
         <Icon name="fold" />
         {spoken ? (

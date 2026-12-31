@@ -15,6 +15,7 @@ export const FRAME_ATTRIBUTES = [
   "data-arrangement",
   "data-view",
   "data-rails",
+  "data-arriving",
   "data-keyboard",
   "compact",
   "squeezed",
@@ -48,6 +49,34 @@ export function writeArrangement(
   ];
   if (rails.length) writeAttribute("data-rails", rails.join(" "));
   else wrap().removeAttribute("data-rails");
+}
+
+/* What a move of the reader's own has just brought into sight. */
+export type Arrival =
+  "session" | "list" | "place" | "sessions-pane" | "control-pane";
+
+let latestArrival = 0;
+
+/* Has the style sheet fade in what `arrival` brought, to be called once that is on the page. It is
+   said only while the fade runs, so that nothing replays it. */
+export function markArrival(arrival: Arrival): void {
+  const element = wrap();
+  const said = element.getAttribute("data-arriving")?.split(" ") ?? [];
+  element.setAttribute(
+    "data-arriving",
+    [...new Set([...said, arrival])].join(" "),
+  );
+  const fades = element
+    .getAnimations({ subtree: true })
+    .filter(
+      (animation) =>
+        animation instanceof CSSAnimation &&
+        animation.animationName === "content-arrives",
+    );
+  const call = ++latestArrival;
+  void Promise.allSettled(fades.map(({ finished }) => finished)).then(() => {
+    if (call === latestArrival) element.removeAttribute("data-arriving");
+  });
 }
 
 /* Whether the page is drawn as `arrangement`. The layout store can be ahead of what is drawn. */

@@ -1983,6 +1983,38 @@
       pointer-events: none;
     }
 
+    /* What the reader's move has brought into sight, see markArrival(). Nothing that holds the
+       terminal is among it. */
+    .wrap[data-arriving~="session"] :is(#main-scroll, .bar-text, .control-bar),
+    .wrap[data-arriving~="list"] :is(.bar-text, #usage-line, #list-foot),
+    .wrap[data-arrangement="phone"][data-arriving~="list"] #sessions,
+    .wrap:not([data-arrangement="phone"])[data-arriving~="list"] #main-scroll,
+    .wrap[data-arriving~="place"] :is(#main-items, #main-initiative, .control-bar),
+    .wrap[data-arriving~="sessions-pane"] #sessions,
+    .wrap[data-arriving~="control-pane"] :is(.control-bar, #terminal-rail) {
+      animation: content-arrives var(--motion-fade) var(--motion-ease) backwards;
+    }
+
+    /* What a press has just unfolded in a sheet, see markUnfolding(). */
+    .timeline-line[data-unfolding] :is(.timeline-file, .timeline-command, .timeline-cut),
+    .changed-file[data-unfolding] > :is(.diff, [role="status"], .changes-status),
+    .step-work[data-unfolding] > :not(h3, .changes-status) {
+      animation: row-unfolds var(--motion-enter) var(--motion-ease) backwards;
+    }
+
+    @keyframes content-arrives {
+      from {
+        opacity: var(--motion-fade-from);
+      }
+    }
+
+    @keyframes row-unfolds {
+      from {
+        opacity: 0;
+        transform: var(--motion-enter-from);
+      }
+    }
+
     @keyframes working-pulse {
       50% {
         opacity: var(--motion-pulse-low);
@@ -6458,6 +6490,7 @@
   }
 
   .place-button {
+    position: relative;
     display: flex;
     flex: 0 1 auto;
     flex-direction: column;
@@ -6482,6 +6515,24 @@
   .place-button[aria-current="true"] {
     background: var(--bg-selected);
     color: var(--accent);
+  }
+
+  /* The ground of the current place on its way to another button, see slideHighlight(). Only then
+     is it seen, and the button under it has none of its own. */
+  .place-highlight {
+    display: none;
+    position: absolute;
+    border-radius: var(--places-mark-radius);
+    background: var(--bg-selected);
+    pointer-events: none;
+  }
+
+  .place-highlight[data-sliding] {
+    display: block;
+  }
+
+  .places-bar:has(> .place-highlight[data-sliding]) > .place-button {
+    background: transparent;
   }
 
   .place-drawing {

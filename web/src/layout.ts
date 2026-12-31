@@ -3,7 +3,7 @@
 
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
-import { writeColumnWidths, writeCompactView } from "./frame.ts";
+import { markArrival, writeColumnWidths, writeCompactView } from "./frame.ts";
 import { tellHistory } from "./page-history.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
@@ -202,12 +202,21 @@ function storeClosed(key: string, closed: boolean): void {
 
 export function closeControlView(closed: boolean): void {
   rememberPane("control", !closed);
-  redraw();
+  redrawPanes();
 }
 
 export function closeSessions(closed: boolean): void {
   rememberPane("sessions", !closed);
+  redrawPanes();
+}
+
+/* A pane that changed to a rail or back fades in what it now holds. */
+function redrawPanes(): void {
+  const before = LayoutStore.shown.value;
   redraw();
+  const after = LayoutStore.shown.value;
+  if (after.sessionsRail !== before.sessionsRail) markArrival("sessions-pane");
+  if (after.controlRail !== before.controlRail) markArrival("control-pane");
 }
 
 /* Has the next redraw show the Control view as a pane. One view at a time, no pane is closed and
