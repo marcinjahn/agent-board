@@ -5437,8 +5437,8 @@
      out by the worst of them. The ground behind the words is drawn without taking room, so that
      nothing moves as it comes or goes, and is kept inside the line's height, so that the grounds of
      two windows stay apart. A name and a percentage are marked on an element as wide as their
-     words, not on their box or column. The strip's count has a ground of its own, which only
-     changes its colour. */
+     words, not on their box or column. The strip's count is marked on the ground it already
+     has. */
   :is(.usage-name > span, .usage-percent > span, .usage-account h4, .usage-rest)[data-level] {
     border-radius: var(--r-x);
     clip-path: inset(1px -2px round var(--r-x));
@@ -5468,9 +5468,10 @@
     color: var(--mark-bad);
   }
 
-  /* No spread around the ground of the strip's count. */
+  /* The strip's count has its ground when untinted too, so a tint also rings it, to differ by more
+     than colour. The ring is inside the ground, with no spread around it. */
   .usage-strip > .usage-more[data-level] {
-    box-shadow: none;
+    box-shadow: inset 0 0 0 1px currentcolor;
   }
 
   .usage-percent > span {

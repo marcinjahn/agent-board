@@ -923,8 +923,15 @@ test.describe("the usage strip on a tablet", () => {
       await expect(
         strip.locator(".visually-hidden", { hasText: "more account" }),
       ).toHaveText(spoken);
-      /* Its ground is its own box, with nothing spread around it or clipped off it. */
-      await expect(count).toHaveCSS("box-shadow", "none");
+      /* A tinted count differs by a shape too: a ring in its ink, inside its ground. Nothing is
+         spread around the ground or clipped off it. */
+      const ink = await count.evaluate(
+        (element) => getComputedStyle(element).color,
+      );
+      await expect(count).toHaveCSS(
+        "box-shadow",
+        mark ? `${ink} 0px 0px 0px 1px inset` : "none",
+      );
       await expect(count).toHaveCSS("clip-path", "none");
       expect(await boxes(strip)).toEqual(await unmarkedBoxes(strip));
     });
