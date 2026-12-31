@@ -167,7 +167,8 @@ function CopyButton({ text }: { text: string }) {
 function NameReason({ others }: { others: Address[] }) {
   const named = others.find((entry) => typeof entry.nameCheck === "string");
   if (!named) return null;
-  const readme = ' See "Local name and QR code" in the board\'s README.';
+  const readme =
+    ' See "Local name and QR code" in the board\'s docs/phone-and-network.md.';
   let reason;
   if (named.nameCheck === "not answered")
     reason =

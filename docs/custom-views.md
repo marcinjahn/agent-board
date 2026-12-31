@@ -416,6 +416,9 @@ cargo build --locked -p board-cli
 (cd web && npm run test:browser)
 ```
 
+`npm run licences` reads the installed packages and also checks that `THIRD-PARTY.md` is current. A
+view that adds a runtime npm package needs `npm run licences -- --write` in `web/`.
+
 A new or changed help text fails its snapshot in `crates/board-cli/tests/it/help.rs`. Read the
 `.snap.new` file beside the snapshot and rename it over the old one if it is right.
 

@@ -18,6 +18,14 @@ cargo build --locked -p board-cli
 (cd web && npm run test:browser)
 ```
 
+`npm run licences` reads the installed packages, so `npm ci` comes first, and it also checks that
+`THIRD-PARTY.md` is current. After a change to a runtime npm package, `vendor/vt100` or the README of
+a vendored font, run `npm run licences -- --write` in `web/`.
+
+`npm test` also checks that every link of the documents into the tree resolves. After a build,
+`node scripts/check-docs.mjs --binary target/debug/agent-board` checks too that every `agent-board`
+command the documents name exists.
+
 Clippy and every cargo test need the page build first, in each workspace: `web/dist` is not
 committed, and `board-server` does not compile without it. A debug build reads `web/dist` from disk,
 so build the page again after changing it. The browser suite needs its browser once:

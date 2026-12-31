@@ -1106,7 +1106,9 @@ with the script and the stylesheet it names.
   it, fetch the release asset with
   `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract
   only the `.ttf`, `LICENSE` and `README.md`, copy the font and licence with `cp`, and update the
-  version, checksums and the licence table of the glyph sets in that README. The font is 2.6 MB, over
+  version, checksums and the licence table of the glyph sets in that README, and the licence texts of
+  those sets in `vendor/nerd-fonts/LICENSES.txt`. Then run `npm run licences -- --write` in `web/`,
+  which rewrites `THIRD-PARTY.md`. The font is 2.6 MB, over
   jj's default size limit for new files: `jj --config snapshot.max-new-file-size=<bytes>` lets one
   command snapshot it.
 - `vendor/nerd-fonts-2/` holds a subset of the symbols font of Nerd Fonts 2.3.3, U+F534 to U+F8FF,

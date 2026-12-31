@@ -33,11 +33,11 @@ fn ids_after<'a>(text: &'a str, command: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn the_readme_names_the_plugin_by_its_id() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
-    let readme = fs::read_to_string(path).expect("the README");
+fn the_document_names_the_plugin_by_its_id() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/noctalia.md");
+    let document = fs::read_to_string(path).expect("docs/noctalia.md");
     // A command that the prose wraps onto the next line is still one command.
-    let text = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = document.split_whitespace().collect::<Vec<_>>().join(" ");
 
     let enabled = ids_after(&text, "noctalia msg plugins enable ");
     let disabled = ids_after(&text, "noctalia msg plugins disable ");
@@ -52,9 +52,9 @@ fn the_readme_names_the_plugin_by_its_id() {
         ("to disable", disabled),
         ("of the widget's type", placed),
     ] {
-        assert!(!ids.is_empty(), "the README has no id {form}");
+        assert!(!ids.is_empty(), "docs/noctalia.md has no id {form}");
         for id in ids {
-            assert_eq!(id, PLUGIN_ID, "the id {form} in the README");
+            assert_eq!(id, PLUGIN_ID, "the id {form} in docs/noctalia.md");
         }
     }
 }

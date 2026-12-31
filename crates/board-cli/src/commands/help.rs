@@ -242,7 +242,7 @@ Never removed:
   directory and the runtime directory, such as the environment file, the unit,
   browser profiles, recordings and Claude Code's files.
   A session with a pause is kept as well, however old it is, until its pause
-  is ended (see the README).
+  is ended (see docs/updating.md).
 
 Good to know:
   Run this on the host, not inside a cage.

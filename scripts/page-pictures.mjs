@@ -42,10 +42,12 @@ const REPOSITORY = path.resolve(
 );
 
 const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
+       node scripts/page-pictures.mjs --readme [--binary <path>]
        node scripts/page-pictures.mjs --serve [--scene <name>] [--binary <path>]
 
   --binary <path>       the board binary (default target/debug/agent-board)
   --out <directory>     where the pictures go
+  --readme              take the pictures that README.md shows, into docs/images/
   --scene <name>        a scene to take, repeatable (default all); among them are the places and
                         the sessions list with every kind of row, the menus, the states of the
                         sheets, the bar of places when solid, a phone's keyboard, and the message
@@ -5919,6 +5921,32 @@ async function takePicture(browser, job) {
 
 /* ---------- the run ---------- */
 
+const DESK = { width: 1400, height: 900 };
+const PHONE = { width: 390, height: 844 };
+
+/* The files README.md shows. */
+const README_PICTURES = [
+  { file: "board-light", scene: "waiting", viewport: DESK, theme: "light" },
+  { file: "board-dark", scene: "waiting", viewport: DESK, theme: "dark" },
+  { file: "control-view", scene: "control", viewport: DESK, theme: "dark" },
+  {
+    file: "phone",
+    scene: "waiting",
+    viewport: PHONE,
+    theme: "light",
+    phone: true,
+  },
+];
+
+function sceneNamed(name) {
+  const scene = SCENES.find((candidate) => candidate.name === name);
+  if (!scene)
+    throw new Error(
+      `no scene ${name}; the scenes are ${SCENES.map((known) => known.name).join(", ")}`,
+    );
+  return scene;
+}
+
 function parseOptions() {
   const { values } = parseArgs({
     options: {
@@ -5933,20 +5961,26 @@ function parseOptions() {
       page: { type: "string" },
       styles: { type: "boolean", default: false },
       serve: { type: "boolean", default: false },
+      readme: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
   if (values.help) return { help: true };
+  if (
+    values.readme &&
+    (values.serve ||
+      values.out ||
+      values.scene ||
+      values.size ||
+      values.theme ||
+      values.phone)
+  )
+    throw new Error(
+      "--readme chooses its own directory, scenes, sizes and themes",
+    );
 
   const scenes = (values.scene ?? SCENES.map((scene) => scene.name)).map(
-    (name) => {
-      const scene = SCENES.find((candidate) => candidate.name === name);
-      if (!scene)
-        throw new Error(
-          `no scene ${name}; the scenes are ${SCENES.map((known) => known.name).join(", ")}`,
-        );
-      return scene;
-    },
+    sceneNamed,
   );
   const sizes = (values.size ?? [values.phone ? "390x844" : "1400x900"]).map(
     (size) => {
@@ -5959,20 +5993,41 @@ function parseOptions() {
     throw new Error(`a theme is light or dark, not ${values.theme}`);
   if (!["soft", "square"].includes(values.corners))
     throw new Error(`corners are soft or square, not ${values.corners}`);
-  if (!values.serve && !values.out)
-    throw new Error("give --out <directory> or --serve");
+  if (!values.serve && !values.readme && !values.out)
+    throw new Error("give --out <directory>, --readme or --serve");
 
+  const themes = values.theme ? [values.theme] : ["light", "dark"];
   return {
     ...values,
+    out: values.readme ? path.join(REPOSITORY, "docs/images") : values.out,
     binary: path.resolve(
       values.binary ?? path.join(REPOSITORY, "target/debug/agent-board"),
     ),
     scenes,
-    sizes,
-    themes: values.theme ? [values.theme] : ["light", "dark"],
+    pictures: values.readme
+      ? README_PICTURES.map((picture) => ({
+          phone: false,
+          ...picture,
+          scene: sceneNamed(picture.scene),
+        }))
+      : everyPicture(scenes, sizes, themes, values),
     page:
       values.page === undefined ? null : fs.readFileSync(values.page, "utf8"),
   };
+}
+
+/* Each scene at each size in each theme. */
+function everyPicture(scenes, sizes, themes, { phone, corners }) {
+  const suffix = corners === "square" ? "-square" : "";
+  return scenes.flatMap((scene) =>
+    sizes.flatMap((viewport) =>
+      themes.map((theme) => {
+        const size = `${viewport.width}x${viewport.height}${phone ? "-phone" : ""}`;
+        const file = `${scene.name}-${size}-${theme}${suffix}`;
+        return { file, scene, viewport, theme, phone };
+      }),
+    ),
+  );
 }
 
 async function serve(run, options, now) {
@@ -6028,45 +6083,39 @@ async function takePictures(run, options, now) {
     await checkSuiteFont(browser, board.address, options.font);
   }
   let failed = 0;
-  for (const scene of options.scenes) {
-    for (const viewport of options.sizes)
-      for (const theme of options.themes) {
-        const size = `${viewport.width}x${viewport.height}${options.phone ? "-phone" : ""}`;
-        const corners = options.corners === "square" ? "-square" : "";
-        const name = `${scene.name}-${size}-${theme}${corners}`;
-        const started = await boardFor(scene.board);
-        try {
-          const { styles, notTaken, measured } = await takePicture(browser, {
-            url: `${started.board.address}#${scene.hash}`,
-            board: started.board,
-            sessions: started.sessions,
-            scene,
-            viewport,
-            theme,
-            phone: options.phone,
-            corners: options.corners,
-            page: options.page,
-            styles: options.styles,
-            now: started.now,
-            picture: path.join(out, `${name}.png`),
-          });
-          if (styles)
-            writeFile(
-              path.join(out, `${name}.styles.json`),
-              JSON.stringify(styles),
-            );
-          console.log(
-            notTaken ? `${name}: not taken in a ${notTaken} arrangement` : name,
-          );
-          if (measured) console.log(`${name}: ${measured}`);
-        } catch (error) {
-          if (!browser.isConnected()) throw new Error("the browser has ended");
-          failed += 1;
-          console.error(`${name}: ${error.message}`);
-        } finally {
-          await started.done();
-        }
-      }
+  for (const { file, scene, viewport, theme, phone } of options.pictures) {
+    const started = await boardFor(scene.board);
+    try {
+      const { styles, notTaken, measured } = await takePicture(browser, {
+        url: `${started.board.address}#${scene.hash}`,
+        board: started.board,
+        sessions: started.sessions,
+        scene,
+        viewport,
+        theme,
+        phone,
+        corners: options.corners,
+        page: options.page,
+        styles: options.styles,
+        now: started.now,
+        picture: path.join(out, `${file}.png`),
+      });
+      if (styles)
+        writeFile(
+          path.join(out, `${file}.styles.json`),
+          JSON.stringify(styles),
+        );
+      console.log(
+        notTaken ? `${file}: not taken in a ${notTaken} arrangement` : file,
+      );
+      if (measured) console.log(`${file}: ${measured}`);
+    } catch (error) {
+      if (!browser.isConnected()) throw new Error("the browser has ended");
+      failed += 1;
+      console.error(`${file}: ${error.message}`);
+    } finally {
+      await started.done();
+    }
   }
   if (failed) throw new Error(`${failed} pictures were not taken`);
 }

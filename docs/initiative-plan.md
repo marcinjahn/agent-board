@@ -731,8 +731,8 @@ The states of `diff`:
 The reasons of `notShown`: `denied` (the deny list, or content that is or may be that of a denied
 file that is gone), `filtered` (a filter transforms the file), `submodule`, `conflict`, `directory`
 (it took the place of a directory or gave way to one, whose files its diff would hold) and `notRead`
-(it could not be read, or there were too many new files to read them all). The README has [the deny
-list and what it does not recognise](../README.md#the-changes-of-tasks-and-phases).
+(it could not be read, or there were too many new files to read them all). The initiative section
+has [the deny list and what it does not recognise](initiatives.md#the-changes-of-tasks-and-phases).
 
 The kinds of `unavailable`:
 

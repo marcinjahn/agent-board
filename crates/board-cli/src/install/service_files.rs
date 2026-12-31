@@ -66,7 +66,7 @@ const DEFAULT_ENV_FILE: &str = "\
 # they are by default. 0 reads nothing.
 #AGENT_BOARD_DEPLOY_FOLLOW=1
 # Push notifications to subscribed devices while nobody uses this computer. 1 turns them on: the
-# board then sends encrypted messages to Apple's and Google's push services (see the README).
+# board then sends encrypted messages to Apple's and Google's push services (see docs/notifications.md).
 #AGENT_BOARD_PUSH_NOTIFICATIONS=1
 # How many seconds without input count as away.
 #AGENT_BOARD_AWAY_AFTER_SECONDS=120

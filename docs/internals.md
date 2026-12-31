@@ -631,7 +631,7 @@ The server follows the queue's entries on GitHub, whether or not a session is al
 `board_core::deploy_follow`, which reads no clock, no disk and no network.
 `crates/board-server/src/deploy_follow.rs` and its modules make the reads and keep the file, and
 `github.rs` and its modules run `gh`. Every read is a `GET` through `gh api` against `github.com`,
-run from a directory that is in no repository. The README's "What it reads of a deployment" says
+run from a directory that is in no repository. "What it reads of a deployment" in `docs/deploys.md` says
 what is read, how often and within which limits.
 
 The follower goes in rounds. It asks the rules what is due, makes those reads, at most 4 at a time
@@ -761,7 +761,7 @@ waits any more, and an answer that stays unconfirmed for 14 days is dropped. A s
 The repository's default checkout is the board running on the user's machine:
 `agent-board.service` serves it on port 7433, and its state is in
 `~/.claude/agent-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
-that checkout, or the README's "Updating" steps; only the user does. Never use port 7433, the real
+that checkout, or the "Updating" steps of `docs/updating.md`; only the user does. Never use port 7433, the real
 state directory or the real unit.
 Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control sockets of the
 user's own sessions live there.
@@ -788,7 +788,7 @@ machine, is answered by `Caller` (`crates/board-server/src/caller.rs`) only, and
 refuses. That holds for the forwarded addresses too: `handlers/push.rs` reads them only to refuse a
 subscription of this machine. A new file or directory in the state directory
 gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
-(`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+(`OWNED`, `UNOWNED`) or a decision to keep it, and "What the board writes" in `docs/updating.md` says so.
 A new file in the control-socket directory gets a decision there too, as the opening mark has
 (`Directories::opening_marks`).
 

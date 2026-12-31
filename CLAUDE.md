@@ -2,14 +2,14 @@
 
 agent-board is a live page that shows what each Claude Code session is doing and what it needs from
 the user. One local server holds the boards of all sessions, and sessions read and write them through
-the `agent-board` command. This page is for whoever changes the code. Detail goes into `docs/` or the
-README, never into this file.
+the `agent-board` command. This page is for whoever changes the code. Detail goes into `docs/`, never
+into this file.
 
 - `crates/`: the Rust workspace: `board-core` (model, rules, storage), `board-server` (HTTP server),
   `board-session-host` (a session's terminal), `board-desktop` (windows), `board-cli` (the binary).
 - `web/`: the page, in Preact and TypeScript. `scripts/`: the build and tools. `vendor/`: vendored code.
-- `README.md`: everything for users. `docs/custom-views.md`: the contract of a custom view.
-  `docs/initiative-plan.md`: an initiative's plan and its answers.
+- `README.md`: the short introduction. `docs/`: the reference, by subject. `docs/custom-views.md`:
+  the contract of a custom view. `docs/initiative-plan.md`: an initiative's plan and its answers.
 - `docs/internals.md` (below: internals): how the parts work inside. `docs/internals/page.md` (page):
   the page. `docs/internals/tests.md` (tests): checks, lints and tests.
 
@@ -24,16 +24,23 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 ```
 
+## Commits
+
+A subject is `type(scope)!: text`, at most 72 characters, with no full stop; the scope and the `!` of
+a breaking change may be left out (`scripts/check-commit-subjects <base> <head>`). Types: `feat fix
+docs refactor perf test build ci chore revert`. Scopes: `page server cli core session-host install
+views docs ci deps desktop bar`.
+
 ## Hard rules
 
 - The default checkout is the user's live board. Never work there, never use its port 7433, state, unit
-  or `$XDG_RUNTIME_DIR/agent-board`, never run `install`, `scripts/build --into` it or the README's
-  "Updating". Your own server gets its own directories and port (internals, "The live board").
+  or `$XDG_RUNTIME_DIR/agent-board`, never run `install`, `scripts/build --into` it or the "Updating"
+  steps of `docs/updating.md`. Your own server gets its own directories and port (internals, "The live board").
 - Only reduced events leave a session: no file content, no plan text. Paths and command text go into no
   log or notification; a shell's record holds nothing typed or shown (internals, "Session events").
 - Task and phase changes are read with read-only `git`, never `jj`, and neither kept nor logged; the
   content of a file on the deny list is never shown (internals, "Session events"). No program that a
-  repository names in its git configuration is run (README, "The changes of tasks and phases").
+  repository names in its git configuration is run (`docs/initiatives.md`, "The changes of tasks and phases").
 - Planning files are read only through `board_core::initiative`, their stored path is in no reply, and
   nothing deletes them (internals, "Initiatives").
 - Only the server types an input into a session. A send is never retried unless the user asks,
