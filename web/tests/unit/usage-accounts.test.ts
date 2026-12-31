@@ -539,56 +539,6 @@ test("a server that does not say how active is measured gets no words about it",
   assert.strictEqual(account!.activity, null);
 });
 
-test("while the host is away a current reading tells its age and what counts on it stands", () => {
-  const held = answered({
-    readSecondsAgo: 40,
-    accounts: [used("north", 5, { active: true, roseSecondsAgo: 4 * 60 })],
-  });
-  const shown = (minutes: number, isAway: boolean) => {
-    const part = usagePart(held, NOW + minutes * MINUTE, isAway);
-    assert.ok(part.kind === "accounts");
-    const { age, ago, fiveHour, activity } = part.accounts[0]!;
-    assert.ok(fiveHour?.kind === "current");
-    return plain([
-      age,
-      ago,
-      fiveHour.timeLeft?.short,
-      activity?.state,
-      activity?.words,
-    ]);
-  };
-  const atReading = shown(0, false);
-  assert.ok(Array.isArray(atReading));
-  const [, , left] = atReading;
-  assert.deepStrictEqual(shown(0, true), [
-    "read just now",
-    "just now",
-    left,
-    "active",
-    "active · use last rose 4 min ago",
-  ]);
-  assert.deepStrictEqual(shown(30, true), [
-    "read 30 min ago",
-    "30 min ago",
-    left,
-    "active",
-    "active · use last rose 34 min ago",
-  ]);
-  /* Back, with nothing newer read: the age goes, and the counting is up to date. */
-  const after = shown(30, false);
-  assert.ok(Array.isArray(after));
-  assert.deepStrictEqual(after.slice(0, 2), [null, null]);
-  assert.notStrictEqual(after[2], left);
-  assert.strictEqual(after[3], "not_known");
-});
-
-test("a window that has ended by the real time is said so though the host is away", () => {
-  const held = answered({ accounts: [used("north", 5)] });
-  const part = usagePart(held, NOW + 135 * MINUTE, true);
-  assert.ok(part.kind === "accounts");
-  assert.strictEqual(part.accounts[0]!.fiveHour?.kind, "ended");
-});
-
 test("the server's own sample is drawn in the order of its readings", () => {
   const part = usagePart({ kind: "answered", reply: told, at: NOW }, NOW);
   assert.ok(part.kind === "accounts");

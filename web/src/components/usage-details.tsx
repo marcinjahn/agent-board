@@ -4,7 +4,6 @@
 import { useRef } from "preact/hooks";
 
 import { hostReached, whyNotReached } from "../host-reached.ts";
-import { drawnWithoutHost } from "../kept-clock.ts";
 import {
   isMachineMissing,
   machinePlots,
@@ -63,7 +62,7 @@ function Subscriptions(_: { timeLabels: number }) {
   return (
     <section class="usage-section">
       <h3>Subscriptions</h3>
-      <Accounts part={usagePart(held, Date.now(), drawnWithoutHost())} />
+      <Accounts part={usagePart(held, Date.now())} />
     </section>
   );
 }
@@ -89,20 +88,7 @@ function Accounts({ part }: { part: UsagePart }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { label, isOld, activity, line, age, fiveHour, sevenDay } = account;
-  /* A current reading tells its age only while the host is away. It then stands where the first time
-     left stood, for the head to take no further line and nothing below to move. */
-  const inPlaceOfTime = isOld ? null : age;
-  const first = fiveHour ?? sevenDay;
-  const window = (name: string, told: WindowView | null) =>
-    told && (
-      <Window
-        name={name}
-        window={told}
-        timed={!age}
-        age={told === first ? inPlaceOfTime : null}
-      />
-    );
+  const { label, activity, line, age, fiveHour, sevenDay } = account;
   return (
     <div class="usage-account">
       <div class="usage-account-head">
@@ -113,13 +99,11 @@ function Account({ account }: { account: AccountView }) {
             {activity.words}
           </span>
         )}
-        {age && !(inPlaceOfTime && first) && (
-          <span class="usage-age">{age}</span>
-        )}
+        {age && <span class="usage-age">{age}</span>}
       </div>
       {line && <p class="usage-quiet">{line}</p>}
-      {window("5 hours", fiveHour)}
-      {window("Week", sevenDay)}
+      {fiveHour && <Window name="5 hours" window={fiveHour} timed={!age} />}
+      {sevenDay && <Window name="Week" window={sevenDay} timed={!age} />}
     </div>
   );
 }
@@ -128,12 +112,10 @@ function Window({
   name,
   window,
   timed,
-  age,
 }: {
   name: string;
   window: WindowView;
   timed: boolean;
-  age: string | null;
 }) {
   return (
     <div class="usage-limit">
@@ -141,7 +123,6 @@ function Window({
       {timed && window.kind === "current" && window.timeLeft && (
         <span class="usage-left">{window.timeLeft.long}</span>
       )}
-      {age && <span class="usage-age">{age}</span>}
     </div>
   );
 }

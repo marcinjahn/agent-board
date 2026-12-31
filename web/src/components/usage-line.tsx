@@ -5,7 +5,6 @@ import { computed } from "@preact/signals";
 import { createRef } from "preact";
 
 import { NOT_REACHED } from "../host-reached.ts";
-import { drawnWithoutHost } from "../kept-clock.ts";
 import {
   cpuGraph,
   isMachineMissing,
@@ -85,7 +84,7 @@ function Rows({ timeLabels }: { timeLabels: number }) {
 function FirstAccount(_: { timeLabels: number }) {
   const held = usage.value;
   if (isUsageMissing(held)) return null;
-  const part = usagePart(held, Date.now(), drawnWithoutHost());
+  const part = usagePart(held, Date.now());
   if (part.kind === "nothing") return <span class="usage-row" />;
   if (part.kind === "quiet")
     return (

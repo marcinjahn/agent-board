@@ -7,7 +7,6 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 
 import { NOT_REACHED } from "../host-reached.ts";
-import { drawnWithoutHost } from "../kept-clock.ts";
 import type { MachineReply } from "../payloads.ts";
 import type { Answered } from "../rules/answered.ts";
 import {
@@ -96,7 +95,7 @@ function HostAway() {
 /* Says its times anew whenever `timeLabels` is another. */
 function Accounts(_: { timeLabels: number }) {
   const places = useMedia(THREE_ACCOUNTS) ? 3 : 2;
-  const part = usagePart(usage.value, Date.now(), drawnWithoutHost());
+  const part = usagePart(usage.value, Date.now());
   if (part.kind === "nothing") return null;
   if (part.kind === "quiet")
     return (
@@ -126,9 +125,7 @@ function Accounts(_: { timeLabels: number }) {
 }
 
 function Account({ account }: { account: AccountView }) {
-  const { isOld, line, age, fiveHour, sevenDay } = account;
-  /* A current reading tells its age only while the host is away, where its times left stood. */
-  const times = !age ? "shown" : isOld ? "none" : "held";
+  const { line, age, fiveHour, sevenDay } = account;
   return (
     <>
       <Said words={accountSpoken(account)} />
@@ -140,10 +137,10 @@ function Account({ account }: { account: AccountView }) {
       ) : (
         <span class="usage-windows" aria-hidden="true">
           {fiveHour && (
-            <TimedWindow name="5 h" window={fiveHour} times={times} />
+            <TimedWindow name="5 h" window={fiveHour} timed={!age} />
           )}
           {sevenDay && (
-            <TimedWindow name="Week" window={sevenDay} times={times} />
+            <TimedWindow name="Week" window={sevenDay} timed={!age} />
           )}
           {age && <span class="usage-age">{age}</span>}
         </span>
@@ -155,19 +152,17 @@ function Account({ account }: { account: AccountView }) {
 function TimedWindow({
   name,
   window,
-  times,
+  timed,
 }: {
   name: string;
   window: WindowView;
-  times: "shown" | "held" | "none";
+  timed: boolean;
 }) {
   return (
     <>
       <WindowParts name={name} window={window} />
-      {times !== "none" && window.kind === "current" && window.timeLeft && (
-        <span class={partClass("usage-left", times === "held")}>
-          {window.timeLeft.short}
-        </span>
+      {timed && window.kind === "current" && window.timeLeft && (
+        <span class="usage-left">{window.timeLeft.short}</span>
       )}
     </>
   );

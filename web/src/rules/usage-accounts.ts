@@ -8,7 +8,6 @@ import type {
   UsageWindow,
 } from "../payloads.ts";
 import type { Answered } from "./answered.ts";
-import { countedAt } from "./host-away.ts";
 import {
   agoAfter,
   agoSpoken,
@@ -123,13 +122,7 @@ export function isUsageMissing(held: Answered<UsageReply>): boolean {
   );
 }
 
-/* While the host is away, `isAway`, what is counted on from the answer stands at it, and the current
-   readings tell their age as old ones do. */
-export function usagePart(
-  held: Answered<UsageReply>,
-  now: number,
-  isAway = false,
-): UsagePart {
+export function usagePart(held: Answered<UsageReply>, now: number): UsagePart {
   if (held.kind !== "answered" || !held.reply.enabled)
     return { kind: "nothing" };
   const { reply, at } = held;
@@ -145,15 +138,7 @@ export function usagePart(
       (state === "stale" || state === "ok" ? NO_ACCOUNTS : UNAVAILABLE);
     return { kind: "quiet", words, reason };
   }
-  const counted = countedAt(now, isAway, at);
-  const answer = {
-    reply,
-    now,
-    isAway,
-    counted,
-    since: sinceAnswer(at, now),
-    countedSince: sinceAnswer(at, counted),
-  };
+  const answer = { reply, since: sinceAnswer(at, now), now };
   return {
     kind: "accounts",
     accounts: inOrder(accounts, answer).map((account) =>
@@ -203,24 +188,11 @@ function sinceAnswer(at: number, now: number): number {
   return Math.max(0, now - at);
 }
 
-/* An answer and the times at which it is shown. */
-type ShownAnswer = {
-  reply: UsageTold;
-  /** The real time, which says what has ended and how old a reading is. */
-  now: number;
-  isAway: boolean;
-  /** The time to which what is counted on from the answer has come. */
-  counted: number;
-  /** Milliseconds from the answer to `now`, and to `counted`. */
-  since: number;
-  countedSince: number;
-};
-
 /* By group and, within the current readings, those that their use puts first and then by the higher
    share. Sorting is stable, so every tie stands as the server has it. */
 function inOrder(
   accounts: UsageAccount[],
-  { reply, countedSince, now }: ShownAnswer,
+  { reply, since, now }: { reply: UsageTold; since: number; now: number },
 ): UsageAccount[] {
   const ranked = accounts.map((account) => ({
     account,
@@ -231,7 +203,7 @@ function inOrder(
       .filter(({ group }) => group === GROUPS.current)
       .map(({ account }) => account),
     reply.activeWithinMinutes,
-    countedSince,
+    since,
   );
   ranked.sort((one, other) => one.group - other.group || other.most - one.most);
   return [...new Set([...first, ...ranked.map(({ account }) => account)])];
@@ -282,9 +254,12 @@ function standing(
   return { group: GROUPS.current, most: Math.max(-1, ...percents) };
 }
 
-function accountView(account: UsageAccount, answer: ShownAnswer): AccountView {
+function accountView(
+  account: UsageAccount,
+  answer: { reply: UsageTold; since: number; now: number },
+): AccountView {
   const { label, status } = account;
-  const { reply, now, isAway, counted, since, countedSince } = answer;
+  const { reply, since, now } = answer;
   const isOld = status !== "ok" || reply.state === "stale";
   if (status !== "ok" && status !== "stale")
     return {
@@ -299,18 +274,18 @@ function accountView(account: UsageAccount, answer: ShownAnswer): AccountView {
     };
   const ageSeconds = account.ageSeconds ?? reply.readSecondsAgo;
   const ago =
-    (isOld || isAway) && ageSeconds !== undefined
+    isOld && ageSeconds !== undefined
       ? agoAfter(ageSeconds * 1000 + since)
       : null;
   return {
     label,
     isOld,
-    fiveHour: windowView(account.fiveHour, now, counted),
-    sevenDay: windowView(account.sevenDay, now, counted),
+    fiveHour: windowView(account.fiveHour, now),
+    sevenDay: windowView(account.sevenDay, now),
     line: null,
-    age: ago === null ? null : "read " + ago,
+    age: ago === null ? null : unbroken("read ") + ago,
     ago,
-    activity: activity(account, reply.activeWithinMinutes, since, countedSince),
+    activity: activity(account, reply.activeWithinMinutes, since),
   };
 }
 
@@ -323,14 +298,13 @@ function hasEnded(window: UsageWindow, now: number): boolean {
 function windowView(
   window: UsageWindow | undefined,
   now: number,
-  counted: number,
 ): WindowView | null {
   if (!window) return null;
   if (window.ended || hasEnded(window, now))
     return { kind: "ended", words: "window ended" };
   const { percent } = window;
   const resets = instant(window.resetsAt);
-  const left = resets === null ? null : timeLeft(resets - counted);
+  const left = resets === null ? null : timeLeft(resets - now);
   return {
     kind: "current",
     percent: percent === undefined ? null : percentText(percent),
@@ -368,12 +342,11 @@ function isActive(
 }
 
 /* What can be said of the account being in use, `since` milliseconds after the answer. A use that
-   has lapsed by `countedSince` is not known rather than over: a later reading may show another. */
+   has lapsed since is not known rather than over: a later reading may show another. */
 function activity(
   account: UsageAccount,
   withinMinutes: number | undefined,
   since: number,
-  countedSince: number,
 ): Activity | null {
   if (withinMinutes === undefined) return null;
   const rose = risen(account, since);
@@ -386,7 +359,7 @@ function activity(
       spoken: null,
     };
   }
-  if (isActive(account, withinMinutes, countedSince))
+  if (isActive(account, withinMinutes, since))
     return {
       state: "active",
       words: lastRose ? "active · use " + lastRose : "active",
