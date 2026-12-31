@@ -66,9 +66,7 @@ pub fn run(name: Option<&str>) -> Result<ExitCode, Failure> {
 
 /// The QR code of `text` in half blocks, two rows of it to a line.
 fn drawn(text: &str, coloured: bool) -> Result<String, QrError> {
-    let drawing = QrCode::new(text.as_bytes())?
-        .render::<Dense1x2>()
-        .build();
+    let drawing = QrCode::new(text.as_bytes())?.render::<Dense1x2>().build();
     if !coloured {
         return Ok(drawing);
     }

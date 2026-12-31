@@ -69,7 +69,10 @@ fn pairing_code(board: &Board, args: &[&str]) -> String {
         link_and_qr_code(&address, code)
     );
     // Compared without `assert_eq!`, which would print the code.
-    assert!(rest == expected, "not the life, the link, its QR code and what is missing");
+    assert!(
+        rest == expected,
+        "not the life, the link, its QR code and what is missing"
+    );
     code.to_owned()
 }
 
@@ -240,7 +243,10 @@ fn a_pairing_link_names_the_https_address_and_nothing_is_missing() {
         "it pairs one device, within 10 minutes\n{}",
         link_and_qr_code(address, code)
     );
-    assert!(rest == expected, "not the life, the link and its QR code alone");
+    assert!(
+        rest == expected,
+        "not the life, the link and its QR code alone"
+    );
 }
 
 #[test]

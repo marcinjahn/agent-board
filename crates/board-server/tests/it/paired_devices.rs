@@ -130,38 +130,47 @@ async fn make_code(board: &Harness, sender: Sender<'_>, name: Option<&str>) -> S
 
 #[tokio::test]
 async fn without_an_https_address_a_pairing_link_names_loopback_and_has_no_qr_code() {
-    let private = TempDir::new().expect("a directory");
-    let board = board_with_private(private.path());
+    let outer = TempDir::new().expect("a directory");
+    let board = board_with_private(&outer.path().join("private"));
 
     let reply = post(&board, OWNER, CODES, &json!({})).await;
 
     let code = told(&reply, "code");
     let link = told(&reply, "link");
-    assert!(link == format!("http://{OWN_HOST}/#pair={code}"));
+    // Compared without `assert_eq!`, which would print the code.
+    assert!(
+        link == format!("http://{OWN_HOST}/#pair={code}"),
+        "not the link to the board's loopback address"
+    );
     assert!(reply.json().get("qrCode").is_none());
 }
 
 #[tokio::test]
 async fn with_an_https_address_a_pairing_link_and_its_qr_code_name_it() {
-    let private = TempDir::new().expect("a directory");
+    let outer = TempDir::new().expect("a directory");
     let board = Harness::with_config(|config| {
-        config.push.private_directory = Some(private.path().to_owned());
-        config.listen = ListenAddresses::default()
-            .with_https_address(Some(HttpsAddress::new("desk.example.test".to_owned(), None)));
+        config.push.private_directory = Some(outer.path().join("private"));
+        config.listen = ListenAddresses::default().with_https_address(Some(HttpsAddress::new(
+            "desk.example.test".to_owned(),
+            None,
+        )));
     });
 
     let reply = post(&board, OWNER, CODES, &json!({})).await;
 
     let code = told(&reply, "code");
     let link = told(&reply, "link");
-    assert!(link == format!("https://desk.example.test/#pair={code}"));
+    assert!(
+        link == format!("https://desk.example.test/#pair={code}"),
+        "not the link to the HTTPS address"
+    );
     let drawn = told(&reply, "qrCode");
     let expected = QrCode::new(link)
         .expect("a QR code")
         .render::<svg::Color>()
         .build();
     assert!(drawn.contains("<svg"));
-    assert!(drawn == expected);
+    assert!(drawn == expected, "not the QR code of the link");
 }
 
 async fn redeem(board: &Harness, code: &str) -> Reply {

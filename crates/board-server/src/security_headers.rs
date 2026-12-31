@@ -13,16 +13,15 @@ pub(crate) const FRAME_OPTIONS: HeaderValue = HeaderValue::from_static("DENY");
 /// serves, and runs no inline script but its own.
 pub(crate) fn content_security_policy() -> HeaderValue {
     // Without a page build there is no page, and so no script to let run.
-    let page = assets::page().map(|page| page.data).unwrap_or_default();
+    let page = assets::page().map_or_default(|page| page.data);
     let policy = policy_for(&String::from_utf8_lossy(&page));
     // The policy is visible ASCII, which a header always takes; were it not, nothing would load.
-    HeaderValue::try_from(policy)
-        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"))
+    HeaderValue::try_from(policy).unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"))
 }
 
 fn policy_for(page: &str) -> String {
     let scripts: String = inline_scripts(page)
-        .map(|script| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(script))))
+        .map(|script| [" 'sha256-", &STANDARD.encode(Sha256::digest(script)), "'"].concat())
         .collect();
     // Styles may stand inline, as the terminal writes its own. A hash among them would make a
     // browser ignore `'unsafe-inline'`.

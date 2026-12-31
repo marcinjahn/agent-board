@@ -497,7 +497,11 @@ mod tests {
             assert!(!at(None).accepts_host(host, 7433), "{host:?}");
         }
         assert!(at(Some(8443)).accepts_host(b"desk.example:8443", 7433));
-        for host in [&b"desk.example"[..], b"desk.example:443", b"desk.example:8444"] {
+        for host in [
+            &b"desk.example"[..],
+            b"desk.example:443",
+            b"desk.example:8444",
+        ] {
             assert!(!at(Some(8443)).accepts_host(host, 7433), "{host:?}");
         }
         assert!(at(None).accepts_origin(b"https://desk.example", 7433));

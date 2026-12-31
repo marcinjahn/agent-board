@@ -53,7 +53,10 @@ pub(crate) fn make_code(
         Credential::DeviceToken(token) => Maker::Device(token),
         Credential::SessionKey(_) | Credential::NotRecognised | Credential::None => Maker::Owner,
     };
-    let code = app.paired_devices.make_code(name.as_deref(), maker)?.expose();
+    let code = app
+        .paired_devices
+        .make_code(name.as_deref(), maker)?
+        .expose();
     let https_address = app.config.listen.https_address();
     let board = https_address.map_or_else(
         || ListenAddresses::url(Ipv4Addr::LOCALHOST.into(), app.config.port),

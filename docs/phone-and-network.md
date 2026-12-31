@@ -337,7 +337,7 @@ protects, and what it does not, is in [Security](security.md#what-a-device-token
 1. For a phone, set [`AGENT_BOARD_HTTPS_ADDRESS`](#over-tailscale-serve) first. Without it the
    pairing link leads to the PC itself only, and `agent-board pair` says so and names the setting.
 2. Run `agent-board pair` on the PC. It prints a code, how long it is good for, the pairing link
-   and, with the https address set, the link as a QR code.
+   and the link as a QR code.
 3. On the device, do one of these:
    - scan the QR code or open the link. The board opens at its pairing screen with the code filled
      in; press "Pair".
@@ -346,8 +346,9 @@ protects, and what it does not, is in [Security](security.md#what-a-device-token
 
 The pairing screen suggests a name for the device from its browser, such as "Firefox on Linux",
 which you can change. A name given with `agent-board pair --name` is used instead. A paired browser
-says which name it is paired as. In a paired browser, "Open on phone" can make a code too and show
-its link as a pairing QR code; without `AGENT_BOARD_HTTPS_ADDRESS` it names the setting instead.
+says which name it is paired as. In a paired browser on a computer, "Open on phone" can make a code
+too and show its link as a pairing QR code; without `AGENT_BOARD_HTTPS_ADDRESS` it names the setting
+instead. A browser whose main pointer is a finger does not offer "Open on phone".
 
 A code pairs one device, within 10 minutes, and at most 5 can wait at once. The link carries it
 after `#`, which a browser does not send to the server, and the page removes it from the address at

@@ -10,11 +10,13 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn pairing_a_browser() {
-    let private = TempDir::new().expect("a directory");
+    let outer = TempDir::new().expect("a directory");
     let board = Harness::with_config(|config| {
-        config.push.private_directory = Some(private.path().to_owned());
-        config.listen = ListenAddresses::default()
-            .with_https_address(Some(HttpsAddress::new("desk.example.test".to_owned(), None)));
+        config.push.private_directory = Some(outer.path().join("private"));
+        config.listen = ListenAddresses::default().with_https_address(Some(HttpsAddress::new(
+            "desk.example.test".to_owned(),
+            None,
+        )));
     });
 
     let asked = json!({"name": "Phone"});

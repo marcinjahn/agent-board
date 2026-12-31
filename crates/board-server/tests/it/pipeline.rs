@@ -285,8 +285,10 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
 #[tokio::test]
 async fn the_host_guard_accepts_the_authority_of_the_https_address() {
     let board = Harness::with_config(|config| {
-        config.listen = ListenAddresses::default()
-            .with_https_address(Some(HttpsAddress::new("desk.example.test".to_owned(), None)));
+        config.listen = ListenAddresses::default().with_https_address(Some(HttpsAddress::new(
+            "desk.example.test".to_owned(),
+            None,
+        )));
     });
 
     for host in [
@@ -360,7 +362,7 @@ async fn the_policy_has_the_hash_of_each_inline_script_of_the_page() {
         .skip(1)
         .map(|rest| rest.split_once("</script>").expect("a closed script").0)
         .collect();
-    assert!(!scripts.is_empty());
+    assert!(!scripts.is_empty(), "the page has an inline script");
 
     let expected: Vec<String> = scripts
         .iter()
