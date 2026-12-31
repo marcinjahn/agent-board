@@ -426,11 +426,29 @@ async fn the_start_signal_says_what_the_page_may_offer() {
             "openWindow": true,
             "withoutWindow": {"available": true, "reason": null},
             "sessionOutput": null,
+            "locations": ["cage", "host"],
             "cageModes": CAGE_MODES,
             "defaultCageMode": "auto",
             "recentDirectories": [],
             "home": null,
         })
+    );
+}
+
+#[tokio::test]
+async fn without_claude_cage_the_host_alone_is_offered_and_a_cage_session_is_refused() {
+    let desk = Desk::new(Duration::from_secs(5));
+    desk.remove_claude_cage();
+
+    let signal = desk.board.get("/api/start").await;
+    let refused = desk.start(&desk.cage()).await;
+
+    assert_eq!(signal.json()["locations"], json!(["host"]));
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        refused.text().contains("claude-cage of agent-cage"),
+        "{}",
+        refused.text()
     );
 }
 

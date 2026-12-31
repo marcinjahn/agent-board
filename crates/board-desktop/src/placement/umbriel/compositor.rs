@@ -249,8 +249,8 @@ mod tests {
         let stub = StubUmbriel::new()
             .reply(
                 "outputs",
-                r#"[{"name": "eDP-1", "config_name": "Lenovo Group Limited 0x40A9 Unknown", "serial": "", "enabled": true, "focused": false, "active_workspace": "ws-1", "scale": 1.5},
-                    {"name": "DP-3", "config_name": "LG Electronics LG ULTRAGEAR 000000000000", "enabled": true, "focused": true, "active_workspace": "ws-3"}]"#,
+                r#"[{"name": "eDP-1", "config_name": "Panora Group Limited 0x1A2B Unknown", "serial": "", "enabled": true, "focused": false, "active_workspace": "ws-1", "scale": 1.5},
+                    {"name": "DP-3", "config_name": "XY Electronics XY BRIGHTVUE 000000000000", "enabled": true, "focused": true, "active_workspace": "ws-3"}]"#,
             )
             .reply(
                 "workspaces",
@@ -268,7 +268,7 @@ mod tests {
             [
                 Output {
                     name: "eDP-1".into(),
-                    config_name: Some("Lenovo Group Limited 0x40A9 Unknown".into()),
+                    config_name: Some("Panora Group Limited 0x1A2B Unknown".into()),
                     enabled: true,
                     powered: true,
                     focused: false,
@@ -276,7 +276,7 @@ mod tests {
                 },
                 Output {
                     name: "DP-3".into(),
-                    config_name: Some("LG Electronics LG ULTRAGEAR 000000000000".into()),
+                    config_name: Some("XY Electronics XY BRIGHTVUE 000000000000".into()),
                     enabled: true,
                     powered: true,
                     focused: true,

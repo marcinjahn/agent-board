@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use board_core::procfs;
+use board_desktop::user_manager::find_program_in;
 use board_session_host::attach::{self, AttachOptions};
 use board_session_host::client::{self, ClientError};
 use board_session_host::detach;
@@ -26,7 +27,7 @@ use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions, ShellOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
 use board_session_host::opening_mark::{self, OpeningWord, Removal};
-use board_session_host::protocol::{SessionLocation, ViewerKind};
+use board_session_host::protocol::{NO_CAGE_PROGRAM, SessionLocation, ViewerKind};
 use board_session_host::pty::{self, ProgramPid};
 use board_session_host::socket_dir::{
     SessionName, SessionNaming, SocketDirectory, SocketDirectoryError,
@@ -151,6 +152,19 @@ enum LaunchFailure {
     HookSet(#[from] NoHookSet),
     #[error(transparent)]
     Host(#[from] host::LaunchError),
+    #[error("{}", NO_CAGE_PROGRAM)]
+    NoCageProgram,
+}
+
+/// Refuses a location whose program the user installs separately and has not.
+fn check_installed(location: SessionLocation) -> Result<(), LaunchFailure> {
+    let installed = || {
+        env::var_os("PATH").is_some_and(|path| find_program_in(&path, location.program()).is_some())
+    };
+    if location == SessionLocation::Cage && !installed() {
+        return Err(LaunchFailure::NoCageProgram);
+    }
+    Ok(())
 }
 
 /// Leaves `report` for whoever asked for the session. A failure to is ignored: there is nobody to
@@ -191,6 +205,7 @@ fn host_session(
 
     let agent_board = Checkout::of_binary(&trampoline).agent_board();
     let prepare = program::prepare(location, &args, &directory, socket_dir, agent_board)?;
+    check_installed(location)?;
 
     Ok(host::launch(LaunchOptions {
         naming,

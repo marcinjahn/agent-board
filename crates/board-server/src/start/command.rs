@@ -456,11 +456,7 @@ mod tests {
 
     #[test]
     fn a_root_itself_needs_no_mount() {
-        for root in ["code", "code-private", "triage-issues", "tmp"] {
-            let directory = Path::new("/home/user").join(root);
-
-            assert!(!needs_mount_cwd(&directory, &settings()), "{directory:?}");
-        }
+        assert!(!needs_mount_cwd(Path::new("/home/user/code"), &settings()));
     }
 
     #[test]

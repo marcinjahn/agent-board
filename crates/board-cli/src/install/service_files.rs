@@ -12,7 +12,8 @@ const DEFAULT_ENV_FILE: &str = "\
 # AGENT_BOARD_PORT and AGENT_BOARD_STATE are not set here: sessions find the server on the
 # default port (7433) and state directory (~/.claude/agent-board).
 #
-# GitHub owners whose pull requests a deploy request is accepted for, comma-separated.
+# GitHub owners whose pull requests a deploy request is accepted for, comma-separated. Unset: every
+# deploy request is refused.
 #AGENT_BOARD_DEPLOY_OWNERS=example-org
 # Extra addresses to listen on besides 127.0.0.1, separated by commas or spaces; 0.0.0.0 listens
 # on every IPv4 interface. No authentication: see the README.
@@ -45,7 +46,7 @@ const DEFAULT_ENV_FILE: &str = "\
 # monitor that has focus; set but not connected: the monitor that has focus, and the start warns.
 #AGENT_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
-#AGENT_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
+#AGENT_BOARD_CAGE_WORK_ROOTS=~/code
 # The directory the board starts a deploy hub in when a deployment needs one and none runs. Unset:
 # the board starts no hub.
 #AGENT_BOARD_DEPLOY_HUB_DIRECTORY=

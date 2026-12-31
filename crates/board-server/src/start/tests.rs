@@ -52,13 +52,15 @@ struct World {
 impl World {
     fn new() -> Self {
         let work = tempfile::Builder::new().prefix("app").tempdir().unwrap();
-        Self {
+        let world = Self {
             state: tempfile::tempdir().unwrap(),
             runtime: tempfile::tempdir().unwrap(),
             server_bin: tempfile::tempdir().unwrap(),
             desktop_bin: tempfile::tempdir().unwrap(),
             work,
-        }
+        };
+        world.server_program("claude-cage", "exit 99");
+        world
     }
 
     fn sockets(&self) -> SocketDirectory {
@@ -411,7 +413,7 @@ fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
                     configured: "DP-4".to_owned(),
                     reason: FallbackReason::NotConnected,
                     used: "DP-3".to_owned(),
-                    used_identity: Some("LG Electronics LG ULTRAGEAR 000000000000".to_owned()),
+                    used_identity: Some("XY Electronics XY BRIGHTVUE 000000000000".to_owned()),
                 }),
             })
         })
@@ -421,13 +423,13 @@ fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
         started.warning(TITLE).as_deref(),
         Some(
             "the session output DP-4 is not connected, so the window opened on DP-3 \
-             (LG Electronics LG ULTRAGEAR 000000000000)"
+             (XY Electronics XY BRIGHTVUE 000000000000)"
         )
     );
     assert_eq!(
         started.window_notice().as_deref(),
         Some(
-            "This session's window opened on DP-3 (LG Electronics LG ULTRAGEAR 000000000000), \
+            "This session's window opened on DP-3 (XY Electronics XY BRIGHTVUE 000000000000), \
              because the session output DP-4 is not connected"
         )
     );
@@ -445,7 +447,7 @@ fn a_powered_off_session_output_is_a_warning_naming_both_outputs() {
                     configured: "DP-3".to_owned(),
                     reason: FallbackReason::PoweredOff,
                     used: "eDP-1".to_owned(),
-                    used_identity: Some("Lenovo Group Limited 0x40A9 Unknown".to_owned()),
+                    used_identity: Some("Panora Group Limited 0x1A2B Unknown".to_owned()),
                 }),
             })
         })
@@ -455,13 +457,13 @@ fn a_powered_off_session_output_is_a_warning_naming_both_outputs() {
         started.warning(TITLE).as_deref(),
         Some(
             "the session output DP-3 is powered off, so the window opened on eDP-1 \
-             (Lenovo Group Limited 0x40A9 Unknown)"
+             (Panora Group Limited 0x1A2B Unknown)"
         )
     );
     assert_eq!(
         started.window_notice().as_deref(),
         Some(
-            "This session's window opened on eDP-1 (Lenovo Group Limited 0x40A9 Unknown), because \
+            "This session's window opened on eDP-1 (Panora Group Limited 0x1A2B Unknown), because \
              the session output DP-3 is powered off"
         )
     );
@@ -498,7 +500,7 @@ fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
         window: Some(Opened {
             placed: Placed::Unplaced,
             fallback: Some(OutputFallback {
-                configured: "LG Electronics LG ULTRAGEAR 000000000000".to_owned(),
+                configured: "XY Electronics XY BRIGHTVUE 000000000000".to_owned(),
                 reason: FallbackReason::NotConnected,
                 used: "eDP-1".to_owned(),
                 used_identity: None,
@@ -510,7 +512,7 @@ fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
     assert_eq!(
         started.warning(TITLE).as_deref(),
         Some(
-            "the session output LG Electronics LG ULTRAGEAR 000000000000 is not connected, so \
+            "the session output XY Electronics XY BRIGHTVUE 000000000000 is not connected, so \
              the window opened on eDP-1"
         )
     );
@@ -731,6 +733,33 @@ fn a_start_without_a_window_is_prepared_without_a_desktop() {
         Some("no desktop session is reachable: systemctl is not on the board server's PATH")
     );
     assert!(!world.sockets().path().exists());
+}
+
+#[test]
+fn a_cage_session_needs_claude_cage_and_a_host_session_does_not() {
+    let world = headless_world("exit 0");
+    let app = world.app(|config| config.start.open_window = false);
+    let cage = world.request(StartLocation::Cage(CageMode::Auto), None);
+    let refusal = |request: &StartRequest| {
+        prepare(&app, request)
+            .err()
+            .map(|failure| failure.to_string())
+    };
+
+    assert_eq!(refusal(&cage), None);
+    assert_eq!(
+        startable_locations(&app),
+        [SessionLocation::Cage, SessionLocation::Host]
+    );
+
+    fs::remove_file(world.server_bin.path().join("claude-cage")).unwrap();
+
+    assert_eq!(
+        refusal(&cage).as_deref(),
+        Some("a cage session needs claude-cage of agent-cage, which is not on PATH")
+    );
+    assert_eq!(refusal(&world.request(StartLocation::Host, None)), None);
+    assert_eq!(startable_locations(&app), [SessionLocation::Host]);
 }
 
 #[test]

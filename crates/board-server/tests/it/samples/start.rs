@@ -77,6 +77,7 @@ impl StartDesk {
             &format!("printf '%s\\n' {environment}"),
         );
         executable(server_bin.path(), "systemd-run", "exit 0");
+        executable(server_bin.path(), "claude-cage", "exit 99");
         executable(desktop_bin.path(), "alacritty", "exit 99");
         executable(desktop_bin.path(), "umbriel", &umbriel(desktop_bin.path()));
         Self {

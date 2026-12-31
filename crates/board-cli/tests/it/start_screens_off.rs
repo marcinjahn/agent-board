@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 /// The output of the recorded desktop that [`Desktop::new`] has no counterpart of.
 const LAPTOP_SCREEN: &str = "eDP-1";
-const LAPTOP_SCREEN_IDENTITY: &str = "Lenovo Group Limited 0x40A9 Unknown";
+const LAPTOP_SCREEN_IDENTITY: &str = "Panora Group Limited 0x1A2B Unknown";
 const REFUSED_OUTPUTS: &str = "error: no outputs";
 const UNREACHABLE: &str = "error: cannot connect to umbriel socket (is the compositor running?)";
 

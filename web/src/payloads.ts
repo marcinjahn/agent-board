@@ -518,6 +518,8 @@ export type StartReply = {
   openWindow?: boolean;
   withoutWindow?: { available: boolean; reason: string | null };
   sessionOutput: string | null;
+  /** Where a session can be started here, the usual one first. */
+  locations: SessionLocation[];
   cageModes: CageMode[];
   defaultCageMode: CageMode;
   recentDirectories: string[];

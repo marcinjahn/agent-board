@@ -14,6 +14,10 @@ export default {
   ],
   "defaultCageMode": "auto",
   "home": "/home/user",
+  "locations": [
+    "cage",
+    "host"
+  ],
   "openWindow": false,
   "reason": null,
   "recentDirectories": [],

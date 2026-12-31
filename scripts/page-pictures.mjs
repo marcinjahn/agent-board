@@ -785,6 +785,7 @@ const START_OFFER = {
   available: true,
   home: "/srv",
   recentDirectories: ["/srv/lending-library", "/srv/reading-room"],
+  locations: ["cage", "host"],
   cageModes: ["default", "offline", "read-only"],
   defaultCageMode: "default",
   openWindow: true,

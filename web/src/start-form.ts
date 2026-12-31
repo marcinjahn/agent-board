@@ -90,6 +90,7 @@ function offerOf(info: Partial<StartReply>): StartOffer {
     windowChoice: windowChoiceOf(info),
     home: str(info.home),
     recentDirectories: stringList(info.recentDirectories),
+    locations: stringList(info.locations),
     cageModes,
     cageMode: cageModes.includes(usual) ? usual : cageModes[0],
   };

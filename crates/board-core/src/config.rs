@@ -39,7 +39,7 @@ const USAGE_REFRESH_MINUTES: &str = "AGENT_BOARD_USAGE_REFRESH_MINUTES";
 const USAGE_WARN_PERCENT: &str = "AGENT_BOARD_USAGE_WARN_PERCENT";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
-const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
+pub(crate) const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
 const LISTEN_ADDRESSES: &str = "AGENT_BOARD_LISTEN_ADDRESSES";
 /// The variable that lists the host names the board is served under.
 pub const HOST_NAMES_VARIABLE: &str = "AGENT_BOARD_HOST_NAMES";
@@ -62,7 +62,6 @@ const DEPLOY_HUB_WINDOW: &str = "AGENT_BOARD_DEPLOY_HUB_WINDOW";
 const DEPLOY_FOLLOW: &str = "AGENT_BOARD_DEPLOY_FOLLOW";
 
 const DEFAULT_PORT: u16 = 7433;
-const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
 const DEFAULT_TERMINAL: &str = "alacritty -e";
 const DEFAULT_AWAY_AFTER: Duration = Duration::from_mins(2);
 const LONGEST_AWAY_AFTER: Duration = Duration::from_hours(24);
@@ -75,9 +74,9 @@ const DEFAULT_USAGE_REFRESH_MINUTES: u32 = 5;
 /// `cswap` answers from its own cache for 3 minutes, so reading more often brings nothing new.
 const LEAST_USAGE_REFRESH_MINUTES: u32 = 4;
 const DEFAULT_USAGE_WARN_PERCENT: u8 = 80;
-/// The directories under the home directory where a cage runs a session without mounting its
-/// directory; the cage's own list.
-const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issues", "tmp"];
+/// The directory under the home directory where a cage is taken to run a session without mounting
+/// its directory.
+const DEFAULT_CAGE_WORK_ROOT: &str = "code";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -199,7 +198,8 @@ pub struct Config {
     /// Claude Code's projects directory, holding one directory per project with the transcripts
     /// of its sessions.
     pub projects_dir: PathBuf,
-    /// GitHub owners whose pull requests a deploy request is accepted for, lowercased.
+    /// GitHub owners whose pull requests a deploy request is accepted for, lowercased. None
+    /// until they are set.
     pub deploy_owners: BTreeSet<String>,
     /// The addresses to listen on besides loopback, and the host names to answer to.
     pub listen: ListenAddresses,
@@ -499,12 +499,10 @@ impl StartSettings {
             terminal: DEFAULT_TERMINAL.to_owned(),
             window_manager: None,
             session_output: None,
-            cage_work_roots: home.map_or_else(Vec::new, |home| {
-                DEFAULT_CAGE_WORK_ROOTS
-                    .iter()
-                    .map(|root| home.join(root))
-                    .collect()
-            }),
+            cage_work_roots: home
+                .map(|home| home.join(DEFAULT_CAGE_WORK_ROOT))
+                .into_iter()
+                .collect(),
             home: home.map(Path::to_owned),
             deploy_hub: DeployHubSettings::defaults(),
         }
@@ -586,8 +584,7 @@ impl Config {
         };
         let deploy_owners = settings
             .value(DEPLOY_OWNERS)
-            .as_deref()
-            .unwrap_or(DEFAULT_DEPLOY_OWNERS)
+            .unwrap_or_default()
             .split(',')
             .map(|owner| owner.trim().to_lowercase())
             .filter(|owner| !owner.is_empty())
@@ -951,7 +948,7 @@ mod tests {
                 state_dir: PathBuf::from("/home/tester/.claude/agent-board"),
                 port: 7433,
                 projects_dir: PathBuf::from("/home/tester/.claude/projects"),
-                deploy_owners: owners(&["acmegroup"]),
+                deploy_owners: BTreeSet::new(),
                 listen: ListenAddresses::default(),
                 control_sockets: None,
                 search_path: None,
@@ -1425,15 +1422,7 @@ mod tests {
         assert_eq!(start.terminal, "alacritty -e");
         assert_eq!(start.window_manager, None);
         assert_eq!(start.session_output, None);
-        assert_eq!(
-            start.cage_work_roots,
-            roots(&[
-                "/home/tester/code",
-                "/home/tester/code-private",
-                "/home/tester/triage-issues",
-                "/home/tester/tmp",
-            ])
-        );
+        assert_eq!(start.cage_work_roots, roots(&["/home/tester/code"]));
         assert_eq!(start.home, Some(PathBuf::from("/home/tester")));
     }
 

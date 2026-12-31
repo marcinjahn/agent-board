@@ -114,6 +114,7 @@ mod start_signal {
                 "openWindow": true,
                 "withoutWindow": {"available": true, "reason": null},
                 "sessionOutput": SECOND_OUTPUT,
+                "locations": ["cage", "host"],
                 "cageModes": CAGE_MODES,
                 "defaultCageMode": "auto",
                 "recentDirectories": [],

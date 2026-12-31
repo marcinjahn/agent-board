@@ -14,6 +14,9 @@ export default {
   ],
   "defaultCageMode": "auto",
   "home": null,
+  "locations": [
+    "host"
+  ],
   "openWindow": true,
   "reason": "the board server does not know where its launcher is",
   "recentDirectories": [],

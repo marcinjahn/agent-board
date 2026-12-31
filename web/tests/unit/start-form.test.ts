@@ -57,6 +57,7 @@ test("a form that opens asks what may be started", async () => {
     startNotice: null,
     home: "/home/someone",
     recentDirectories: ["/work/made-up", 7],
+    locations: ["cage", "host"],
     cageModes: ["auto", "plan"],
     defaultCageMode: "plan",
   });
@@ -67,6 +68,7 @@ test("a form that opens asks what may be started", async () => {
     notice: "",
     home: "/home/someone",
     recentDirectories: ["/work/made-up"],
+    locations: ["cage", "host"],
     cageModes: ["auto", "plan"],
     cageMode: "plan",
     windowChoice: null,

@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::board::{Board, Fields};
+use crate::config::DEPLOY_OWNERS;
 use crate::deployments::RowState;
 use crate::events::PendingEvent;
 use crate::pull_request::PullRequest;
@@ -25,6 +26,11 @@ pub enum Refusal {
     NotAPullRequest,
     #[error("deploy requests are not taken for repositories of {owner}")]
     ForeignOwner { owner: String },
+    #[error(
+        "deploy requests are taken for no repository until {} names their owners",
+        DEPLOY_OWNERS
+    )]
+    NoOwners,
     /// The request is in the queue, and nothing is there to take it.
     #[error(
         "no deploy hub runs and the board cannot start one: {missing}; start one with /deploy-hub \
@@ -38,7 +44,7 @@ impl Refusal {
     pub const fn status(&self) -> u16 {
         match self {
             Self::NotAPullRequest => 400,
-            Self::ForeignOwner { .. } => 403,
+            Self::ForeignOwner { .. } | Self::NoOwners => 403,
             Self::NoHub { .. } => 503,
         }
     }
@@ -58,12 +64,14 @@ pub struct DeployStatus {
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::NotAPullRequest`] or [`Refusal::ForeignOwner`].
+/// Returns [`Refusal::NotAPullRequest`], [`Refusal::NoOwners`] or [`Refusal::ForeignOwner`].
 pub fn taken_pull(url: Option<&str>, owners: &BTreeSet<String>) -> Result<PullRequest, Refusal> {
     let pull = url
         .and_then(PullRequest::from_url)
         .ok_or(Refusal::NotAPullRequest)?;
-    if owners.contains(&pull.owner().to_ascii_lowercase()) {
+    if owners.is_empty() {
+        Err(Refusal::NoOwners)
+    } else if owners.contains(&pull.owner().to_ascii_lowercase()) {
         Ok(pull)
     } else {
         Err(Refusal::ForeignOwner {
@@ -171,6 +179,19 @@ mod tests {
         assert_eq!(
             refusal.to_string(),
             "deploy requests are not taken for repositories of Acme"
+        );
+    }
+
+    #[test]
+    fn with_no_owner_configured_the_refusal_names_the_setting() {
+        let url = "https://github.com/example-org/shop/pull/1";
+        let refusal = taken_pull(Some(url), &BTreeSet::new()).expect_err("refused");
+
+        assert_eq!(refusal.status(), 403);
+        assert_eq!(
+            refusal.to_string(),
+            "deploy requests are taken for no repository until AGENT_BOARD_DEPLOY_OWNERS names \
+             their owners"
         );
     }
 

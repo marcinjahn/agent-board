@@ -208,7 +208,7 @@ To build the sources of one checkout and place the binary into another, for exam
 workspace into the default checkout, pass `--into`:
 
 ```sh
-scripts/build --into ~/code-private/agent-board
+scripts/build --into ~/code/agent-board
 ```
 
 Replacing the binary never restarts anything. The running service keeps running the old binary until
@@ -221,11 +221,11 @@ built binary, and run it again. Any later binary is replaced whether sessions ru
 
 ## Installing
 
-The board runs from `~/code-private/agent-board`. Run this once on the host, never inside an
+The board runs from `~/code/agent-board`. Run this once on the host, never inside an
 agent cage, where it refuses to run:
 
 ```sh
-~/code-private/agent-board/.bin/agent-board install
+~/code/agent-board/.bin/agent-board install
 ```
 
 Before anything changes it checks that systemd user services (`systemctl --user show-environment`)
@@ -959,8 +959,8 @@ The reading view has four copy controls, which work over plain HTTP too:
   then marks the action done on the board.
 - In the head of the sheet of a task or a phase of an [initiative](#what-the-section-shows), a
   short form such as `P86 T21` or `P86` with a copy glyph copies one line that names the step to any
-  session: `Phase 86, Task 21: Mends After The Look (initiative board-remote-control)`, or for a
-  phase `Phase 86: Usage on the Page (initiative board-remote-control)`. It reads "Copied" for a
+  session: `Phase 86, Task 21: Mends After The Look (initiative example-initiative)`, or for a
+  phase `Phase 86: Usage on the Page (initiative example-initiative)`. It reads "Copied" for a
   moment, or "Not copied" after a copy that failed.
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
@@ -1773,7 +1773,7 @@ with a configuration error.
 
 | Setting                            | What it says                                                                             | Default                 |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------- |
-| `AGENT_BOARD_DEPLOY_OWNERS`        | The GitHub owners, separated by commas, whose pull requests can be deployed.             | A built-in owner        |
+| `AGENT_BOARD_DEPLOY_OWNERS`        | The GitHub owners, separated by commas, whose pull requests can be deployed.             | None                    |
 | `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` | The directory a hub is started in, absolute or from `~`.                                 | None: no hub is started |
 | `AGENT_BOARD_DEPLOY_HUB_LOCATION`  | `cage` or `host`.                                                                        | `cage`                  |
 | `AGENT_BOARD_DEPLOY_HUB_MODE`      | The mode of its cage: `auto`, `default`, `accept-edits`, `plan`, `dont-ask` or `bypass`. | `auto`                  |
@@ -3791,7 +3791,7 @@ They go into the environment file `~/.config/agent-board/agent-board.env`; then 
 | `AGENT_BOARD_TERMINAL`        | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                                                                                                      |
 | `AGENT_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                                                                                                     |
 | `AGENT_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
-| `AGENT_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                                                                                                            |
+| `AGENT_BOARD_CAGE_WORK_ROOTS` | `~/code`                                                     | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                                                                                                            |
 | `AGENT_BOARD_START_WINDOW`    | on                                                                   | A switch: `1`, `true` or `yes` on, `0`, `false` or `no` off. Whether a start from the page opens a terminal window when its request does not say. Any other value stops the board server from starting.                                                                                                                                                                         |
 
 The work roots also matter for [images](#images): with a state directory outside `~/.claude`, a cage
@@ -3804,7 +3804,7 @@ To choose the monitor, add `AGENT_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's
 from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
 works too, and survives a replug that gives the monitor another connector name: it is the
 `config_name` that `umbriel outputs --json` reports for it (make, model and serial), such as
-`AGENT_BOARD_SESSION_OUTPUT=LG Electronics LG ULTRAGEAR 000000000000`, written without quotes.
+`AGENT_BOARD_SESSION_OUTPUT=XY Electronics XY BRIGHTVUE 000000000000`, written without quotes.
 Either is matched without regard to case, and an identity wins over another monitor's connector
 name. The setting is checked at every start, so a monitor that is unplugged does not stop starts:
 the focused monitor is used, and the session's [notice](#where-the-window-opens) says "This session's
@@ -4344,7 +4344,7 @@ terminal tickets are kept in memory only.
 transcripts, for example) and the files of other tools.
 
 **Running it regularly.** A `systemd` user timer, or a cron job, can call
-`~/code-private/agent-board/bin/agent-board cleanup --yes`; the board installs nothing of the
+`~/code/agent-board/bin/agent-board cleanup --yes`; the board installs nothing of the
 kind, and without a terminal `--yes` is needed. cron sets no `XDG_RUNTIME_DIR`, so a run from it while
 the server is stopped keeps every board that has a link.
 
@@ -4357,14 +4357,14 @@ Build the new version before moving the default checkout to it, so the binary is
 when the checkout changes. On the host:
 
 ```sh
-cd ~/code-private/agent-board
+cd ~/code/agent-board
 jj git fetch
-jj workspace add --name board-build -r main@origin ~/code-private/agent-board-build
-~/code-private/agent-board-build/scripts/build --into ~/code-private/agent-board
+jj workspace add --name board-build -r main@origin ~/code/agent-board-build
+~/code/agent-board-build/scripts/build --into ~/code/agent-board
 jj new main@origin
-~/code-private/agent-board/.bin/agent-board install
+~/code/agent-board/.bin/agent-board install
 jj workspace forget board-build
-rm -rf ~/code-private/agent-board-build
+rm -rf ~/code/agent-board-build
 ```
 
 When the build or `install` asks you to end the sessions (see [Building](#building) and
@@ -4407,14 +4407,14 @@ the browser suite leaves there, and jj would take them into a commit. Before goi
 remove these directories:
 
 ```sh
-rm -rf ~/code-private/agent-board/web/node_modules ~/code-private/agent-board/web/dist \
-  ~/code-private/agent-board/web/test-results ~/code-private/agent-board/web/playwright-report
+rm -rf ~/code/agent-board/web/node_modules ~/code/agent-board/web/dist \
+  ~/code/agent-board/web/test-results ~/code/agent-board/web/playwright-report
 ```
 
 Building such a commit needs no Node. Then:
 
 ```sh
-cd ~/code-private/agent-board
+cd ~/code/agent-board
 jj new <earlier commit>
 scripts/build
 .bin/agent-board install

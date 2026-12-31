@@ -10,9 +10,9 @@ use super::*;
 
 const COMMAND: &str = "alacritty -e '/checkout/bin/agent-board' 'launch' '--cage'";
 /// The identity of `eDP-1` in [`Desktop::two_outputs`].
-const PANEL: &str = "Lenovo Group Limited 0x40A9 Unknown";
+const PANEL: &str = "Panora Group Limited 0x1A2B Unknown";
 /// The identity of `DP-3` in [`Desktop::two_outputs`].
-const MONITOR: &str = "LG Electronics LG ULTRAGEAR 000000000000";
+const MONITOR: &str = "XY Electronics XY BRIGHTVUE 000000000000";
 
 /// A request the placement sent to the fake desktop.
 #[derive(Debug, Clone, PartialEq, Eq)]

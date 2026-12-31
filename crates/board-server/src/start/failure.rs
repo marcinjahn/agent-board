@@ -5,14 +5,17 @@ use std::time::Duration;
 use board_desktop::placement::{PlacementError, SpawnFailure, WindowManagerFailure};
 use board_desktop::transient_unit::UnitError;
 use board_session_host::error_file::{ErrorReport, Outcome};
+use board_session_host::protocol::NO_CAGE_PROGRAM;
 
-/// A start that failed after its request was found valid. Every one is answered with 503.
+///A start that failed after its request was found valid. Every one is answered with 503.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum StartFailure {
     #[error("the board server does not know where its launcher is")]
     NoLauncher,
     #[error("the board server has no control-socket directory")]
     NoControlSockets,
+    #[error("{}", NO_CAGE_PROGRAM)]
+    NoCageProgram,
     #[error("the control-socket directory cannot be used: {0}")]
     ControlSockets(String),
     #[error("every session name for this directory is taken")]

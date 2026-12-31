@@ -18,6 +18,8 @@ export type StartOffer = StartWay & {
   windowChoice: WindowChoice;
   home: string;
   recentDirectories: string[];
+  /** The usual one first. */
+  locations: string[];
   cageModes: string[];
   /** Undefined where there is none to choose. */
   cageMode: string | undefined;

@@ -156,7 +156,7 @@ function CloseButton({
 function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
   const prompt = useRef<HTMLTextAreaElement>(null);
   const directoryChosen = useRef(false);
-  const [location, setLocation] = useState("cage");
+  const [location, setLocation] = useState(offer.locations[0]);
   const [pickedWindow, setPickedWindow] = useState<boolean | null>(null);
   const openWindow = opensWindow(offer.windowChoice, pickedWindow);
   const way = startWayOf(offer, openWindow);
@@ -263,8 +263,8 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
             <Choice
               name="start-location"
               label="Session location"
-              values={["cage", "host"]}
-              chosen="cage"
+              values={offer.locations}
+              chosen={offer.locations[0]}
             />
             {offer.windowChoice && (
               <WindowSwitch

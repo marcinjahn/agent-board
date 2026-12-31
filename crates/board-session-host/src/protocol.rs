@@ -88,6 +88,10 @@ impl Hello {
     }
 }
 
+/// Why a cage session is refused where its program is not installed.
+pub const NO_CAGE_PROGRAM: &str =
+    "a cage session needs claude-cage of agent-cage, which is not on PATH";
+
 /// Where a controllable session runs, which decides the program it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

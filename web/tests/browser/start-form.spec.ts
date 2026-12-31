@@ -34,6 +34,7 @@ async function scriptStarts(
           startNotice: null,
           home: HOME,
           recentDirectories: [`${HOME}/opening-hours`, `${HOME}/catalogue`],
+          locations: ["cage", "host"],
           cageModes: ["normal", "strict"],
           defaultCageMode: "normal",
           ...offer,
@@ -83,6 +84,20 @@ async function pressNewSession(page: Page) {
   await page.locator("#start-open").click();
   await expect(page.locator("#start-directory")).toBeVisible();
 }
+
+test("a machine that cannot start a cage is offered the host only", async ({
+  page,
+}, testInfo) => {
+  await scriptStarts(page, { locations: ["host"] });
+  await page.goto("/");
+  await openForm(page, testInfo.project.name);
+
+  const offered = page.locator('input[name="start-location"]');
+  await expect(offered).toHaveCount(1);
+  await expect(offered).toHaveValue("host");
+  await expect(offered).toBeChecked();
+  await expect(page.locator("#start-mode-field")).toBeHidden();
+});
 
 test("the start form lies over the page, which keeps its place while the form scrolls", async ({
   page,

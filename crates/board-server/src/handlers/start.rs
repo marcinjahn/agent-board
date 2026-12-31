@@ -162,6 +162,7 @@ fn signal_of(app: &AppState) -> Value {
             "reason": why_not_without_window,
         },
         "sessionOutput": settings.session_output,
+        "locations": start::startable_locations(app),
         "cageModes": CageMode::ALL.map(CageMode::as_str),
         "defaultCageMode": CageMode::default().as_str(),
         "recentDirectories": RecentDirectories::read(&app.config.state_dir),

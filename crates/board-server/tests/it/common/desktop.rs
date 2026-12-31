@@ -53,6 +53,7 @@ impl Desktop {
         .join(" ");
         desktop.systemctl(&format!("printf '%s\\n' {environment}"));
         desktop.systemd_run("exit 0");
+        executable(desktop.server_bin.path(), "claude-cage", "exit 99");
         executable(desktop.session_bin.path(), "alacritty", "exit 99");
         desktop
     }
@@ -82,6 +83,11 @@ impl Desktop {
             .candidates()
             .next()
             .expect("a name")
+    }
+
+    /// A machine without agent-cage: the server's `PATH` has no `claude-cage`.
+    pub fn remove_claude_cage(&self) {
+        fs::remove_file(self.server_bin.path().join("claude-cage")).expect("claude-cage");
     }
 
     /// A `systemctl` that runs `body` in place of telling the desktop's environment.

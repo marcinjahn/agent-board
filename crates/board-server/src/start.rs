@@ -20,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use board_core::config::{DEPLOY_HUB_DIRECTORY, StartSettings, WindowManager};
+use board_core::start_location::StartLocation;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
@@ -31,6 +32,7 @@ use board_desktop::transient_unit::TransientUnits;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
 use board_session_host::error_file;
 use board_session_host::opening_mark::OpeningWord;
+use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
 
 use self::attach_watch::{ATTACH, AttachWatch, OPENING};
@@ -296,11 +298,37 @@ fn opens_window(request: &StartRequest, settings: &StartSettings) -> bool {
 /// Checks what the start `request` asks for needs, with a window or without one. Nothing is started
 /// or changed.
 pub(crate) fn prepare(app: &AppState, request: &StartRequest) -> Result<Prepared, StartFailure> {
-    if opens_window(request, &app.config.start) {
+    let prepared = if opens_window(request, &app.config.start) {
         prepare_with_window(app).map(Prepared::WithWindow)
     } else {
         prepare_without_window(app).map(Prepared::WithoutWindow)
+    }?;
+    check_installed(app, request.location)?;
+    Ok(prepared)
+}
+
+/// Where a session can be started on this machine, the one the page offers first at the front.
+pub(crate) fn startable_locations(app: &AppState) -> &'static [SessionLocation] {
+    if is_installed(app, SessionLocation::Cage) {
+        &[SessionLocation::Cage, SessionLocation::Host]
+    } else {
+        &[SessionLocation::Host]
     }
+}
+
+/// Whether the program of `location` is there, where the server's `PATH` is the one that the
+/// sessions it starts inherit from the user manager.
+fn is_installed(app: &AppState, location: SessionLocation) -> bool {
+    find_on_server_path(app, location.program()).is_some()
+}
+
+/// Refuses a location whose program the user installs separately and has not.
+fn check_installed(app: &AppState, location: StartLocation) -> Result<(), StartFailure> {
+    let cage = matches!(location, StartLocation::Cage(_));
+    if cage && !is_installed(app, SessionLocation::Cage) {
+        return Err(StartFailure::NoCageProgram);
+    }
+    Ok(())
 }
 
 /// Checks, in this order, that the server knows its launcher, that `systemd-run` can be found, and
@@ -335,7 +363,9 @@ pub(crate) fn what_a_hub_misses(app: &AppState) -> Option<String> {
     } else {
         prepare_without_window(app).err()
     };
-    missing.map(|failure| failure.to_string())
+    missing
+        .or_else(|| check_installed(app, settings.location).err())
+        .map(|failure| failure.to_string())
 }
 
 fn control_sockets(app: &AppState) -> Result<SocketDirectory, StartFailure> {

@@ -2,8 +2,8 @@
   {
     "active_workspace": "ws-1",
     "adaptive_sync": null,
-    "config_name": "Lenovo Group Limited 0x40A9 Unknown",
-    "description": "Lenovo Group Limited 0x40A9 (eDP-1)",
+    "config_name": "Panora Group Limited 0x1A2B Unknown",
+    "description": "Panora Group Limited 0x1A2B (eDP-1)",
     "direct_scanout": null,
     "enabled": true,
     "focused": false,
@@ -12,8 +12,8 @@
       "height": 720,
       "width": 1280
     },
-    "make": "Lenovo Group Limited",
-    "model": "0x40A9",
+    "make": "Panora Group Limited",
+    "model": "0x1A2B",
     "modes": [
       {
         "current": true,
@@ -46,8 +46,8 @@
   {
     "active_workspace": "ws-15",
     "adaptive_sync": null,
-    "config_name": "LG Electronics LG ULTRAGEAR 000000000000",
-    "description": "LG Electronics LG ULTRAGEAR 000000000000 (DP-3)",
+    "config_name": "XY Electronics XY BRIGHTVUE 000000000000",
+    "description": "XY Electronics XY BRIGHTVUE 000000000000 (DP-3)",
     "direct_scanout": null,
     "enabled": true,
     "focused": false,
@@ -56,8 +56,8 @@
       "height": 1440,
       "width": 2560
     },
-    "make": "LG Electronics",
-    "model": "LG ULTRAGEAR",
+    "make": "XY Electronics",
+    "model": "XY BRIGHTVUE",
     "modes": [
       {
         "current": true,
