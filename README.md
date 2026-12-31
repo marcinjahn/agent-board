@@ -54,8 +54,9 @@ board is then at `http://127.0.0.1:7433/`. Put `~/code/agent-board/bin` on your 
 
 ## What you do with it
 
-**Launch a session.** `agent-board launch` starts Claude Code in your terminal, in a cage, or on the
-host with `--host`. Close the terminal and the session goes on: `agent-board list` shows it and
+**Launch a session.** `agent-board launch` starts Claude Code in your terminal, in a cage, which
+needs [agent-cage](https://github.com/marcinjahn/agent-cage), and `agent-board launch --host` starts
+it on the host. Close the terminal and the session goes on: `agent-board list` shows it and
 `agent-board attach <NAME>` shows it again. The session reports its own state to the board. See
 [Sessions and the launcher](docs/sessions.md).
 
@@ -112,7 +113,7 @@ published: everything about them is skipped when they are absent.
 `type(scope): text`, at most 72 characters with no full stop, and the scope may be left out. The
 types are `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` and `revert`; the
 scopes are `page`, `server`, `cli`, `core`, `session-host`, `install`, `views`, `docs`, `ci`, `deps`,
-`desktop` and `bar`.
+`desktop` and `bar`. Merge commits are not checked.
 
 ## Licence
 

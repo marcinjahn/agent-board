@@ -29,7 +29,7 @@ cargo nextest run --locked --workspace
 A subject is `type(scope)!: text`, at most 72 characters, with no full stop; the scope and the `!` of
 a breaking change may be left out (`scripts/check-commit-subjects <base> <head>`). Types: `feat fix
 docs refactor perf test build ci chore revert`. Scopes: `page server cli core session-host install
-views docs ci deps desktop bar`.
+views docs ci deps desktop bar`. Merge commits are not checked.
 
 ## Hard rules
 

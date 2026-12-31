@@ -47,9 +47,9 @@ The reading view has four copy controls, which work over plain HTTP too:
 - "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
   then marks the action done on the board.
 - In the head of the sheet of a task or a phase of an [initiative](initiatives.md#what-the-section-shows), a
-  short form such as `P86 T21` or `P86` with a copy glyph copies one line that names the step to any
-  session: `Phase 86, Task 21: Mends After The Look (initiative example-initiative)`, or for a
-  phase `Phase 86: Usage on the Page (initiative example-initiative)`. It reads "Copied" for a
+  short form such as `P47 T13` or `P47` with a copy glyph copies one line that names the step to any
+  session: `Phase 47, Task 13: Labels On The Drawers (initiative example-initiative)`, or for a
+  phase `Phase 47: Search in the Catalogue (initiative example-initiative)`. It reads "Copied" for a
   moment, or "Not copied" after a copy that failed.
 
 The items that stand for [dialogs open in a session's terminal](sessions.md#dialogs-on-the-board) come first
