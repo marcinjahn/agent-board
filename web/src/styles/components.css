@@ -1453,13 +1453,20 @@
   }
 
   .state-line > .state-held > .state-room {
+    --mark-room: calc(10px + var(--space-2));
     box-sizing: border-box;
     width: max-content;
     /* Words that are wider than the line stay wider by the least that counts, which sends the room of
        the figure to the next line, as the words do after the first read. */
     max-width: calc(100cqi + 0.02px);
-    /* The mark with its gap. */
-    padding-inline-start: calc(10px + var(--space-2));
+    padding-inline-start: var(--mark-room);
+  }
+
+  /* The words break in exactly the width that they have after the first read, without the least by
+     which their box is wider. The percentage keeps this limit out of the width that the box takes
+     from them. */
+  .state-line > .state-held > .state-room > .parts-line {
+    max-width: min(100%, calc(100cqi - var(--mark-room)));
   }
 
   /* No figure is shown over the kept board, so what the line has left is for the age. */
