@@ -171,6 +171,36 @@ async fn the_launcher_is_given_the_settings_words() {
 }
 
 #[tokio::test]
+async fn the_launcher_is_given_the_model_of_the_settings_for_the_program() {
+    for (location, window, program_words) in [
+        (
+            StartLocation::Cage(CageMode::default()),
+            false,
+            "'--mode' 'auto' '--mount-cwd' '--' '--model' 'sonnet[1m]' '--' '/deploy-hub'",
+        ),
+        (
+            StartLocation::Host,
+            true,
+            "'--model' 'sonnet[1m]' '--' '/deploy-hub'",
+        ),
+    ] {
+        let desk = HubDesk::starting_hubs_as(|hub, _| {
+            hub.location = location;
+            hub.open_window = window;
+            hub.model = Some("sonnet[1m]".to_owned());
+        });
+
+        start_hub(&desk).await;
+
+        let command = desk.launched(1).await.command;
+        let id = launcher_option(&command, "--resumed-start").expect("a start id");
+        let no_window = if window { "" } else { " '--no-terminal'" };
+        let words = format!("'--resumed-start' '{id}'{no_window} '--' {program_words}");
+        assert!(command.ends_with(&words), "{command}\n{words}");
+    }
+}
+
+#[tokio::test]
 async fn a_start_is_recorded_without_its_prompt_and_directory_which_is_no_recent_one() {
     let desk = HubDesk::starting_hubs();
     start_hub(&desk).await;

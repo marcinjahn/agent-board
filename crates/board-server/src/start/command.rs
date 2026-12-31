@@ -54,6 +54,8 @@ pub(crate) enum Given {
     /// The first prompt of a deploy hub.
     Hub {
         prompt: String,
+        /// The model the hub is set to run on, if it is set to one.
+        model: Option<String>,
         /// The start this is, as for a conversation.
         start: StartId,
     },
@@ -73,6 +75,13 @@ impl Given {
         match self {
             Self::Prompt(prompt) | Self::Hub { prompt, .. } => Some(prompt),
             Self::Nothing | Self::Conversation { .. } => None,
+        }
+    }
+
+    fn model(&self) -> Option<&str> {
+        match self {
+            Self::Hub { model, .. } => model.as_deref(),
+            Self::Nothing | Self::Prompt(_) | Self::Conversation { .. } => None,
         }
     }
 }
@@ -126,6 +135,9 @@ pub(crate) fn launcher_words(
                 words.push("--".to_owned());
             }
         }
+    }
+    if let Some(model) = given.model() {
+        words.extend(["--model".to_owned(), model.to_owned()]);
     }
     if let Some(prompt) = given.prompt() {
         words.extend(["--".to_owned(), prompt.to_owned()]);
@@ -340,6 +352,7 @@ mod tests {
         let id = start.as_str().to_owned();
         let given = Given::Hub {
             prompt: "/deploy-hub".to_owned(),
+            model: None,
             start,
         };
         let host = words_given("/srv/project", StartLocation::Host, &given);
@@ -356,6 +369,35 @@ mod tests {
     }
 
     #[test]
+    fn the_model_of_a_hub_is_given_to_its_program_ahead_of_the_prompt() {
+        let given = Given::Hub {
+            prompt: "/deploy-hub".to_owned(),
+            model: Some("sonnet[1m]".to_owned()),
+            start: StartId::random().unwrap(),
+        };
+        let host = words_given("/srv/project", StartLocation::Host, &given);
+        let cage = words_given("/srv/project", StartLocation::Cage(CageMode::Auto), &given);
+
+        assert_eq!(
+            strs(&host)[10..],
+            ["--model", "sonnet[1m]", "--", "/deploy-hub"]
+        );
+        assert_eq!(
+            strs(&cage)[10..],
+            [
+                "--mode",
+                "auto",
+                "--mount-cwd",
+                "--",
+                "--model",
+                "sonnet[1m]",
+                "--",
+                "/deploy-hub",
+            ]
+        );
+    }
+
+    #[test]
     fn without_a_window_only_the_launcher_is_told_that_it_has_no_terminal() {
         let resumed = Given::Conversation {
             sid: "s-1".to_owned(),
@@ -363,6 +405,7 @@ mod tests {
         };
         let hub = Given::Hub {
             prompt: "/deploy-hub".to_owned(),
+            model: Some("sonnet".to_owned()),
             start: StartId::random().unwrap(),
         };
         for given in [Given::Nothing, Given::Prompt("go".to_owned()), resumed, hub] {

@@ -52,6 +52,7 @@ impl StartRequest {
             location: settings.location,
             given: Given::Hub {
                 prompt: settings.prompt.clone(),
+                model: settings.model.clone(),
                 start,
             },
             window: Some(settings.open_window),

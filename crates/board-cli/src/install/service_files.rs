@@ -55,6 +55,9 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_DEPLOY_HUB_LOCATION=cage
 # The mode of its cage: auto, default, accept-edits, plan, dont-ask or bypass.
 #AGENT_BOARD_DEPLOY_HUB_MODE=auto
+# The model of a deploy hub the board starts, as `claude --model` takes it. Unset: the model claude
+# picks itself.
+#AGENT_BOARD_DEPLOY_HUB_MODEL=
 # The first prompt it is given.
 #AGENT_BOARD_DEPLOY_HUB_PROMPT=/deploy-hub
 # Whether it opens in a terminal window on this desktop, whatever AGENT_BOARD_START_WINDOW says: on
@@ -382,6 +385,7 @@ WantedBy=default.target
             "#AGENT_BOARD_DEPLOY_HUB_DIRECTORY=",
             "#AGENT_BOARD_DEPLOY_HUB_LOCATION=cage",
             "#AGENT_BOARD_DEPLOY_HUB_MODE=auto",
+            "#AGENT_BOARD_DEPLOY_HUB_MODEL=",
             "#AGENT_BOARD_DEPLOY_HUB_PROMPT=/deploy-hub",
             "#AGENT_BOARD_DEPLOY_HUB_WINDOW=off",
         ] {

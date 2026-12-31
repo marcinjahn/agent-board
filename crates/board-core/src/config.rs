@@ -56,6 +56,7 @@ const TAG_EDGE: &str = "AGENT_BOARD_TAG_EDGE";
 pub const DEPLOY_HUB_DIRECTORY: &str = "AGENT_BOARD_DEPLOY_HUB_DIRECTORY";
 const DEPLOY_HUB_LOCATION: &str = "AGENT_BOARD_DEPLOY_HUB_LOCATION";
 const DEPLOY_HUB_MODE: &str = "AGENT_BOARD_DEPLOY_HUB_MODE";
+const DEPLOY_HUB_MODEL: &str = "AGENT_BOARD_DEPLOY_HUB_MODEL";
 const DEPLOY_HUB_PROMPT: &str = "AGENT_BOARD_DEPLOY_HUB_PROMPT";
 const DEPLOY_HUB_WINDOW: &str = "AGENT_BOARD_DEPLOY_HUB_WINDOW";
 const DEPLOY_FOLLOW: &str = "AGENT_BOARD_DEPLOY_FOLLOW";
@@ -66,6 +67,9 @@ const DEFAULT_TERMINAL: &str = "alacritty -e";
 const DEFAULT_AWAY_AFTER: Duration = Duration::from_mins(2);
 const LONGEST_AWAY_AFTER: Duration = Duration::from_hours(24);
 const DEFAULT_DEPLOY_HUB_PROMPT: &str = "/deploy-hub";
+const LONGEST_MODEL_NAME: usize = 256;
+/// What a model's name may hold besides ASCII letters and digits.
+const MODEL_NAME_PUNCTUATION: &str = "-_.:/@[]";
 const DEFAULT_USAGE_COMMAND: &str = "cswap";
 const DEFAULT_USAGE_REFRESH_MINUTES: u32 = 5;
 /// `cswap` answers from its own cache for 3 minutes, so reading more often brings nothing new.
@@ -113,6 +117,13 @@ pub enum ConfigError {
     InvalidDeployHubMode { variable: String, value: String },
     #[error("{variable} must be on or off, got {value:?}")]
     InvalidDeployHubWindow { variable: String, value: String },
+    #[error(
+        "{variable} must be a model name or alias of at most {max} ASCII letters, digits and \
+         {marks}, starting with a letter or digit, got {value:?}",
+        max = LONGEST_MODEL_NAME,
+        marks = MODEL_NAME_PUNCTUATION
+    )]
+    InvalidDeployHubModel { variable: String, value: String },
     #[error(
         "the home directory is unknown, so the default state or projects directory cannot be placed"
     )]
@@ -398,6 +409,8 @@ pub struct DeployHubSettings {
     pub location: StartLocation,
     /// Its first prompt.
     pub prompt: String,
+    /// The model it runs on, a name or alias; `None` to leave that to the program.
+    pub model: Option<String>,
     /// Whether it opens in a terminal window, whatever the other sessions do.
     pub open_window: bool,
 }
@@ -410,6 +423,7 @@ impl DeployHubSettings {
             directory: None,
             location: StartLocation::Cage(CageMode::default()),
             prompt: DEFAULT_DEPLOY_HUB_PROMPT.to_owned(),
+            model: None,
             open_window: false,
         }
     }
@@ -433,6 +447,11 @@ impl DeployHubSettings {
                     parse_deploy_hub_location(location, mode)
                 })?,
             prompt: read_trimmed(settings, DEPLOY_HUB_PROMPT).unwrap_or(defaults.prompt),
+            model: settings
+                .get(DEPLOY_HUB_MODEL)
+                .filter(|model| !model.value.trim().is_empty())
+                .map(parse_deploy_hub_model)
+                .transpose()?,
             open_window: settings
                 .get(DEPLOY_HUB_WINDOW)
                 .map_or(Ok(defaults.open_window), parse_deploy_hub_window)?,
@@ -776,6 +795,24 @@ fn parse_deploy_hub_window(
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(ConfigError::InvalidDeployHubWindow { variable, value }),
+    }
+}
+
+/// The shape alone is checked, not a list of models. It starts with a letter or digit, so that the
+/// program never reads it as an option.
+fn parse_deploy_hub_model(
+    Setting { variable, value }: Setting<String>,
+) -> Result<String, ConfigError> {
+    let model = value.trim();
+    let is_model_name = model.len() <= LONGEST_MODEL_NAME
+        && model.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && model.chars().all(|character| {
+            character.is_ascii_alphanumeric() || MODEL_NAME_PUNCTUATION.contains(character)
+        });
+    if is_model_name {
+        Ok(model.to_owned())
+    } else {
+        Err(ConfigError::InvalidDeployHubModel { variable, value })
     }
 }
 
@@ -1484,6 +1521,7 @@ mod tests {
                 (DEPLOY_HUB_DIRECTORY, ""),
                 (DEPLOY_HUB_LOCATION, ""),
                 (DEPLOY_HUB_MODE, ""),
+                (DEPLOY_HUB_MODEL, " "),
                 (DEPLOY_HUB_PROMPT, " "),
                 (DEPLOY_HUB_WINDOW, ""),
             ]),
@@ -1494,6 +1532,7 @@ mod tests {
                     directory: None,
                     location: StartLocation::Cage(CageMode::Auto),
                     prompt: "/deploy-hub".to_owned(),
+                    model: None,
                     open_window: false,
                 }
             );
@@ -1513,6 +1552,7 @@ mod tests {
                 directory: Some(PathBuf::from("/home/tester/code/hub")),
                 location: StartLocation::Cage(CageMode::Plan),
                 prompt: "deploy what waits".to_owned(),
+                model: None,
                 open_window: true,
             }
         );
@@ -1524,6 +1564,54 @@ mod tests {
             deploy_hub(&[(DEPLOY_HUB_LOCATION, "cage")]).location,
             StartLocation::Cage(CageMode::Auto)
         );
+    }
+
+    #[test]
+    fn the_model_of_the_deploy_hub_is_any_name_or_alias_of_the_right_shape() {
+        let longest = "m".repeat(LONGEST_MODEL_NAME);
+        for model in [
+            "sonnet",
+            "sonnet[1m]",
+            "claude-opus-4-1-20250805",
+            "eu.vendor.model-v1:0",
+            "provider/some_model@2025",
+            "4o",
+            &longest,
+        ] {
+            let padded = format!(" {model} ");
+
+            assert_eq!(
+                deploy_hub(&[(DEPLOY_HUB_MODEL, &padded)]).model.as_deref(),
+                Some(model)
+            );
+        }
+    }
+
+    #[test]
+    fn a_model_of_the_deploy_hub_of_the_wrong_shape_is_a_configuration_error() {
+        let too_long = "m".repeat(LONGEST_MODEL_NAME + 1);
+        for value in [
+            "-sonnet",
+            "--dangerously-skip-permissions",
+            "[1m]",
+            "sonnet 1m",
+            "\"sonnet\"",
+            "it's",
+            "sonnet;true",
+            "sonnet\nopus",
+            "sonnét",
+            &too_long,
+        ] {
+            assert_eq!(
+                load(&[(DEPLOY_HUB_MODEL, value)])
+                    .expect_err("not the shape of a model")
+                    .to_string(),
+                format!(
+                    "{DEPLOY_HUB_MODEL} must be a model name or alias of at most 256 ASCII \
+                     letters, digits and -_.:/@[], starting with a letter or digit, got {value:?}"
+                )
+            );
+        }
     }
 
     #[test]

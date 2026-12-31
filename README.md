@@ -1765,8 +1765,8 @@ says what is missing, a request is kept, and its sender is told that no hub can 
 #### Settings of the deploys
 
 In the environment file (see [The board service](#the-board-service)). A wrong value of a hub's
-directory, location, mode or window, or of `AGENT_BOARD_DEPLOY_FOLLOW`, stops the server with a
-configuration error.
+directory, location, mode, model or window, or of `AGENT_BOARD_DEPLOY_FOLLOW`, stops the server
+with a configuration error.
 
 | Setting                            | What it says                                                                             | Default                 |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------- |
@@ -1774,9 +1774,13 @@ configuration error.
 | `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` | The directory a hub is started in, absolute or from `~`.                                 | None: no hub is started |
 | `AGENT_BOARD_DEPLOY_HUB_LOCATION`  | `cage` or `host`.                                                                        | `cage`                  |
 | `AGENT_BOARD_DEPLOY_HUB_MODE`      | The mode of its cage: `auto`, `default`, `accept-edits`, `plan`, `dont-ask` or `bypass`. | `auto`                  |
+| `AGENT_BOARD_DEPLOY_HUB_MODEL`     | Its model, a name or alias as `claude --model` takes it.                                 | Claude Code's own       |
 | `AGENT_BOARD_DEPLOY_HUB_PROMPT`    | Its first prompt.                                                                        | `/deploy-hub`           |
 | `AGENT_BOARD_DEPLOY_HUB_WINDOW`    | `on` or `off`: whether it opens in a window, whatever `AGENT_BOARD_START_WINDOW` says.   | `off`                   |
 | `AGENT_BOARD_DEPLOY_FOLLOW`        | `1` or `0`: whether the deployments of the queue are followed on GitHub.                 | `1`                     |
+
+The model is that of the hubs the board starts: a hub you start by hand keeps its session's model,
+and a running hub is not changed. Restart the board after changing the setting.
 
 #### Who may do what
 

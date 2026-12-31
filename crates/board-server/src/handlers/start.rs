@@ -356,6 +356,7 @@ mod tests {
             location: StartLocation::Cage(CageMode::Auto),
             given: Given::Hub {
                 prompt: "/deploy-hub".to_owned(),
+                model: None,
                 start: StartId::random().unwrap(),
             },
             window: Some(false),
