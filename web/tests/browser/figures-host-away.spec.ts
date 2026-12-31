@@ -246,6 +246,36 @@ for (const where of ["the list", "a session"] as const)
     expect(await standing(), "the host is back").toEqual(before);
   });
 
+test("the usage tells its age while the host is away, and no more once it is back", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  const { page } = await openWithFigures(context, sessions);
+  if (isMobile) await backToList(page);
+  const part = partOf(page, isMobile);
+  /* The phone's line has the age in the place of the count of the other accounts. */
+  const age = part.locator(isMobile ? ".usage-rest" : ".usage-age").first();
+  const AGE = /just now|\sago/;
+  await expect(part).toContainText("62%");
+  await expect(part).not.toContainText(AGE);
+  await page.clock.pauseAt(Date.now() + 60_000);
+
+  host.stop();
+  await poll(page);
+  await expect(age).toHaveText(AGE);
+
+  await page.clock.fastForward("05:00");
+  await page.clock.runFor(30 * SECOND);
+  await expect(age).toHaveText(/\d+\s+min\s+ago/);
+  await expect(part).toContainText("62%");
+
+  host.start();
+  await poll(page);
+  await expect(part).not.toContainText(AGE);
+});
+
 test("a proxy's 404 in the host's place does not outlast the host's return", async ({
   context,
   host,

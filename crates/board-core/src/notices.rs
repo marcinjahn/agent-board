@@ -83,6 +83,10 @@ pub enum Subject {
     DeployFailed,
     DeployAsks,
     DeployNeedsHub,
+    /// A deployment that needs a hub to be merged.
+    DeployReadyNeedsHub,
+    DeployGateNeedsHub,
+    DeployFailureNeedsHub,
     DeployNoteUnread,
     HubToAccept,
 }
@@ -104,17 +108,27 @@ impl Subject {
         }
     }
 
-    /// What a call of the deployments is of, `None` for a kind that is not known here.
-    fn of_call(kind: &str) -> Option<Self> {
+    /// What a call of the deployments is of, `None` for a kind that is not known here. `needs`
+    /// is what a call for a missing hub says the hub is needed for, empty where it says nothing.
+    fn of_call(kind: &str, needs: &str) -> Option<Self> {
         Some(match kind {
             "held" => Self::DeployHeld,
             "failed" => Self::DeployFailed,
             "asks" => Self::DeployAsks,
-            "needs_hub" => Self::DeployNeedsHub,
+            "needs_hub" => Self::of_missing_hub(needs),
             "note_unread" => Self::DeployNoteUnread,
             "accept" => Self::HubToAccept,
             _ => return None,
         })
+    }
+
+    fn of_missing_hub(needs: &str) -> Self {
+        match needs {
+            "ready_to_merge" => Self::DeployReadyNeedsHub,
+            "gate" => Self::DeployGateNeedsHub,
+            "failed" => Self::DeployFailureNeedsHub,
+            _ => Self::DeployNeedsHub,
+        }
     }
 
     const fn heading(self) -> &'static str {
@@ -133,6 +147,9 @@ impl Subject {
             Self::DeployFailed => "Deploy failed",
             Self::DeployAsks => "Deploy needs you",
             Self::DeployNeedsHub => "Deploy needs a hub",
+            Self::DeployReadyNeedsHub => "Needs a hub: ready to merge",
+            Self::DeployGateNeedsHub => "Needs a hub: a gate waits",
+            Self::DeployFailureNeedsHub => "Needs a hub: a run failed",
             Self::DeployNoteUnread => "This hub does not read notes",
             Self::HubToAccept => "A session says it is the deploy hub",
         }
@@ -399,7 +416,7 @@ fn notice_of_call(call: &Value) -> Option<Notice> {
     if key.is_empty() {
         return None;
     }
-    let of = Subject::of_call(str_of(call.get("kind")))?;
+    let of = Subject::of_call(str_of(call.get("kind")), str_of(call.get("needs")))?;
     Some(Notice {
         sid: DEPLOYS.to_owned(),
         title: non_empty_or(deployment_of(call), DEPLOYS_TITLE),

@@ -250,6 +250,9 @@ pub struct Call {
     pub repo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<u64>,
+    /// The entry's [`needs`](EntryView::needs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Need>,
 }
 
 /// What a pull request's own item tells of its deployment.
@@ -535,6 +538,7 @@ impl DeployQueue {
             id: None,
             repo: None,
             number: None,
+            needs: None,
         });
         let entries = answer.entries.iter().filter_map(|view| {
             let is_asked_elsewhere = view
@@ -551,6 +555,7 @@ impl DeployQueue {
                 id: Some(entry.id.clone()),
                 repo: Some(entry.repo.clone()),
                 number: entry.number,
+                needs: view.needs,
             })
         });
         accept.into_iter().chain(entries).collect()

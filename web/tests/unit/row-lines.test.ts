@@ -19,7 +19,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 const wordsOf = ({ parts }: RowLine) =>
-  parts.map((part) => partWords(part).replaceAll("\u00a0", " "));
+  parts.map((part) => partWords(part, Date.now()).replaceAll("\u00a0", " "));
 
 const words = (item: StoredItem, again = false) =>
   wordsOf(

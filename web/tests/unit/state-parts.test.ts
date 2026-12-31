@@ -49,7 +49,7 @@ function stateOf(fields: Fields, facts: Partial<StateFacts> = {}): ShownState {
 
 /* With plain spaces, as they are read. */
 const said = (parts: LinePart[]) =>
-  parts.map((part) => partWords(part).replaceAll("\u00a0", " "));
+  parts.map((part) => partWords(part, Date.now()).replaceAll("\u00a0", " "));
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });

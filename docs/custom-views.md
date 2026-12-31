@@ -449,8 +449,12 @@ when. For a deploy hub:
 
 ```markdown
 - `agent-board deployment --help` lists the verbs.
-- Declare yourself the hub once: `agent-board deployment hub --notes`. Say `--notes` only if you
-  read the user's deploy notes as the next lines say.
+- Declare yourself the hub once: `agent-board deployment hub --notes --lines`. Say `--notes` only if
+  you read the user's deploy notes, and `--lines` only if you act on the board's lines about your
+  deployments, both as the next lines say. A declaration without one of them takes it back.
+- `Board: ready to merge: <PR URL> (deployment <row id>)`: the pull request can be merged.
+  `gate waiting: <run URL>` and `run failed: <run URL>` name a run that waits for an approval or
+  failed, and `finished: <PR URL>` a deployment that is done. You need not watch GitHub for these.
 - A message `Board: deploy requested: <PR URL> (deployment <row id>)` asks for the deployment of that
   one pull request. Read `agent-board deployment show <row id>` before you start on it, and after
   `note changed` and `go on`: it has the user's deploy note and the signals they gave.
@@ -647,13 +651,16 @@ are the entries of the deploy queue, one for each pull request or workflow run t
 production, and the page draws them in its place Deploys, not on a session's page. No board stores
 them. The API shows them as items of kind `deploy` on the board of the last hub.
 
-- Declaration: `agent-board deployment hub`, with `--notes` by a hub that reads deploy notes;
-  `--none` takes it back. Its `label` is "Deploy hub". A hub that was taken back stays taken back
+- Declaration: `agent-board deployment hub`, with `--notes` by a hub that reads deploy notes and
+  `--lines` by one that is to be typed what happens to its deployments, once it is the accepted hub
+  (the rules are in [internals.md](internals.md#deploy-lines-and-waits)); `--none` takes it back.
+  Its `label` is "Deploy hub". A hub that was taken back stays taken back
   after `/clear`. A session that declares it works on the queue once it is the accepted hub: the
   user presses "Accept" for it, or the board started it.
 - Commands: `agent-board deployment` with `hub`, `add`, `show`, `state`, `hold`, `run`, `note`,
-  `list` and `find`. `agent-board deployment --help` prints them with their arguments. `hub` and
-  `find` are for any session, the rest for the accepted hub. `agent-board item` refuses a row.
+  `list`, `find` and `wait`. `agent-board deployment --help` prints them with their arguments. `hub`,
+  `find` and `wait` are for any session, the rest for the accepted hub. `agent-board item` refuses a
+  row.
 - Rules: `crates/board-core/src/deploy_queue/` and, for what a deployment is,
   `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
   `/api/sessions/<sid>/deployments`.

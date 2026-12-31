@@ -237,6 +237,48 @@ test("the form for a deploy stays open with its note while the host is away, and
   ]);
 });
 
+test("a time left and a running step stand still while the host is away, and go on after", async ({
+  context,
+  host,
+  queue,
+  sessions,
+}) => {
+  await sessions.add();
+  const startedAt = new Date(Date.now() - 40_000).toISOString();
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      eta: new Date(Date.now() + 20 * 60_000).toISOString(),
+      runs: [{ jobs: [{ name: "Ship", state: "running", startedAt }] }],
+    }),
+  ];
+  const { page } = await openFirst(context, "/#deploys");
+  const row = entryRow(page, 41);
+  const left = row.locator(".deploy-left");
+  const steps = row.locator(".deploy-steps .visually-hidden");
+  await expect(left).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await poll(page);
+
+  stop(host, queue);
+  await poll(page);
+  await expectHeld(page.locator("#deploys-start-hub"));
+  const said = async () => [
+    await left.textContent(),
+    await steps.textContent(),
+  ];
+  const atReading = await said();
+
+  await page.clock.fastForward("05:00");
+  await page.clock.runFor(30_000);
+  expect(await said(), "minutes later").toEqual(atReading);
+
+  start(host, queue);
+  await poll(page);
+  await expect(left).not.toHaveText(atReading[0]!);
+  await expect(steps).not.toHaveText(atReading[1]!);
+});
+
 /** Leaves on the device what a page at the deploys keeps there. */
 async function keepDeploys(
   context: BrowserContext,

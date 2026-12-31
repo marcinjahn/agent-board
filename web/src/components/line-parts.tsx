@@ -2,6 +2,7 @@
 
 import type { ComponentChildren } from "preact";
 
+import { boardNow } from "../kept-clock.ts";
 import { lineWords, partPieces, partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 
@@ -10,8 +11,8 @@ type DrawnPart = LinePart & {
   drawn?: ComponentChildren;
 };
 
-function PartWords({ part }: { part: LinePart }) {
-  const { before, held } = partPieces(part);
+function PartWords({ part, now }: { part: LinePart; now: number }) {
+  const { before, held } = partPieces(part, now);
   return (
     <>
       {before}
@@ -22,7 +23,11 @@ function PartWords({ part }: { part: LinePart }) {
 
 /* The parts as one text, which ends in dots where it is longer than its line. */
 export function CutParts({ parts }: { parts: readonly LinePart[] }) {
-  const words = parts.map(partWords).filter(Boolean).join(" · ");
+  const now = boardNow();
+  const words = parts
+    .map((part) => partWords(part, now))
+    .filter(Boolean)
+    .join(" · ");
   return (
     <span class="cut-parts" title={words}>
       {words}
@@ -33,13 +38,14 @@ export function CutParts({ parts }: { parts: readonly LinePart[] }) {
 /* The separators are drawn by the style sheet and a part may have no room, so a screen reader gets
    all the parts in one text of its own. */
 export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
+  const now = boardNow();
   return (
     <span class="parts-line">
-      <span class="visually-hidden">{lineWords(parts)}</span>
+      <span class="visually-hidden">{lineWords(parts, now)}</span>
       <span class="line-parts" aria-hidden="true">
         {parts.map((part, index) => {
-          const words = <PartWords part={part} />;
-          return partWords(part) ? (
+          const words = <PartWords part={part} now={now} />;
+          return partWords(part, now) ? (
             <span
               key={index}
               class={

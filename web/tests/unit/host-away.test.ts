@@ -9,6 +9,7 @@ import { Note } from "../../src/components/note.tsx";
 import {
   AWAY_NOTE,
   awayLine,
+  countedAt,
   keptAge,
   START_COMMAND,
 } from "../../src/rules/host-away.ts";
@@ -58,6 +59,22 @@ test("the kept board's age goes on with the clock", () => {
 
 test("a board that was read has no age", () => {
   assert.strictEqual(keptAge(null), "");
+});
+
+test("what counts on a reading stands at it while the host is away, and goes on after", () => {
+  const counted = (minutes: number, isAway: boolean, readAt: number | null) =>
+    countedAt(READ_AT + minutes * MINUTE, isAway, readAt);
+  assert.strictEqual(counted(0, true, READ_AT), READ_AT);
+  assert.strictEqual(counted(5, true, READ_AT), READ_AT);
+  /* The host answers again, with a reading of the seventh minute. */
+  assert.strictEqual(
+    counted(8, false, READ_AT + 7 * MINUTE),
+    READ_AT + 8 * MINUTE,
+  );
+});
+
+test("what was never read counts to the real time", () => {
+  assert.strictEqual(countedAt(READ_AT, true, null), READ_AT);
 });
 
 test("the line says what does not answer and how old the page is, and nothing while all is well", () => {

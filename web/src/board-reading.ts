@@ -3,6 +3,7 @@
 import { hashTarget, takeAddressedItem } from "./address.ts";
 import { drawHostAway, inputsNow } from "./control-view.ts";
 import { followDeploys, readDeploys } from "./deploys-reading.ts";
+import { drawnWithoutHost } from "./kept-clock.ts";
 import { hideNeedsYouCount, showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
 import { leaveSession } from "./open-session.ts";
@@ -19,6 +20,7 @@ import {
   closeOverlays,
   closeSheets,
   drawControl,
+  drawTimeLabels,
   hideStartForm,
   setNote,
 } from "./page.tsx";
@@ -103,6 +105,8 @@ export function poll(): void {
       BoardStore.offline.value = true;
       setNote(AWAY_NOTE);
       drawHostAway();
+      /* The times stand still at the last reading from now on. */
+      keepPlace(drawTimeLabels);
     })
     .then(() => {
       BoardStore.polling.value = false;
@@ -195,6 +199,7 @@ function showBoard(text: string, settle?: () => void): void {
     ended.length > 0 || endedTags.length > 0 || endedSilences.length > 0;
   if (!changed && !settle && !settled && !BoardStore.offline.value) return;
   keepPlace(() => {
+    const stoodStill = drawnWithoutHost();
     for (const [key] of ended) drop(RowStore.pending, key);
     for (const [sid] of endedTags) drop(RowStore.pendingTags, sid);
     for (const [sid] of endedSilences) drop(RowStore.pendingSilences, sid);
@@ -209,6 +214,8 @@ function showBoard(text: string, settle?: () => void): void {
     } else if (ended.length) readItems();
     if (settle) settle();
     if (changed || settle || settled) requestRedraw();
+    /* A board that says nothing new does not have the times counted on by itself. */
+    if (stoodStill) drawTimeLabels();
   });
 }
 

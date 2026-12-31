@@ -137,8 +137,10 @@ async function newestTimeline(
   if (signal.aborted) return false;
   const pages = timeline && (await pagesUnder(timeline, path, signal));
   if (signal.aborted) return false;
-  if (timeline && pages) take(timeline, pages);
-  else take({ state: "failed" }, []);
+  if (timeline && pages) {
+    StepWorkStore.timelineReadAt.value = Date.now();
+    take(timeline, pages);
+  } else take({ state: "failed" }, []);
   return !!pages;
 }
 

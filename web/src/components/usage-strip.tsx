@@ -7,6 +7,7 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 
 import { NOT_REACHED } from "../host-reached.ts";
+import { drawnWithoutHost } from "../kept-clock.ts";
 import type { MachineReply } from "../payloads.ts";
 import type { Answered } from "../rules/answered.ts";
 import {
@@ -95,7 +96,7 @@ function HostAway() {
 /* Says its times anew whenever `timeLabels` is another. */
 function Accounts(_: { timeLabels: number }) {
   const places = useMedia(THREE_ACCOUNTS) ? 3 : 2;
-  const part = usagePart(usage.value, Date.now());
+  const part = usagePart(usage.value, Date.now(), drawnWithoutHost());
   if (part.kind === "nothing") return null;
   if (part.kind === "quiet")
     return (

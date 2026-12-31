@@ -591,6 +591,156 @@ test("the sheet of an entry shows its runs and lines, and sends a line again", a
     .toEqual([{ path: "/api/deploys/ferry-41/resend", body: {} }]);
 });
 
+async function expectNoSidewaysScrollOf(page: Page, ...parts: string[]) {
+  for (const part of ["html", "#page-pane", ...parts]) {
+    const { width, visibleWidth } = await scrollOf(page.locator(part));
+    expect(width, part).toBeLessThanOrEqual(visibleWidth);
+  }
+}
+
+const RUN_URL = "https://github.com/harbour/ferry-times/actions/runs/9";
+
+test("the sheet lists the lines about GitHub, and who waits as the way to the session", async ({
+  page,
+  queue,
+  isMobile,
+  keptSession: { sid, title },
+}) => {
+  const at = "2026-03-02T09:30:00Z";
+  queue.hub = { state: "running", needing: 0, canStart: false, lines: true };
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      lines: [
+        { kind: "ready_to_merge", state: "confirmed", at },
+        {
+          kind: "gate_waiting",
+          state: "unconfirmed",
+          at: "2026-03-02T09:31:00Z",
+          url: RUN_URL,
+        },
+      ],
+      waiting: [{ sid, title, for: "deployed", since: at }],
+      can: ["resend"],
+    }),
+  ];
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys/ferry-41");
+
+  const sheet = entrySheet(page);
+  await expect(sheet).toContainText("Ready to merge: received");
+  await expect(sheet).toContainText("Gate waiting: sent, but not confirmed");
+  await expect(
+    sheet.getByRole("link", { name: "Gate waiting" }),
+  ).toHaveAttribute("href", RUN_URL);
+  await expect(sheet.getByRole("link", { name: "Ready to merge" })).toHaveCount(
+    0,
+  );
+  await expect(
+    sheet.getByRole("button", { name: "Send again", exact: true }),
+  ).toHaveCount(1);
+  await expect(sheet).toContainText("waits for deployed");
+  await expectNoSidewaysScrollOf(page, "#deploy-entry");
+
+  await sheet.getByRole("button", { name: title, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#${sid}$`));
+});
+
+test("an entry that needs a hub says for what, with the start of one at hand", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  queue.hub = { state: "none", needing: 3, canStart: true };
+  queue.entries = (["ready_to_merge", "gate", "failed"] as const).map(
+    (needs, index) =>
+      deployEntry(41 + index, {
+        section: "waiting",
+        waits: "needs_hub",
+        needs,
+      }),
+  );
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys");
+
+  const waiting = page.locator("#deploys-waiting");
+  for (const words of ["ready to merge", "a gate waits", "a run failed"])
+    await expect(waiting).toContainText("Needs a hub: " + words);
+  await expect(
+    place(page).getByRole("button", { name: "Start a hub" }),
+  ).toBeVisible();
+  await expectNoSidewaysScrollOf(page, "#deploys-place");
+});
+
+test("a followed pull request is listed under the queue, with no press", async ({
+  page,
+  queue,
+  isMobile,
+  keptSession: { sid, title },
+}) => {
+  queue.entries = [deployEntry(41)];
+  queue.followed = [
+    {
+      url: pullUrl(47),
+      owner: "harbour",
+      repo: "ferry-times",
+      number: 47,
+      title: "Add a quay",
+      standing: { kind: "deploying", job: "Build" },
+      runs: [
+        {
+          url: RUN_URL,
+          name: "Release",
+          jobs: [{ name: "Build", state: "running" }],
+        },
+      ],
+      waiting: [{ sid, title, for: "deployed", since: "2026-03-02T09:00:00Z" }],
+    },
+  ];
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys");
+
+  const followed = page.locator("#deploys-followed");
+  await expect(place(page)).toContainText(
+    "Not queued: followed for a waiting session",
+  );
+  await expect(followed).toContainText("Add a quay");
+  await expect(followed).toContainText("ferry-times#47");
+  await expect(followed).toContainText("GitHub: Build is running");
+  await expect(followed).toContainText("waits for deployed");
+  await expect(followed.getByRole("button")).toHaveText([title]);
+  await expectNoSidewaysScrollOf(page, "#deploys-place");
+
+  await followed.getByRole("button", { name: title, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#${sid}$`));
+});
+
+test("a hub without lines changes nothing, and unknown words stand as written", async ({
+  page,
+  queue,
+}) => {
+  queue.hub = { state: "running", needing: 0, canStart: false };
+  queue.entries = [
+    deployEntry(41, {
+      section: "waiting",
+      waits: "needs_hub",
+      needs: "resting",
+      lines: [
+        { kind: "requested", state: "confirmed", at: "2026-03-02T09:01:00Z" },
+        { kind: "resting", state: "lost", at: "2026-03-02T09:02:00Z" },
+      ],
+    }),
+  ];
+  await page.goto("/#deploys/ferry-41");
+
+  const sheet = entrySheet(page);
+  await expect(sheet).toContainText("It needs a hub.");
+  await expect(sheet).toContainText("Request: received");
+  await expect(sheet).toContainText("resting: lost");
+  await expect(sheet).not.toContainText("Who waits");
+  await expect(page.locator("#deploys-followed")).toHaveCount(0);
+});
+
 const minutesFromNow = (minutes: number) =>
   new Date(Date.now() + minutes * 60000).toISOString();
 

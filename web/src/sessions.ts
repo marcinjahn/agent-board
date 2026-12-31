@@ -1,6 +1,7 @@
 /* What the stores say of the sessions: which there are, which have a row, what each shows and how
    much of it waits for the user. */
 
+import { boardNow } from "./kept-clock.ts";
 import type { Item, Session } from "./payloads.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
@@ -285,7 +286,7 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
     needsYou: needsYou(session).length,
     ...waitingCount(session),
     deliveries: deliveries.filter((delivery) => delivery !== null),
-    now: Date.now(),
+    now: boardNow(),
   });
 }
 

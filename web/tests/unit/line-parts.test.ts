@@ -1,16 +1,18 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import {
-  lineWords,
-  partPieces,
-  partWords,
-  sameParts,
-  saysTime,
-} from "../../src/rules/line-parts.ts";
+import * as LineParts from "../../src/rules/line-parts.ts";
+import type { LinePart } from "../../src/rules/line-parts.ts";
+
+const { sameParts, saysTime } = LineParts;
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 const SIX_MINUTES_AGO = "2026-01-01T11:54:00Z";
+
+/* The words as said at the stood time of the test. */
+const partWords = (part: LinePart) => LineParts.partWords(part, Date.now());
+const partPieces = (part: LinePart) => LineParts.partPieces(part, Date.now());
+const lineWords = (parts: LinePart[]) => LineParts.lineWords(parts, Date.now());
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -56,6 +58,24 @@ test("a part is worded anew each time, as its time passes", () => {
   partWords(part);
   vi.setSystemTime(NOW + 60_000);
   assert.strictEqual(partWords(part), "Working for\u00a07\u00a0min");
+});
+
+test("what lasts is counted to the given time, what was is told by the real one", () => {
+  const lasting = { text: "Working", since: SIX_MINUTES_AGO };
+  const past = { text: "Finished", at: SIX_MINUTES_AGO };
+  const words = (counted: number) => [
+    LineParts.partWords(lasting, counted),
+    LineParts.partWords(past, counted),
+  ];
+  vi.setSystemTime(NOW + 4 * 60_000);
+  assert.deepStrictEqual(words(NOW), [
+    "Working for\u00a06\u00a0min",
+    "Finished 10\u00a0min\u00a0ago",
+  ]);
+  assert.deepStrictEqual(words(Date.now()), [
+    "Working for\u00a010\u00a0min",
+    "Finished 10\u00a0min\u00a0ago",
+  ]);
 });
 
 test("a part without a time that can be read keeps its text", () => {

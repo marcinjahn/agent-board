@@ -4,6 +4,7 @@
 import { Component, createRef } from "preact";
 import type { RefObject } from "preact";
 
+import { boardNow } from "../kept-clock.ts";
 import { openDeploys, openFromList } from "../open-session.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
 import type { DeploysRow } from "../rules/deploys.ts";
@@ -180,7 +181,7 @@ function DeploysButton({
   deploys: DeploysRow;
   buttonRef: ButtonRef;
 }) {
-  const words = lineWords(parts);
+  const words = lineWords(parts, boardNow());
   return (
     <button
       ref={buttonRef}

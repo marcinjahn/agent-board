@@ -3,19 +3,23 @@
 
 import type {
   DeployEntry,
+  DeployFollowed,
   DeployHub,
   DeployJob,
   DeployLine,
   DeployOffer,
+  DeployReading,
   DeployRun,
   DeploysReply,
   DeploysSummary,
   DeployStanding,
+  DeployWaiter,
   Item,
   Session,
 } from "../payloads.ts";
 import { pullRef } from "./item-rules.ts";
 import type { LinePart } from "./line-parts.ts";
+import { needsHubWords } from "./needs-hub.ts";
 import { str } from "./notification-rules.ts";
 import type { RowMark } from "./row-marks.ts";
 import {
@@ -234,18 +238,20 @@ export function deployRef({
   return number === null ? repo : repo + "#" + number;
 }
 
-export function deployTitle(target: DeployTarget): string {
+export function deployTitle(
+  target: Pick<DeployTarget, "repo" | "number"> & { title?: string | null },
+): string {
   return target.title || deployRef(target);
 }
 
 /* What the entry waits for, in a sentence; "" where its state says it all. */
-export function waitWords({ waits, hold }: DeployEntry): string {
+export function waitWords({ waits, hold, needs }: DeployEntry): string {
   if (hold) return "Waiting for your signal before: " + hold.before;
   switch (waits) {
     case "asks":
       return "The hub asks about it.";
     case "needs_hub":
-      return "It needs a hub.";
+      return needsHubWords(needs) || "It needs a hub.";
     case "note_unread":
       return (
         "This hub does not read notes. Deploy without the note, or start a hub whose skill reads " +
@@ -327,7 +333,10 @@ const TELLING = [["running", "waiting_approval"], ["queued"], ["failed"]];
 
 /* The jobs of the one run that tells most, of which a row has room for one line; null where none was
    read. */
-export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
+export function stepsLine(
+  entry: Pick<DeployEntry, "runs" | "finishedAt">,
+  now: number,
+): StepsLine | null {
   const run = leadingRun(entry.runs);
   if (!run) return null;
   const { jobs, attachedBy } = run;
@@ -428,7 +437,10 @@ function timesOf({ state, startedAt, finishedAt }: DeployJob): Times {
 }
 
 /* GitHub is no longer read for a finished entry, so nothing in it goes on. */
-function countedTo({ finishedAt }: DeployEntry, now: number): number {
+function countedTo(
+  { finishedAt }: Pick<DeployEntry, "finishedAt">,
+  now: number,
+): number {
   return instant(finishedAt) ?? now;
 }
 
@@ -439,7 +451,11 @@ function lasted({ startedAt, finishedAt }: Times, until: number): number {
 }
 
 /* When it began and ended and how long that was; "" where it has no start. */
-function timesWords(times: Times, entry: DeployEntry, now: number): string {
+function timesWords(
+  times: Times,
+  entry: Pick<DeployEntry, "finishedAt">,
+  now: number,
+): string {
   const { startedAt, finishedAt } = times;
   const start = startedAt && clockText(startedAt, now);
   if (!start) return "";
@@ -492,7 +508,7 @@ export function githubUrl(url: string | undefined): string | null {
 /* ---------- where it stands on GitHub ---------- */
 
 /* How long it still takes, rounded up; "" once it should have ended. */
-export function leftWords({ eta }: DeployEntry, now: number): string {
+export function leftWords({ eta }: DeployReading, now: number): string {
   const end = instant(eta);
   if (end === null || end <= now) return "";
   const minutes = Math.ceil((end - now) / 60000);
@@ -504,22 +520,40 @@ export function disagreement(entry: DeployEntry, now: number): string | null {
   return entry.disagrees ? standingLine(entry, now, ROW_TEXT) : null;
 }
 
+/* What a row says of a followed pull request, of which no hub says anything. */
+export function followedStanding(
+  followed: DeployFollowed,
+  now: number,
+): string | null {
+  return onGithub(followed, now, ROW_TEXT);
+}
+
 function standingLine(
   entry: DeployEntry,
   now: number,
   longest: number,
 ): string | null {
-  const { standing, state, disagrees } = entry;
-  if (!standing) return null;
-  const words = "GitHub: " + standingWords(entry, standing, now, longest);
-  return disagrees
+  const { state, disagrees } = entry;
+  const words = onGithub(entry, now, longest);
+  return words && disagrees
     ? `The hub says ${deployChip(state)[1].toLowerCase()} · ${words}`
     : words;
 }
 
 /* `longest` is the length to which a name from the repository is cut. */
+function onGithub(
+  reading: DeployReading,
+  now: number,
+  longest: number,
+): string | null {
+  const { standing } = reading;
+  return standing
+    ? "GitHub: " + standingWords(reading, standing, now, longest)
+    : null;
+}
+
 function standingWords(
-  { pull, firstDeployment }: DeployEntry,
+  { pull, firstDeployment }: DeployReading,
   { kind, job, environment, at }: DeployStanding,
   now: number,
   longest: number,
@@ -555,13 +589,17 @@ function standingWords(
   }
 }
 
-/* Why what is shown of GitHub is not renewed; null while it is. */
+/* Why what is shown of GitHub is not renewed; null while it is, and once the time that the sentence
+   would name has passed. */
 export function notReadWords(
-  { notRead }: DeployEntry,
+  { notRead }: DeployReading,
   now: number,
 ): string | null {
   if (!notRead) return null;
   const { why, until } = notRead;
+  const end = instant(until);
+  const isPause = why === "limit" || why === "slowed";
+  if (isPause && end !== null && end <= now) return null;
   const clock = until && clockText(until, now);
   const notUntil =
     "GitHub is not read " + (clock ? "until " + clock : "for now") + ": ";
@@ -586,7 +624,7 @@ export function notReadWords(
 
 /* Whether the cause keeps the board from reading any entry. A pause that GitHub asked for has an end
    and stops every read until then; without one it is over, and only this entry was turned away. */
-function stopsAllReads({ notRead }: DeployEntry): boolean {
+function stopsAllReads({ notRead }: DeployReading): boolean {
   if (!notRead) return false;
   const { why, until } = notRead;
   return why === "limit" || why === "no_login" || (why === "slowed" && !!until);
@@ -594,27 +632,35 @@ function stopsAllReads({ notRead }: DeployEntry): boolean {
 
 /* What is said once above the lists, each cause once. */
 export function notReadOfAll(
-  entries: readonly DeployEntry[],
+  readings: readonly DeployReading[],
   now: number,
 ): string[] {
-  const words = entries
+  const words = readings
     .filter(stopsAllReads)
-    .flatMap((entry) => notReadWords(entry, now) ?? []);
+    .flatMap((reading) => notReadWords(reading, now) ?? []);
   return [...new Set(words)];
 }
 
 /* What a row says of its own: nothing where the cause is said above the lists. */
-export function notReadOfRow(entry: DeployEntry, now: number): string | null {
-  return stopsAllReads(entry) ? null : notReadWords(entry, now);
+export function notReadOfRow(
+  reading: DeployReading,
+  now: number,
+): string | null {
+  return stopsAllReads(reading) ? null : notReadWords(reading, now);
 }
 
-/* What the sheet says of the entry on GitHub, each in a line of its own. */
-export function githubLines(entry: DeployEntry, now: number): string[] {
+/* What the sheet says of the entry on GitHub, each in a line of its own. `counted` is the time to
+   which its facts are kept, `now` the real one. */
+export function githubLines(
+  entry: DeployEntry,
+  counted: number,
+  now: number,
+): string[] {
   const { readAt, firstDeployment, ambiguous, runs } = entry;
   const read = readAt && agoInSeconds(readAt);
   const lines = [
-    standingLine(entry, now, Infinity),
-    mergeWords(entry, now),
+    standingLine(entry, counted, Infinity),
+    mergeWords(entry, counted),
     notReadWords(entry, now),
     read && "Read from GitHub " + read + ".",
     firstDeployment &&
@@ -705,14 +751,16 @@ export type DeployTarget = Pick<
 /* A request that was sent and that the queue does not show yet. */
 export type DeployRequest = DeployTarget & { note: string | null; at: string };
 
-export type QueueShown = Pick<DeploysReply, "entries" | "offers"> & {
+type Queued = Pick<DeploysReply, "entries" | "offers" | "followed">;
+
+export type QueueShown = Queued & {
   /** The requests for which the queue has no entry. */
   requested: DeployRequest[];
 };
 
 /* The queue as it is once the server has taken the requests, which are kept by their address. */
 export function withRequests(
-  { entries, offers }: Pick<DeploysReply, "entries" | "offers">,
+  { entries, offers, followed }: Queued,
   requests: Record<string, DeployRequest>,
 ): QueueShown {
   const queued = new Set(entries.map(({ url }) => url));
@@ -722,6 +770,7 @@ export function withRequests(
       asked(entry.url) ? renewed(entry, requests[entry.url]) : entry,
     ),
     offers: offers.filter(({ url }) => !asked(url)),
+    ...(followed && { followed: followed.filter(({ url }) => !asked(url)) }),
     requested: Object.values(requests).filter(({ url }) => !queued.has(url)),
   };
 }
@@ -798,6 +847,10 @@ const LINE_KIND: Record<string, string> = {
   note_changed: "Changed note",
   go_on: "Go on",
   called_off: "Call off",
+  ready_to_merge: "Ready to merge",
+  gate_waiting: "Gate waiting",
+  run_failed: "Run failed",
+  finished: "Finished",
 };
 
 const LINE_STATE: Record<string, string> = {
@@ -815,6 +868,12 @@ export function lineWords({ kind, state }: DeployLine): {
     what: Object.hasOwn(LINE_KIND, kind) ? LINE_KIND[kind] : kind,
     delivery: Object.hasOwn(LINE_STATE, state) ? LINE_STATE[state] : state,
   };
+}
+
+/* ---------- the sessions that wait ---------- */
+
+export function waitsForWords(waiter: DeployWaiter): string {
+  return "waits for " + waiter.for;
 }
 
 /* ---------- the note ---------- */

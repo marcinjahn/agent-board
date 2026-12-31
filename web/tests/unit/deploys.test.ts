@@ -3,6 +3,7 @@ import { describe, test } from "vitest";
 
 import type {
   DeployEntry,
+  DeployFollowed,
   DeployHub,
   DeployJob,
   DeployLine,
@@ -42,10 +43,13 @@ import {
   runWords,
   sectionsOf,
   stepsLine,
+  followedStanding,
+  waitsForWords,
   waitWords,
   withRequests,
 } from "../../src/rules/deploys.ts";
 import type { Step } from "../../src/rules/deploys.ts";
+import { countedAt } from "../../src/rules/host-away.ts";
 import { clockText } from "../../src/rules/time-ago.ts";
 
 const NOW = Date.parse("2026-03-04T12:00:00Z");
@@ -299,8 +303,84 @@ describe("what an entry waits for", () => {
     assert.strictEqual(waitWords(entry({ waits })), words);
   });
 
+  test.each([
+    ["ready_to_merge", "Needs a hub: ready to merge"],
+    ["gate", "Needs a hub: a gate waits"],
+    ["failed", "Needs a hub: a run failed"],
+    ["resting", "It needs a hub."],
+  ])("says what a hub is needed for: %s", (needs, words) => {
+    assert.strictEqual(waitWords(entry({ waits: "needs_hub", needs })), words);
+  });
+
   test("is not worked out where the server names nothing", () => {
     assert.strictEqual(waitWords(entry({ state: "needs_you" })), "");
+  });
+});
+
+test.each([
+  ["merged", "waits for merged"],
+  ["deployed", "waits for deployed"],
+  ["resting", "waits for resting"],
+])("a session that waits for %s is told as that", (point, words) => {
+  const waiter = { sid: "a", for: point, since: "2026-03-04T11:00:00Z" };
+  assert.strictEqual(waitsForWords(waiter), words);
+});
+
+test("a followed pull request says where it stands, with no word of a hub", () => {
+  const followed: DeployFollowed = {
+    url: "https://github.com/harbour/ferry-times/pull/14",
+    owner: "harbour",
+    repo: "ferry-times",
+    number: 14,
+    waiting: [],
+  };
+  assert.strictEqual(followedStanding(followed, NOW), null);
+  assert.strictEqual(deployTitle(followed), "ferry-times#14");
+  assert.strictEqual(
+    followedStanding(
+      { ...followed, standing: { kind: "deploying", job: "Build" } },
+      NOW,
+    ),
+    "GitHub: Build is running",
+  );
+});
+
+describe("a deployment whose host is away", () => {
+  const ship: DeployJob = {
+    name: "Ship",
+    state: "running",
+    startedAt: "2026-03-04T11:59:20Z",
+  };
+  const shipping = entry({
+    eta: "2026-03-04T12:04:00Z",
+    runs: [{ jobs: [ship] }],
+  });
+  const said = (minutes: number, isAway: boolean, readAt: number) => {
+    const now = countedAt(NOW + minutes * 60_000, isAway, readAt);
+    return [
+      leftWords(shipping, now),
+      stepsLine(shipping, now)?.sentence,
+      jobWords(ship, shipping, now),
+    ];
+  };
+  const startedAt = clockText(ship.startedAt!, NOW);
+  const atReading = [
+    "about 4 min left",
+    "Steps: Ship, running, 40 s.",
+    `since ${startedAt}, 40 s`,
+  ];
+
+  test("stands at its last reading, minutes later too", () => {
+    assert.deepStrictEqual(said(0, false, NOW), atReading);
+    assert.deepStrictEqual(said(0, true, NOW), atReading);
+    assert.deepStrictEqual(said(30, true, NOW), atReading);
+  });
+
+  test("counts on once the host answers again", () => {
+    const [left, sentence, words] = said(3, false, NOW + 2 * 60_000);
+    assert.strictEqual(left, "about 1 min left");
+    assert.notStrictEqual(sentence, atReading[1]);
+    assert.notStrictEqual(words, atReading[2]);
   });
 });
 
@@ -502,6 +582,8 @@ test("a link goes to GitHub alone", () => {
 describe("where an entry stands on GitHub", () => {
   const at = "2026-03-04T10:42:00Z";
   const clock = clockText(at, NOW);
+  const until = "2026-03-04T12:05:00Z";
+  const untilClock = clockText(until, NOW);
 
   test.each<[string, DeployEntry["eta"], string]>([
     ["is rounded up", "2026-03-04T12:03:10Z", "about 4 min left"],
@@ -527,7 +609,7 @@ describe("where an entry stands on GitHub", () => {
     [{ kind: "done", at }, `all runs succeeded ${clock}`],
     [{ kind: "resting" }, "resting"],
   ])("is worded for %j", (standing, words) => {
-    assert.deepStrictEqual(githubLines(entry({ standing }), NOW), [
+    assert.deepStrictEqual(githubLines(entry({ standing }), NOW, NOW), [
       "GitHub: " + words,
     ]);
   });
@@ -547,7 +629,7 @@ describe("where an entry stands on GitHub", () => {
       standing: { kind: "done", at },
       firstDeployment: true,
     });
-    assert.deepStrictEqual(githubLines(first, NOW), [
+    assert.deepStrictEqual(githubLines(first, NOW, NOW), [
       `GitHub: all runs found succeeded ${clock}`,
       "First deployment: no expected steps. Runs started by other runs may be missing until the " +
         "hub attaches them.",
@@ -562,6 +644,7 @@ describe("where an entry stands on GitHub", () => {
         runs: [{ name: "Release", attachedBy: "guess" }],
       }),
       NOW,
+      NOW,
     );
     assert.deepStrictEqual(words, [
       `Merged ${clock} as 0123456.`,
@@ -572,22 +655,22 @@ describe("where an entry stands on GitHub", () => {
   });
 
   test("has nothing to say without a reading", () => {
-    assert.deepStrictEqual(githubLines(entry(), NOW), []);
+    assert.deepStrictEqual(githubLines(entry(), NOW, NOW), []);
     assert.strictEqual(notReadWords(entry(), NOW), null);
   });
 
   test.each<[NonNullable<DeployEntry["notRead"]>, string]>([
     [
-      { why: "limit", until: at },
-      `GitHub is not read until ${clock}: the hourly limit is nearly used.`,
+      { why: "limit", until },
+      `GitHub is not read until ${untilClock}: the hourly limit is nearly used.`,
     ],
     [
       { why: "limit" },
       "GitHub is not read for now: the hourly limit is nearly used.",
     ],
     [
-      { why: "slowed", until: at },
-      `GitHub is not read until ${clock}: it turned the last read away.`,
+      { why: "slowed", until },
+      `GitHub is not read until ${untilClock}: it turned the last read away.`,
     ],
     [{ why: "refused" }, "GitHub refused the last read."],
     [{ why: "timeout" }, "GitHub did not answer the last read in time."],
@@ -599,9 +682,9 @@ describe("where an entry stands on GitHub", () => {
   });
 
   test.each<[NonNullable<DeployEntry["notRead"]>, boolean]>([
-    [{ why: "limit", until: at }, true],
+    [{ why: "limit", until }, true],
     [{ why: "no_login" }, true],
-    [{ why: "slowed", until: at }, true],
+    [{ why: "slowed", until }, true],
     [{ why: "slowed" }, false],
     [{ why: "refused" }, false],
     [{ why: "timeout" }, false],
@@ -619,8 +702,21 @@ describe("where an entry stands on GitHub", () => {
     },
   );
 
+  test.each<"limit" | "slowed">(["limit", "slowed"])(
+    "says nothing of a pause (%s) once the time that it would name has passed",
+    (why) => {
+      const stopped = entry({ notRead: { why, until } });
+      const end = Date.parse(until);
+      assert.notStrictEqual(notReadWords(stopped, end - 1), null);
+      assert.strictEqual(notReadWords(stopped, end), null);
+      assert.deepStrictEqual(notReadOfAll([stopped], end), []);
+      assert.strictEqual(notReadOfRow(stopped, end), null);
+      assert.deepStrictEqual(githubLines(stopped, NOW, end), []);
+    },
+  );
+
   test("says above the lists each cause once, whoever carries it", () => {
-    const limit = entry({ notRead: { why: "limit", until: at } });
+    const limit = entry({ notRead: { why: "limit", until } });
     const login = entry({ notRead: { why: "no_login" } });
     const refused = entry({ notRead: { why: "refused" } });
     assert.deepStrictEqual(notReadOfAll([], NOW), []);
@@ -701,6 +797,10 @@ test.each<[DeployLine["kind"], DeployLine["state"], string, string]>([
   ["note_changed", "sent", "Changed note", "sent, not confirmed yet"],
   ["go_on", "confirmed", "Go on", "received"],
   ["called_off", "unconfirmed", "Call off", "sent, but not confirmed"],
+  ["ready_to_merge", "confirmed", "Ready to merge", "received"],
+  ["gate_waiting", "sent", "Gate waiting", "sent, not confirmed yet"],
+  ["run_failed", "unconfirmed", "Run failed", "sent, but not confirmed"],
+  ["finished", "due", "Finished", "not sent yet"],
   ["resting", "lost", "resting", "lost"],
 ])("a line %s that is %s is worded", (kind, state, what, delivery) => {
   const line = { kind, state, at: "2026-03-04T11:00:00Z" };
@@ -755,6 +855,22 @@ describe("a request that the queue does not show yet", () => {
     assert.deepStrictEqual(entries, [entry()]);
     assert.deepStrictEqual(offers, [offer(14)]);
     assert.deepStrictEqual(requested, [asked]);
+  });
+
+  test("takes its pull request out of the followed ones", () => {
+    const asked = request(13);
+    const followed = [13, 14].map((number) => ({
+      url: request(number).url,
+      owner: "harbour",
+      repo: "ferry-times",
+      number,
+      waiting: [],
+    }));
+    const shown = withRequests(
+      { entries: [], offers: [], followed },
+      { [asked.url]: asked },
+    );
+    assert.deepStrictEqual(shown.followed, [followed[1]]);
   });
 
   test("renews the entry of its pull request, with nothing of the deploy before", () => {

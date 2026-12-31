@@ -5,6 +5,7 @@ import { Component, createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 
+import { timelineNow } from "../kept-clock.ts";
 import {
   lacksEarlier,
   takeOverRows,
@@ -88,7 +89,7 @@ export class StepTimeline extends Component<{ timeLabels: number }> {
     if (work?.timeline.state !== "told") return null;
     const timeline = withEarlier(work.timeline.answer, work.earlierPages);
     if (!timeline.lines.length) return null;
-    const now = Date.now();
+    const now = timelineNow();
     this.rows = takeOverRows(this.rows, timelineRows(timeline, now));
     return (
       <section class="step-work">

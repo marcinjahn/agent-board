@@ -186,6 +186,11 @@ test("what lasts is said from a minute on, in one unit, rounded down and without
     [95 * HOUR, "for\u00a03\u00a0d"],
   ];
   for (const [seconds, text] of expected)
-    assert.strictEqual(lasting(after(-seconds)), text, `${seconds} s`);
-  for (const none of ["", "soon"]) assert.strictEqual(lasting(none), "");
+    assert.strictEqual(
+      lasting(after(-seconds), Date.now()),
+      text,
+      `${seconds} s`,
+    );
+  for (const none of ["", "soon"])
+    assert.strictEqual(lasting(none, Date.now()), "");
 });

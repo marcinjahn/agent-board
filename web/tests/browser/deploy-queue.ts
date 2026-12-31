@@ -3,6 +3,7 @@ import type { BrowserContext, Page, Route } from "@playwright/test";
 import { BoardReplies, type BoardReply } from "./board-replies";
 import type {
   DeployEntry,
+  DeployFollowed,
   DeployHub,
   DeployOffer,
   DeploysReply,
@@ -62,6 +63,7 @@ export class DeployQueue {
   hub: DeployHub = { state: "none", needing: 0, canStart: true };
   entries: DeployEntry[] = [];
   offers: DeployOffer[] = [];
+  followed: DeployFollowed[] = [];
   /** Whether the server knows of a queue at all. */
   known = true;
   /** Why the queue cannot be read, or "". */
@@ -131,9 +133,9 @@ export class DeployQueue {
   }
 
   #reply(): DeploysReply {
-    const { hub, entries, offers } = this;
-    const stamp = JSON.stringify([hub, entries, offers]);
-    return { stamp, hub, entries, offers };
+    const { hub, entries, offers, followed } = this;
+    const stamp = JSON.stringify([hub, entries, offers, followed]);
+    return { stamp, hub, entries, offers, followed };
   }
 
   #summary(): DeploysSummary {

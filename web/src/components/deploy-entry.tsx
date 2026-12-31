@@ -14,6 +14,7 @@ import {
   saveNote,
 } from "../deploys-presses.ts";
 import { focusIfSeen } from "../focus.ts";
+import { deploysNow } from "../kept-clock.ts";
 import { closeEntry } from "../opened-deploy.ts";
 import type { DeployEntry, DeployJob, DeployRun } from "../payloads.ts";
 import {
@@ -42,6 +43,7 @@ import {
   RunState,
   SessionButton,
   TimeLeft,
+  Waiter,
 } from "./deploy-parts.tsx";
 import { hostHeld } from "./host-held.ts";
 import { OutsideLink, SafeLink, Since } from "./row-parts.tsx";
@@ -148,6 +150,7 @@ function EntryContent({ entry }: { entry: DeployEntry }) {
       <Runs entry={entry} />
       <Signals entry={entry} />
       <Lines entry={entry} />
+      <Waiting entry={entry} />
     </>
   );
 }
@@ -268,7 +271,7 @@ function ReadRun({
   entry: DeployEntry;
 }) {
   const { url, stage, jobs } = run;
-  const words = runWords(run, entry, Date.now());
+  const words = runWords(run, entry, deploysNow());
   return (
     <li class="deploy-read-run">
       <div class="row">
@@ -292,7 +295,7 @@ function ReadRun({
 
 function Job({ job, entry }: { job: DeployJob; entry: DeployEntry }) {
   const { name, state, url } = job;
-  const words = jobWords(job, entry, Date.now());
+  const words = jobWords(job, entry, deploysNow());
   const isFailed = state === "failed";
   const isOpenedBelow = isFailed && !!githubUrl(url);
   return (
@@ -324,7 +327,7 @@ function GithubLink({ url, label }: { url?: string; label: string }) {
 }
 
 function OnGithub({ entry }: { entry: DeployEntry }) {
-  const lines = githubLines(entry, Date.now());
+  const lines = githubLines(entry, deploysNow(), Date.now());
   if (!lines.length) return null;
   return (
     <Part title="On GitHub">
@@ -353,11 +356,12 @@ function Lines({ entry }: { entry: DeployEntry }) {
   if (!lines.length && !resendable(entry)) return null;
   return (
     <Part title="Typed to the hub">
-      {lines.map((line) => {
+      {lines.map((line, index) => {
         const { what, delivery } = lineWords(line);
         return (
-          <li key={line.kind + line.at}>
-            {what}: {delivery} <Since iso={line.at} />
+          <li key={index}>
+            <GithubLink url={line.url} label={what} />: {delivery}{" "}
+            <Since iso={line.at} />
           </li>
         );
       })}
@@ -374,6 +378,19 @@ function Lines({ entry }: { entry: DeployEntry }) {
           </button>
         </li>
       )}
+    </Part>
+  );
+}
+
+function Waiting({ entry: { waiting } }: { entry: DeployEntry }) {
+  if (!waiting?.length) return null;
+  return (
+    <Part title="Who waits">
+      {waiting.map((waiter) => (
+        <li key={waiter.sid + waiter.for} class="row">
+          <Waiter waiter={waiter} />
+        </li>
+      ))}
     </Part>
   );
 }

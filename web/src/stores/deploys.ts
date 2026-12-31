@@ -17,6 +17,9 @@ export const opened = signal<string | null>(null);
 /* The last queue that was read, which stays when a later read fails. */
 export const answer = signal<DeploysReply | null>(null);
 
+/* When the queue was last read with success, though it said nothing new. */
+export const readAt = signal<number | null>(null);
+
 /* Why the last read failed, or "". */
 export const readFailed = signal("");
 

@@ -7,8 +7,14 @@ import { useRef } from "preact/hooks";
 import { queueShown } from "../deploy-form.ts";
 import { acceptHub, startHub } from "../deploys-presses.ts";
 import { hostReached, whyNotReached } from "../host-reached.ts";
+import { deploysNow } from "../kept-clock.ts";
 import { openEntry } from "../opened-deploy.ts";
-import type { DeployEntry, DeployHub, DeployOffer } from "../payloads.ts";
+import type {
+  DeployEntry,
+  DeployFollowed,
+  DeployHub,
+  DeployOffer,
+} from "../payloads.ts";
 import { keepPlace } from "../place.ts";
 import {
   claimWords,
@@ -17,6 +23,7 @@ import {
   deployRef,
   deployTitle,
   disagreement,
+  followedStanding,
   hubLine,
   lastRun,
   notReadOfAll,
@@ -41,6 +48,7 @@ import {
   hasPresses,
   SessionButton,
   TimeLeft,
+  Waiter,
 } from "./deploy-parts.tsx";
 import { DeploySteps } from "./deploy-steps.tsx";
 import {
@@ -104,7 +112,7 @@ function NoQueue({ children }: { children: ComponentChildren }) {
 }
 
 function Hub({ hub }: { hub: DeployHub }) {
-  const { words, start, trouble } = hubLine(hub, Date.now());
+  const { words, start, trouble } = hubLine(hub, deploysNow());
   const { sid } = hub;
   return (
     <>
@@ -141,14 +149,21 @@ function Queue({
   entries,
   offers,
   requested,
+  followed = [],
   toAccept,
 }: QueueShown & { toAccept: HubToAccept | undefined }) {
   const { waiting, underWay, deployed } = sectionsOf({ entries });
-  if (!entries.length && !offers.length && !requested.length && !toAccept)
+  if (
+    !entries.length &&
+    !offers.length &&
+    !requested.length &&
+    !followed.length &&
+    !toAccept
+  )
     return <NoQueue>Nothing is queued</NoQueue>;
   return (
     <div class="deploys-queue">
-      {notReadOfAll(entries, Date.now()).map((words) => (
+      {notReadOfAll([...entries, ...followed], Date.now()).map((words) => (
         <p key={words} class="hint deploys-not-read">
           {words}
         </p>
@@ -175,6 +190,16 @@ function Queue({
           ))}
           {requested.map((request) => (
             <RequestRow key={request.url} request={request} />
+          ))}
+        </ListGroup>
+      )}
+      {followed.length > 0 && (
+        <ListGroup
+          id="deploys-followed"
+          label="Not queued: followed for a waiting session"
+        >
+          {followed.map((pull) => (
+            <FollowedRow key={pull.url} followed={pull} />
           ))}
         </ListGroup>
       )}
@@ -213,11 +238,11 @@ function EntryRow({
   strong?: boolean;
 }) {
   const { hold, note, hubNote, question, requestedBy, waits } = entry;
-  const now = Date.now();
+  const now = deploysNow();
   const steps = stepsLine(entry, now);
   const run = steps ? null : lastRun(entry);
   const contradicted = disagreement(entry, now);
-  const notRead = notReadOfRow(entry, now);
+  const notRead = notReadOfRow(entry, Date.now());
   const presses = rowPressesOf(entry);
   const pressable = hasPresses(entry, presses);
   const said = !!(hold || note || hubNote || question || waits);
@@ -300,6 +325,40 @@ function OfferRow({ offer }: { offer: DeployOffer }) {
   );
 }
 
+/* A pull request that is not in the queue, so there is nothing to open or to press. */
+function FollowedRow({ followed }: { followed: DeployFollowed }) {
+  const now = deploysNow();
+  const steps = stepsLine({ runs: followed.runs ?? [] }, now);
+  const standing = followedStanding(followed, now);
+  const notRead = notReadOfRow(followed, Date.now());
+  return (
+    <PlainRow
+      name={deployTitle(followed)}
+      line={
+        <>
+          <span class="row">
+            <TimeLeft entry={followed} />
+            {steps?.guess && (
+              <span class="deploy-guess" aria-hidden="true">
+                {steps.guess}
+              </span>
+            )}
+            <span class="grouped-ref">{deployRef(followed)}</span>
+          </span>
+          {steps && <DeploySteps line={steps} />}
+          {standing && <span class="grouped-line-words">{standing}</span>}
+          {notRead && <span class="grouped-line-words">{notRead}</span>}
+          {followed.waiting.map((waiter) => (
+            <span key={waiter.sid + waiter.for} class="row">
+              <Waiter waiter={waiter} />
+            </span>
+          ))}
+        </>
+      }
+    />
+  );
+}
+
 /* A request that the queue does not show yet, so there is nothing to open. */
 function RequestRow({ request }: { request: DeployRequest }) {
   return (
@@ -362,7 +421,7 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
 function DeployedRow({ entry }: { entry: DeployEntry }) {
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, deployRowId(entry.id));
-  const contradicted = disagreement(entry, Date.now());
+  const contradicted = disagreement(entry, deploysNow());
   return (
     <ListRow
       rowRef={ref}

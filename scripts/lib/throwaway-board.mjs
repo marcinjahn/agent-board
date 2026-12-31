@@ -56,6 +56,7 @@ const GITHUB_STAND_INS = {
  * @property {{name: string, phases: object[]}} [initiative] a phase's `tasks`, `splitStartedAt` and
  *   `now` go to its `TASKS.json`, its other keys to `PHASES.json`
  * @property {boolean} [ended]
+ * @property {object[]} [waits] the deployments it waits for, as its board holds them
  * @property {number} [updated] how many minutes ago its board was last written; else its place in
  *   the list
  */
@@ -302,12 +303,14 @@ class ThrowawayBoard {
    *
    * @param {object} queue as the file holds it
    * @param {object} [readings] what was read of GitHub, as its file holds it
+   * @param {object} [lines] what the hub was told of those readings, as its file holds it
    */
-  async restartWithDeployQueue(queue, readings) {
+  async restartWithDeployQueue(queue, readings, lines) {
     await this.stopServer();
     this.#writePrivate("deploy-queue.json", { version: 1, queue });
     if (readings)
       this.#writePrivate("deploy-readings.json", { version: 1, readings });
+    if (lines) this.#writePrivate("deploy-lines.json", { version: 1, lines });
     await this.startServer();
     await this.#untilTitled();
   }
@@ -495,6 +498,7 @@ class ThrowawayBoard {
         items: {},
         deliveries: {},
         link,
+        ...(session.waits && { deploymentWaits: session.waits }),
       }),
     );
     writeFile(

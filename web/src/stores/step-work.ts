@@ -70,3 +70,6 @@ export type StepWork = {
 
 /* Null while no sheet is open whose work is asked for. */
 export const work = signal<StepWork | null>(null);
+
+/* When the timeline was last read with success, though it said nothing new. */
+export const timelineReadAt = signal<number | null>(null);

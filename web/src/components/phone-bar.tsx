@@ -6,6 +6,7 @@ import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
+import { boardNow } from "../kept-clock.ts";
 import { awayLine } from "../rules/host-away.ts";
 import type { AwayLine } from "../rules/host-away.ts";
 import { partWords } from "../rules/line-parts.ts";
@@ -240,7 +241,7 @@ function TitleContent({
           </span>
         ) : (
           <span class="bar-label" id="bar-label">
-            {label && partWords(label)}
+            {label && partWords(label, boardNow())}
           </span>
         )}
         {session && <HeadFigure {...session} />}

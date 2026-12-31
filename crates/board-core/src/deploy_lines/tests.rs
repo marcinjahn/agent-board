@@ -10,7 +10,9 @@ use crate::deploy_follow::{DeployReadings, Failure, Outcome};
 use crate::deploy_queue::test_support::{
     ENDED, HUB, Hub, RUNNING, accept, facts, owners, queue_with_hub, request,
 };
-use crate::deploy_queue::{Action, DeploysAnswer, DueLine, HubFacts, LineState, ShownKind, Waits};
+use crate::deploy_queue::{
+    Action, Call, DeploysAnswer, DueLine, HubFacts, LineState, ShownKind, Waits,
+};
 use crate::deployments::RowState;
 
 const NEXT_HUB: &str = "next-hub-session";
@@ -113,11 +115,17 @@ impl Board {
             .answer(&facts(hub, &owners(), at(second)))
     }
 
-    fn call_keys(&self, second: i64) -> Vec<String> {
+    fn calls(&self, second: i64) -> Vec<Call> {
         let owners = owners();
         let facts = facts(ENDED, &owners, at(second));
-        let summary = self.deployments().summary(&facts, &[]).unwrap();
-        summary.calls.into_iter().map(|call| call.key).collect()
+        self.deployments().summary(&facts, &[]).unwrap().calls
+    }
+
+    fn call_keys(&self, second: i64) -> Vec<String> {
+        self.calls(second)
+            .into_iter()
+            .map(|call| call.key)
+            .collect()
     }
 
     fn accept_next_hub(&mut self, takes_lines: bool, second: i64) {
@@ -369,6 +377,7 @@ fn without_a_hub_the_owner_is_called_once_for_each_event() {
         keys,
         [format!("needs_hub:{ID}:{requested}:ready_to_merge:{since}")]
     );
+    assert_eq!(json!(board.calls(3))[0]["needs"], "ready_to_merge");
     assert!(!board.update(4));
     assert_eq!(board.call_keys(60), keys);
     let answer = board.answer(ENDED, 4);

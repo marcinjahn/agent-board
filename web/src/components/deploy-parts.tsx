@@ -5,14 +5,21 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { askDeploy, deployAgain, isAsked } from "../deploy-form.ts";
 import { askEntry, pressEntry, pressKey } from "../deploys-presses.ts";
+import { deploysNow } from "../kept-clock.ts";
 import { openSession } from "../open-session.ts";
-import type { DeployEntry, DeployRun } from "../payloads.ts";
+import type {
+  DeployEntry,
+  DeployReading,
+  DeployRun,
+  DeployWaiter,
+} from "../payloads.ts";
 import {
   deployChip,
   leftWords,
   NOT_STOPPED,
   pressesOf,
   runChip,
+  waitsForWords,
   waitWords,
 } from "../rules/deploys.ts";
 import type {
@@ -23,6 +30,7 @@ import type {
   PressWords,
 } from "../rules/deploys.ts";
 import { writeFragment } from "../rules/fragment.ts";
+import { displayedTitle, sessionOf } from "../sessions.ts";
 import * as DeploysStore from "../stores/deploys.ts";
 import { hostHeld } from "./host-held.ts";
 import { FreeParagraph, RefusalLine, Since } from "./row-parts.tsx";
@@ -35,8 +43,8 @@ export function DeployState({ entry }: { entry: DeployEntry }) {
   return <ChipOf chip={deployChip(entry.state)} />;
 }
 
-export function TimeLeft({ entry }: { entry: DeployEntry }) {
-  const words = leftWords(entry, Date.now());
+export function TimeLeft({ entry }: { entry: DeployReading }) {
+  const words = leftWords(entry, deploysNow());
   return words ? <span class="deploy-left">{words}</span> : null;
 }
 
@@ -54,6 +62,20 @@ export function SessionButton({ sid, name }: { sid: string; name: string }) {
     >
       {name}
     </button>
+  );
+}
+
+/* A session that waits for a pull request, its name the way to it. */
+export function Waiter({ waiter }: { waiter: DeployWaiter }) {
+  const session = sessionOf(waiter.sid);
+  const name = session
+    ? displayedTitle(session)
+    : (waiter.title ?? "A session");
+  return (
+    <>
+      <SessionButton sid={waiter.sid} name={name} />
+      <span>{waitsForWords(waiter)}</span>
+    </>
   );
 }
 

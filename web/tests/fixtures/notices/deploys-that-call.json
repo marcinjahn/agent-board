@@ -24,7 +24,7 @@
   ],
   "deploys": {
     "stamp": "1",
-    "waiting": 8,
+    "waiting": 12,
     "underWay": 0,
     "offered": 3,
     "calls": [
@@ -58,6 +58,38 @@
         "number": 45
       },
       {
+        "key": "needs_hub:deploy-example-org-shop-48:1798538400000:ready_to_merge:1798538400000",
+        "kind": "needs_hub",
+        "id": "deploy-example-org-shop-48",
+        "repo": "shop",
+        "number": 48,
+        "needs": "ready_to_merge"
+      },
+      {
+        "key": "needs_hub:deploy-example-org-shop-49:1798538400000:gate:1798538400000",
+        "kind": "needs_hub",
+        "id": "deploy-example-org-shop-49",
+        "repo": "shop",
+        "number": 49,
+        "needs": "gate"
+      },
+      {
+        "key": "needs_hub:deploy-example-org-shop-50:1798538400000:failed:1798538400000",
+        "kind": "needs_hub",
+        "id": "deploy-example-org-shop-50",
+        "repo": "shop",
+        "number": 50,
+        "needs": "failed"
+      },
+      {
+        "key": "needs_hub:deploy-example-org-shop-51:1798538400000:of_a_newer_board:1798538400000",
+        "kind": "needs_hub",
+        "id": "deploy-example-org-shop-51",
+        "repo": "shop",
+        "number": 51,
+        "needs": "of_a_newer_board"
+      },
+      {
         "key": "note_unread:deploy-example-org-shop-46:1798538400000:hub-1",
         "kind": "note_unread",
         "id": "deploy-example-org-shop-46",
@@ -85,9 +117,7 @@
       "title": "Deploys",
       "kind": "deploy",
       "keys": ["accept:hub-2"],
-      "entries": [
-        { "key": "accept:hub-2", "id": "", "of": "hubToAccept" }
-      ],
+      "entries": [{ "key": "accept:hub-2", "id": "", "of": "hubToAccept" }],
       "heading": "A session says it is the deploy hub",
       "body": "Deploys",
       "tag": "agent-board deploys accept:hub-2",
@@ -165,6 +195,78 @@
       "tag": "agent-board deploys needs_hub:deploy-example-org-shop-45:1798538400000:",
       "view": null,
       "item": "deploy-example-org-shop-45"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #48",
+      "kind": "deploy",
+      "keys": ["needs_hub:deploy-example-org-shop-48:1798538400000:ready_to_merge:1798538400000"],
+      "entries": [
+        {
+          "key": "needs_hub:deploy-example-org-shop-48:1798538400000:ready_to_merge:1798538400000",
+          "id": "deploy-example-org-shop-48",
+          "of": "deployReadyNeedsHub"
+        }
+      ],
+      "heading": "Needs a hub: ready to merge",
+      "body": "shop #48",
+      "tag": "agent-board deploys needs_hub:deploy-example-org-shop-48:1798538400000:ready_to_merge:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-48"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #49",
+      "kind": "deploy",
+      "keys": ["needs_hub:deploy-example-org-shop-49:1798538400000:gate:1798538400000"],
+      "entries": [
+        {
+          "key": "needs_hub:deploy-example-org-shop-49:1798538400000:gate:1798538400000",
+          "id": "deploy-example-org-shop-49",
+          "of": "deployGateNeedsHub"
+        }
+      ],
+      "heading": "Needs a hub: a gate waits",
+      "body": "shop #49",
+      "tag": "agent-board deploys needs_hub:deploy-example-org-shop-49:1798538400000:gate:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-49"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #50",
+      "kind": "deploy",
+      "keys": ["needs_hub:deploy-example-org-shop-50:1798538400000:failed:1798538400000"],
+      "entries": [
+        {
+          "key": "needs_hub:deploy-example-org-shop-50:1798538400000:failed:1798538400000",
+          "id": "deploy-example-org-shop-50",
+          "of": "deployFailureNeedsHub"
+        }
+      ],
+      "heading": "Needs a hub: a run failed",
+      "body": "shop #50",
+      "tag": "agent-board deploys needs_hub:deploy-example-org-shop-50:1798538400000:failed:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-50"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #51",
+      "kind": "deploy",
+      "keys": ["needs_hub:deploy-example-org-shop-51:1798538400000:of_a_newer_board:1798538400000"],
+      "entries": [
+        {
+          "key": "needs_hub:deploy-example-org-shop-51:1798538400000:of_a_newer_board:1798538400000",
+          "id": "deploy-example-org-shop-51",
+          "of": "deployNeedsHub"
+        }
+      ],
+      "heading": "Deploy needs a hub",
+      "body": "shop #51",
+      "tag": "agent-board deploys needs_hub:deploy-example-org-shop-51:1798538400000:of_a_newer_board:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-51"
     },
     {
       "sid": "deploys",

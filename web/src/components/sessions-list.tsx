@@ -4,6 +4,7 @@ import { Component, createRef } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
 import { barStands } from "../frame.ts";
+import { boardNow } from "../kept-clock.ts";
 import { openDeploys, openFromList, toggleEnded } from "../open-session.ts";
 import { pagePane } from "../page.tsx";
 import { deploysRow } from "../rules/deploys.ts";
@@ -261,7 +262,7 @@ class Row extends Component<RowProps> {
         class="tab"
         mark={tab.mark}
         title={tab.title}
-        tip={tab.title + "\n" + lineWords(tab.parts) + ending}
+        tip={tab.title + "\n" + lineWords(tab.parts, boardNow()) + ending}
         tag={tab.tag}
         /* In its own group a paused session has the bars as its mark. */
         paused={tab.paused && tab.group === "waiting"}

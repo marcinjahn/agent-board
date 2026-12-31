@@ -20,6 +20,7 @@ import {
   pauseOf,
 } from "./paused-and-silenced.ts";
 import { DEPLOYS } from "./fragment.ts";
+import { needsHubWords } from "./needs-hub.ts";
 import { errorClause, errorLook, isStoppedOnError } from "./session-state.ts";
 import type { DeployCall, Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
@@ -54,6 +55,9 @@ type Subject =
   | "deployFailed"
   | "deployAsks"
   | "deployNeedsHub"
+  | "deployReadyNeedsHub"
+  | "deployGateNeedsHub"
+  | "deployFailureNeedsHub"
   | "deployNoteUnread"
   | "hubToAccept";
 
@@ -144,6 +148,9 @@ var HEADINGS: Record<Subject, string> = {
   deployFailed: "Deploy failed",
   deployAsks: "Deploy needs you",
   deployNeedsHub: "Deploy needs a hub",
+  deployReadyNeedsHub: needsHubWords("ready_to_merge"),
+  deployGateNeedsHub: needsHubWords("gate"),
+  deployFailureNeedsHub: needsHubWords("failed"),
   deployNoteUnread: "This hub does not read notes",
   hubToAccept: "A session says it is the deploy hub",
 };
@@ -155,6 +162,12 @@ var CALL_SUBJECTS = new Map<string, Subject>([
   ["needs_hub", "deployNeedsHub"],
   ["note_unread", "deployNoteUnread"],
   ["accept", "hubToAccept"],
+]);
+/* What a call for a missing hub is of where it says what the hub is needed for. */
+var NEED_SUBJECTS = new Map<string, Subject>([
+  ["ready_to_merge", "deployReadyNeedsHub"],
+  ["gate", "deployGateNeedsHub"],
+  ["failed", "deployFailureNeedsHub"],
 ]);
 
 function text(value: unknown): string {
@@ -380,7 +393,7 @@ function notices(sessions: NoticeSession[]): Notice[] {
    has none. */
 function noticesOfDeploys(calls: DeployCall[]): Notice[] {
   return calls.flatMap(function (call) {
-    var of = CALL_SUBJECTS.get(call.kind);
+    var of = subjectOfCall(call);
     if (!call.key || !of) return [];
     return [
       {
@@ -392,6 +405,13 @@ function noticesOfDeploys(calls: DeployCall[]): Notice[] {
       },
     ];
   });
+}
+
+function subjectOfCall(call: DeployCall): Subject | undefined {
+  var of = CALL_SUBJECTS.get(call.kind);
+  return of === "deployNeedsHub"
+    ? (NEED_SUBJECTS.get(str(call.needs)) ?? of)
+    : of;
 }
 
 /* The repository and number of the deployment a call is about, empty for a call about none. */

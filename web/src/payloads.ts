@@ -735,7 +735,12 @@ export type DeployCall = {
   id?: string;
   repo?: string;
   number?: number;
+  /** As the entry's `needs`. */
+  needs?: DeployNeed;
 };
+
+/** What something on GitHub asks a hub for while there is none. */
+export type DeployNeed = OrNewer<"ready_to_merge" | "gate" | "failed">;
 
 /** `GET /api/deploys`. */
 export type DeploysReply = {
@@ -744,6 +749,8 @@ export type DeploysReply = {
   entries: DeployEntry[];
   /** Pull requests whose session offers them for a deploy. */
   offers: DeployOffer[];
+  /** Pull requests that are not queued and are followed because a session waits for them. */
+  followed?: DeployFollowed[];
 };
 
 export type DeployHub = {
@@ -766,9 +773,12 @@ export type DeployHub = {
   problem?: string;
   /** The session that says it is the hub and waits to be accepted. */
   toAccept?: { sid: string; title?: string };
+  /** What the accepted hub declared that it reads. */
+  notes?: true;
+  lines?: true;
 };
 
-export type DeployEntry = {
+export type DeployEntry = DeployReading & {
   id: string;
   url: string;
   owner: string;
@@ -805,7 +815,32 @@ export type DeployEntry = {
   can: OrNewer<
     "note" | "go_on" | "call_off" | "give_up" | "deploy_again" | "resend"
   >[];
-  /* What was read of it on GitHub. */
+  /** What a hub is needed for, where `waits` is `needs_hub` and something on GitHub asks for one. */
+  needs?: DeployNeed;
+  /** The sessions that wait for the pull request. */
+  waiting?: DeployWaiter[];
+};
+
+/** A pull request that is followed for the sessions in `waiting`. */
+export type DeployFollowed = DeployReading & {
+  url: string;
+  owner: string;
+  repo: string;
+  number: number;
+  title?: string;
+  waiting: DeployWaiter[];
+  runs?: DeployRun[];
+};
+
+export type DeployWaiter = {
+  sid: string;
+  title?: string;
+  for: OrNewer<"merged" | "deployed">;
+  since: string;
+};
+
+/** What was read of a pull request and its deployment on GitHub. */
+export type DeployReading = {
   pull?: {
     state: OrNewer<"open" | "merged" | "closed">;
     mergeCommit?: string;
@@ -879,10 +914,21 @@ export type DeployJob = {
 
 /** A line that the board types to the hub. */
 export type DeployLine = {
-  kind: OrNewer<"requested" | "note_changed" | "go_on" | "called_off">;
+  kind: OrNewer<
+    | "requested"
+    | "note_changed"
+    | "go_on"
+    | "called_off"
+    | "ready_to_merge"
+    | "gate_waiting"
+    | "run_failed"
+    | "finished"
+  >;
   state: OrNewer<"due" | "sent" | "confirmed" | "unconfirmed">;
   at: string;
   ref?: number;
+  /** The run that a line about a gate or a failure is about. */
+  url?: string;
 };
 
 export type DeployOffer = {

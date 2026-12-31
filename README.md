@@ -676,9 +676,10 @@ would run or the kind of error. A silenced session raises none of these, and nei
 nor a stop on an error is told of while a session has a pause.
 
 [The deploys](#deploys) raise one too, apart from any session, for each thing that calls for you
-there: "Deploy waits for your signal", "Deploy failed", "Deploy needs you", "Deploy needs a hub",
-"This hub does not read notes" when a deployment has a note that the hub does not read, and "A
-session says it is the deploy hub". Its text names the repository and the number of the pull
+there: "Deploy waits for your signal", "Deploy failed", "Deploy needs you", "Deploy needs a hub" or,
+where something on GitHub asks for one, "Needs a hub: ready to merge" (or "a gate waits", "a run
+failed"), "This hub does not read notes" when a deployment has a note that the hub does not read,
+and "A session says it is the deploy hub". Its text names the repository and the number of the pull
 request, or for a session that says it is the hub reads "Deploys".
 
 Blocked sessions, ended turns and stops on an error need the [hook
@@ -1558,9 +1559,14 @@ row "Deploys" that leads there too, and says when a deployment waits for you.
 The place starts with a line on the hub, followed by:
 
 - "Waiting for you": a session to accept as the hub, then the deployments that need you. The amber
-  number counts these, except a deployment whose question already counts on its session.
+  number counts these, except a deployment whose question already counts on its session. A deployment
+  that no hub can be told about says what happened: "Needs a hub: ready to merge", "Needs a hub: a
+  gate waits" or "Needs a hub: a run failed". "Start a hub" is on the hub's line above.
 - "Offered": pull requests that sessions offer. They are not in the number.
 - "Under way", numbered in the order of the queue.
+- "Not queued: followed for a waiting session": merged pull requests that are not in the queue and
+  that the board reads because a session waits until they are deployed. It shows their steps and who
+  waits, and has no buttons for them.
 - "Deployed": the finished ones, the cancelled among them. It is folded, shows the newest five and
   has "Show more".
 
@@ -1572,11 +1578,16 @@ current step stays: where it would be cut, a number gives way. A phone shows the
 full, with what it waits for on a line of its own, and the others as marks. A deployment opens in a sheet with your note, what the
 hub says, where it stands on GitHub, the workflow runs, your signals and what was typed to the hub.
 Under each run stand its jobs, each with its state and, below, its times and the step at which it
-failed.
+failed. What was typed to the hub stands with its time and whether the hub received it; a line about
+a gate or a failed run links the run. Under "Who waits" stand the sessions that wait for the pull
+request, such as "checkout-redesign waits for deployed", and the name opens that session.
 
 What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
 and in the browser tab's title, and notifies under "Something needs you", even while the hub's
-session is silenced.
+session is silenced. A deployment that needs a hub is notified once for each thing that happens to
+it, in the words of the place: "Needs a hub: ready to merge", "Needs a hub: a gate waits" or "Needs a
+hub: a run failed". Where nothing on GitHub asks for the hub, the notification says "Deploy needs a
+hub".
 
 #### Queueing a pull request
 
@@ -1603,12 +1614,78 @@ deployment it has taken is refused, and one already there makes the deployment w
 - **Giving up and deploying again.** A failed deployment waits for you: "Give up" ends it as
   cancelled, and "Deploy again" queues it anew, at the end. A second request for a failed or
   cancelled one, such as the userscript's, does the same. A succeeded one is not queued again.
-- **Send again.** A message that the hub did not confirm is typed again only when you press "Send
-  again", or when you accept another hub.
+- **Send again.** A message that the hub did not confirm, whether of your press or of the lines
+  below, is typed again only when you press "Send again", or when you accept another hub.
 
 A request, a note, a signal or a call-off reaches the hub as a short message `Board: ...` that names
 the pull request and the deployment, typed while its session runs; the hub reads the note itself from
 the queue. A paused hub gets nothing typed: the messages wait, and no second hub is started.
+
+#### What the hub is told of a deployment
+
+An accepted hub that declared `--lines` also gets four lines, so that it need not watch GitHub
+itself. Each is typed once, when it becomes true:
+
+| Line                                               | When                                                                                                      |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `Board: ready to merge: <url> (deployment <id>)`   | The pull request is open, no draft, approved or in need of no review, and its checks pass or it has none. |
+| `Board: gate waiting: <run url> (deployment <id>)` | A job of one of its runs waits for an approval.                                                           |
+| `Board: run failed: <run url> (deployment <id>)`   | One of its runs failed.                                                                                   |
+| `Board: finished: <url> (deployment <id>)`         | The deployment is done and no later reading can take that back, and neither the hub nor you ended it.     |
+
+For a deployment with a note, `, it has a note` stands before the colon. "Ready to merge" comes again
+when a pull request stops being ready and becomes ready again. A waiting gate is told once for each
+approval that an attempt of a run waits for, a failed run once for each attempt. While a deployment is held or called off, no "ready to merge" and no "gate
+waiting" is typed; "Go on" lets them be typed again. A line that no longer holds by the time it could
+be typed is dropped. A hub that did not declare `--notes` gets no line about a deployment with a
+note. A hub that takes over is told everything that still holds. The last three lines come from the
+reading of GitHub, so there are none while `AGENT_BOARD_DEPLOY_FOLLOW=0`.
+
+The line "finished" can come up to about five minutes after the page shows the deployment as done,
+and so can the answer to a session that waits until it is deployed. A later workflow may start after
+the last run ended: the board looks for it once more before it says that the deployment is done, and
+those looks are up to five minutes apart. Where it cannot tell, because it could not read all of the later
+runs or the run it follows was matched ambiguously, it says neither, and the hub finishes the
+deployment.
+
+With no hub, a deployment that is ready to merge, has a waiting gate or has a failed run waits for
+you as "Needs a hub". The board starts no hub by itself for it.
+
+#### Waiting for a merge or a deployment
+
+A session that cannot go on before a pull request is merged or live asks to be told:
+
+```sh
+agent-board deployment wait <url> merged    # or: deployed
+agent-board deployment wait <url> --none    # take back both
+```
+
+It takes the addresses of pull requests only, queues nothing and gives the session no right. A wait
+prints nothing. Where the board cannot type into the session, the command says so, and the session
+has to watch the pull request itself. The answer is one of these lines, typed into the session:
+
+- `Board: merged: <url>`
+- `Board: deployed: <url>`
+- `Board: will not be merged: <url> (closed)`
+- `Board: will not be deployed: <url> (cancelled)`, or `(failed)` or `(closed)`
+- `Board: no longer waiting after 14 days: <url>`
+
+"Deployed" follows the pull request's deployment in the queue. A failed deployment of the queue gives
+no answer until it is deployed again or given up. A merged pull request that is not in the queue is
+followed on GitHub for the waiting session, without being queued; it is answered "failed" when the
+failure has stood for five minutes. With `AGENT_BOARD_DEPLOY_FOLLOW=0`, a pull request outside the
+queue is not followed, so a wait for "deployed" ends only when it is closed or after 14 days.
+
+A session can wait for 20 answers at a time. Asking the same again changes nothing while the wait is
+open. An answer that the session did not confirm is not typed again by itself: the session asks
+again. A wait goes with the session's board, after `/clear` too.
+
+#### With the skills of before
+
+"Needs a hub", its notification and `deployment wait` need no change of a skill, but only a skill that
+runs `deployment wait` makes use of it. The lines to the hub need a hub whose skill declares
+`--lines` and acts on them: with one that does not, the hub gets no lines and its deployments look as
+before.
 
 #### What it reads of a deployment
 
@@ -1664,7 +1741,9 @@ pipelines outside GitHub Actions and through a merge queue are not followed.
 #### The hub
 
 A session says that it is the hub with `agent-board deployment hub --notes` (without `--notes` it
-reads no notes; `hub --none` takes it back). It works on the queue only once you press "Accept" under
+reads no notes; `hub --none` takes it back), and adds `--lines` to be told of its deployments (see
+[What the hub is told](#what-the-hub-is-told-of-a-deployment)). A declaration without it takes that
+back. It works on the queue only once you press "Accept" under
 "Waiting for you" on the place. A hub that the board started needs no "Accept". The hub you accept takes over from the one
 before.
 
@@ -1701,7 +1780,8 @@ configuration error.
   accepting one are your presses, and so is reading the whole queue. A caller that shows a session
   key is refused these. Until the board requires a credential, one that shows none is served, as
   everywhere on the port (see [Security](#security)).
-- **Any session** may offer its own pull request, say that it is a hub and ask `deployment find`.
+- **Any session** may offer its own pull request, say that it is a hub, ask `deployment find` and ask
+  to be told of a merge or a deployment.
 - **The accepted hub alone** reads and writes the queue's deployments, by its session key. It may
   also add one, which gives it no new power, as it is the session that deploys. A hub without a
   session key is refused and has to be started fresh.
@@ -1710,8 +1790,9 @@ configuration error.
 
 `agent-board deployment` has `hub`, `add` (takes a requested pull request over, or queues a new one),
 `show`, `state`, `hold` (says what it waits before), `run` (a workflow run), `note` (what is
-happening) and `list` (the unfinished ones, with `--all` the succeeded too). `agent-board deployment
---help` gives the arguments and the states.
+happening) and `list` (the unfinished ones, with `--all` the succeeded too). `wait` is for any
+session, see [Waiting for a merge or a deployment](#waiting-for-a-merge-or-a-deployment).
+`agent-board deployment --help` gives the arguments and the states.
 
 `agent-board deployment find <URL>...` prints, as JSON, what the queue says of each named pull
 request: its state, title, note, run addresses and whether the hub's session runs, or `null` when it
@@ -4190,6 +4271,7 @@ something is written there.
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Deploy queue          | `<private>/deploy-queue.json`                                                                                            | The server's start removes deployments finished for more than 30 days.                                                  | No.                                                  |
 | Deploy readings       | `<private>/deploy-readings.json`                                                                                         | A reading goes with its entry; a workflow's jobs are forgotten after 90 days unused.                                    | No.                                                  |
+| Deploy lines          | `<private>/deploy-lines.json`                                                                                            | What the hub declared and was told; what concerns a deployment goes with its entry.                                     | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Timeline files        | `<private>/timelines/<sid>.jsonl`                                                                                        | 5,000 entries. The server's start removes those without a board, and all with the setting off.                          | Yes, with the session's board.                       |
 | Repository reads      | `<private>/repository-reads/read-<random>/`                                                                              | One a running read, removed after it; the server's start removes what was left.                                         | No.                                                  |
@@ -4212,6 +4294,9 @@ and working files are not read. The server's start does not remove one left ther
 A server without a deploy queue makes it from the deploy rows of the boards. One that cannot use the
 file leaves it as it is, says why in its log and deploys nothing until you mend it or move it away
 and restart it. A server without a private directory deploys nothing either.
+
+A server that cannot use the file of the deploy lines says so in its log, leaves it as it is and
+keeps what it learns in memory: the hub has to declare `--lines` again after a restart.
 
 The list of paired devices holds a digest of each device token, not the token. Pairing codes and
 terminal tickets are kept in memory only.

@@ -218,6 +218,8 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   that line and leaves its queue entry as it is. A line holds fixed words, the parsed address of the
   pull request and the entry's id, never its deploy note or other text of the entry. The lines are
   typed last: after the session's pause message, its inputs and its messages from the message box.
+- The [lines about what was read and the answers to waiting sessions](#deploy-lines-and-waits) are
+  typed by the same rules and are no inputs of a board either.
 - A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause message
   waits while a question is open and a resume message while any dialog is (see
   [Pause and silence](#pause-and-silence)). A submitted prompt with marks changes the derived state
@@ -567,12 +569,15 @@ said that it reads deploy notes.
 `deploy_queue/answer.rs` decides it, for the page and the notices alike:
 
 - An unfinished entry waits for the owner when it failed, is held, has a note that the living hub
-  does not read, asks something, or needs a hub while none lives or comes up. An entry that was
+  does not read, asks something, or needs a hub while none lives or comes up. It needs one for a
+  press that the hub has to hear of, and for [what was read of it](#deploy-lines-and-waits): it is
+  ready to merge, a gate waits or a run failed. `needs` then says which. An entry that was
   called off waits no more while a hub lives. Waiting entries are in the section `waiting`, the other
   unfinished ones in `under_way`, the finished ones in `deployed`.
 - `calls` in the summary is the number the owner sees: every waiting entry and a session to accept as
   the hub. An entry whose question is an open item of a session is left out, since it already counts
-  there. Offers never call.
+  there. Offers never call. A call for an entry with `needs` carries it, and the notice's heading
+  says it in the words the place uses.
 - A session that declared itself and is not accepted calls also while a hub lives or comes up, when
   the hub's `state` is about that other one. So the answer's `hub` names it apart, in `toAccept`.
 - `can` lists what the owner may do with an entry. The page has no rule of its own for it.
@@ -642,10 +647,10 @@ memory only, so the first reads after a restart are full ones.
 ### The readings and their file
 
 The readings are each entry's pull request, the runs found for it, their jobs and gates, and the
-`run templates`. They only add to the answer of the queue. They change nothing that the hub or the
-owner wrote, and nothing that is decided from it: who is called for, and what is typed into the hub.
-The runs that the hub wrote stay as they are stored, and what was read of them is joined to them in
-the answer, by their address.
+`run templates`. They add to the answer of the queue and change nothing that the hub or the owner
+wrote. The [deploy lines and waits](#deploy-lines-and-waits) are decided from them. The runs that
+the hub wrote stay as they are stored, and what was read of them is joined to them in the answer, by
+their address.
 
 They are one file, `deploy-readings.json` in the private directory, with a format version of its
 own, written whole and atomically. A file that cannot be read, or that a newer version wrote, is left
@@ -699,6 +704,61 @@ time to catch up, the entry says both.
 - Pipelines outside GitHub Actions are not seen.
 - A gate is read only once its run says that it waits, so it can be seen one round late.
 - Following has not been tried with a real deployment.
+
+## Deploy lines and waits
+
+Two things are told from what is read: lines into the accepted hub (`board_core::deploy_lines`) and
+answers into sessions that wait for a pull request (`board_core::deployment_wait`). Neither module
+reads a clock, a disk or the network.
+
+### When a line is due
+
+Only an accepted hub that declared that it takes lines gets them. There is one record for each event
+of a round of an entry, so each is typed once. A finished entry gets no new ones.
+
+- Ready to merge: the pull request is open, no draft, approved or in need of no review, and its
+  checks pass or it has none. The round that reads pull requests once a minute tells it, whether or
+  not the deployments are followed. It is due again when the pull request stops being ready and
+  becomes ready once more.
+- A waiting gate, once for each run, attempt and gate, and a failed run, once for each run and
+  attempt, both from the readings.
+- Finished: the deployment is settled.
+
+A line is not typed while the hub does not read the entry's note, and those that would take the
+deployment on, ready and gate, not while it is held or called off. After "Go on" such a line is due
+again. A line that is due and no longer holds is dropped. Another hub is typed again what still
+holds. Lines about a reading are typed only while the hub runs, and after the line about a press of
+the same entry that is still to be typed. One "Send again" covers both kinds.
+
+A deployment is `settled` when it is done and no reading can take that back: its run is not matched
+ambiguously, no question of whether a commit contains the merge commit is open, and every later run
+that is looked for was looked for after the last run ended, in a list that was read whole. Those
+looks are five minutes apart, so "finished" and "deployed" can follow "done" on the page by about
+that long.
+
+### Where they are kept
+
+What the hubs declared, since when a pull request is ready and the records of the lines are one
+file, `deploy-lines.json` in the private directory, with a format version of its own, written whole
+and atomically. A file that cannot be read, or that a newer version wrote, is left as it is: the
+server logs a warning, begins without any and keeps them in memory only, as it does with no private
+directory.
+
+A wait is on the board of the session that asked, in `deploymentWaits`. It goes on with the board to
+a new session id and ends when it is answered and the answer confirmed, taken back, or with the
+board. The same wait again keeps its time while it is open. After 14 days it is answered that nobody
+waits any more, and an answer that stays unconfirmed for 14 days is dropped. A session has at most
+20 open ones.
+
+### When a wait is answered
+
+- Merged and closed come from the read of the pull request, for every open wait of a running
+  session.
+- Deployed: a queue entry that succeeded, or, while the deployments are followed, one that is
+  settled. Cancelled only when the entry is. A failed entry answers nothing.
+- A merged pull request with a wait for "deployed" and no queue entry is followed for it, without
+  becoming an entry. A failure answers once it has stood for five minutes. A request that queues it
+  later hands the wait to the entry.
 
 ## The live board
 

@@ -43,6 +43,7 @@ export async function readDeploys(): Promise<void> {
   if (read < shown) return;
   if (failed && (!hostReached() || read <= outdated)) return;
   shown = read;
+  if (answer) DeploysStore.readAt.value = Date.now();
   const text = answer ? JSON.stringify(answer) : shownText;
   if (text === shownText && failed === DeploysStore.readFailed.value) return;
   shownText = text;

@@ -23,6 +23,16 @@ export type HostStanding = {
   keptFrom: number | null;
 };
 
+/* The time up to which something read at `readAt` is counted: a time left or a duration. While the
+   host is away nothing is known of what came after that reading, so it stands still there. */
+export function countedAt(
+  now: number,
+  isAway: boolean,
+  readAt: number | null,
+): number {
+  return isAway && readAt !== null ? readAt : now;
+}
+
 /* The age of the kept board, or "" while the page draws none. */
 export function keptAge(keptFrom: HostStanding["keptFrom"]): string {
   return keptFrom === null

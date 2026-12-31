@@ -2228,12 +2228,152 @@ const FOLLOWED_BOARDS = {
     counts: (now) => [{ remaining: 120, reset: before(now, -40) }],
   },
   "deploys-followed-no-login": { of: followedRows, github: "no-login" },
+  // A hub that takes the lines about GitHub, and sessions that wait.
+  "deploys-told": {
+    of: followedToOpen,
+    outside: waitedOutsideTheQueue,
+    lines: toldLines,
+    github: "silent",
+  },
 };
+
+/* A followed pull request that the queue does not hold, so that only its reading is of use. */
+function waitedOutsideTheQueue(now) {
+  const run = (repo, id, fields) => readRun(now, repo, id, fields);
+  const step = (...fields) => readJob(now, ...fields);
+  return [
+    followed(
+      now,
+      4,
+      15,
+      { repo: "lending-library", number: 37, state: "deploying" },
+      {
+        pull: mergedPull(now, 37, 6),
+        runs: [
+          run("lending-library", 7301, {
+            workflow: 11,
+            name: "Deploy",
+            commit: commitOf(37),
+            state: "running",
+            created: 6,
+            jobs: [
+              step(801, "Build", "succeeded", [6, 5]),
+              step(802, "Deploy to staging", "running", [5]),
+            ],
+          }),
+        ],
+      },
+    ),
+  ];
+}
+
+/* A line typed to the hub `minutes` before `now`. One that is only "sent" was never confirmed. */
+const toldLine = (now, minutes, ref, progress, kind) => ({
+  kind,
+  at: before(now, minutes),
+  ref,
+  sid: "hub",
+  sentAt: before(now, minutes),
+  progress,
+});
+
+/* The file of the lines for the entry of `followedToOpen` whose run failed: one line the hub has,
+   and one about what still stands that it never confirmed, so that it can be sent again. */
+function toldLines(now) {
+  const [{ entry, runs }] = followedToOpen(now);
+  const failed = runs[1].run;
+  const record = (line) => ({
+    entry: entry.id,
+    requested: entry.requestedAt,
+    hub: "hub",
+    line,
+  });
+  return {
+    declared: ["hub"],
+    ready: {},
+    records: [
+      record(
+        toldLine(now, 40, 11, "confirmed", {
+          ready_to_merge: { since: before(now, 40) },
+        }),
+      ),
+      record(
+        toldLine(now, 18, 12, "sent", {
+          run_failed: {
+            run: `https://github.com/${DEPLOY_OWNER}/shelf-map/actions/runs/${failed.key.id}`,
+            attempt: failed.attempt,
+          },
+        }),
+      ),
+    ],
+  };
+}
+
+/* A pull request that became ready to merge while there is no hub. */
+function needsHubQueue(now) {
+  return deployQueue({
+    entries: [
+      queueEntry(now, 1, 30, {
+        repo: "lending-library",
+        number: 39,
+        title: "Show the waiting list of a book",
+        state: "queued",
+        lines: [],
+      }),
+      ...deployedEntries(now, 2),
+    ],
+  });
+}
+
+function needsHubLines(now) {
+  return {
+    declared: [],
+    ready: { [deployUrl("lending-library", 39)]: before(now, 12) },
+    records: [],
+  };
+}
+
+const waitFor = (now, minutes, repo, number, title) => ({
+  url: deployUrl(repo, number),
+  for: "deployed",
+  since: before(now, minutes),
+  merged: true,
+  title,
+});
+
+/* The sessions of `deploys-told`: two wait for an entry of the queue, one for a pull request the
+   queue does not hold. */
+function toldBoard(now = Date.now()) {
+  const closedShelves = (minutes) =>
+    waitFor(now, minutes, "shelf-map", 16, "Mark the shelves that are closed");
+  return {
+    ...HUB_BOARD,
+    loans: {
+      ...HUB_BOARD.loans,
+      waits: [
+        closedShelves(20),
+        waitFor(now, 8, "lending-library", 37, "Lend a book for a week"),
+      ],
+    },
+    catalogue: { ...HUB_BOARD.catalogue, waits: [closedShelves(14)] },
+  };
+}
 
 for (const [name, { of }] of Object.entries(FOLLOWED_BOARDS))
   DEPLOY_QUEUES[name] = (now) => followedQueue(now, of(now));
 // The queue of `deploys-full`, to be compared with its pictures from before GitHub was read.
 DEPLOY_QUEUES["deploys-followed-off"] = DEPLOY_QUEUES["deploys-full"];
+DEPLOY_QUEUES["deploys-needs-hub"] = needsHubQueue;
+
+/* By board, the file of the lines the server is started on. */
+const DEPLOY_LINES = {
+  "deploys-needs-hub": needsHubLines,
+  ...Object.fromEntries(
+    Object.entries(FOLLOWED_BOARDS)
+      .filter(([, { lines }]) => lines)
+      .map(([name, { lines }]) => [name, lines]),
+  ),
+};
 
 /* The boards whose server offers to start a deploy hub. No scene presses it. */
 const STARTS_A_HUB = new Set([
@@ -2274,6 +2414,9 @@ const DEPLOY_BOARDS = {
     Object.keys(FOLLOWED_BOARDS).map((name) => [name, () => HUB_BOARD]),
   ),
   "deploys-followed-off": HUB_BOARD,
+  // Started anew for each picture, as its sessions have waited since before the picture.
+  "deploys-told": () => toldBoard(),
+  "deploys-needs-hub": DEPLOY_SESSIONS,
   // No queue and no offer: the pull requests are of an owner whose repositories are not deployed
   // from the board. A server of before the deploys were a place takes this board too.
   "deploys-unchanged": {
@@ -4419,6 +4562,18 @@ const DEPLOYS_SCENES = [
     window: true,
   })),
   placeOfDeploys("deploys-followed-off", "deploys-followed-off"),
+  {
+    name: "deploys-told-entry",
+    board: "deploys-told",
+    hash: `deploys/${deployId("shelf-map", 16)}`,
+    ready: "#deploy-entry",
+    steps: [{ reveal: "#deploy-entry li:has-text('Ready to merge')" }],
+    window: true,
+  },
+  placeOfDeploys("deploys-needs-hub", "deploys-needs-hub"),
+  placeOfDeploys("deploys-waited-for", "deploys-told", {
+    steps: [{ reveal: "#deploys-followed" }],
+  }),
 ];
 
 const CONTROL_FIELD = '.message-box[data-place="control"] .message-text';
@@ -5304,9 +5459,11 @@ async function startMadeUpBoard(run, binary, name, now) {
   for (const sid of DAMAGED_PLANS[name] ?? []) await board.damagePlan(sid);
   if (DEPLOY_QUEUES[name]) {
     const { of, counts } = FOLLOWED_BOARDS[name] ?? {};
+    const outside = FOLLOWED_BOARDS[name]?.outside?.(now) ?? [];
     await board.restartWithDeployQueue(
       DEPLOY_QUEUES[name](now),
-      of && followedReadings(now, of(now), counts?.(now)),
+      of && followedReadings(now, [...of(now), ...outside], counts?.(now)),
+      DEPLOY_LINES[name]?.(now),
     );
   }
   return { board, sessions, now };

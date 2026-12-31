@@ -4,6 +4,7 @@
 import { useRef } from "preact/hooks";
 
 import { hostReached, whyNotReached } from "../host-reached.ts";
+import { drawnWithoutHost } from "../kept-clock.ts";
 import {
   isMachineMissing,
   machinePlots,
@@ -62,7 +63,7 @@ function Subscriptions(_: { timeLabels: number }) {
   return (
     <section class="usage-section">
       <h3>Subscriptions</h3>
-      <Accounts part={usagePart(held, Date.now())} />
+      <Accounts part={usagePart(held, Date.now(), drawnWithoutHost())} />
     </section>
   );
 }

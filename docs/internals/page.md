@@ -140,8 +140,9 @@
     from a host that is reached. The times left and the ages are said anew with `timeLabels`. What these
     parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
     `rules/usage-strip.ts`. The order of the accounts, by their use and then by their shares, is
-    `usagePart()`'s. Where the account on the usage line has an old reading, its age stands in the
-    place of "+N more". The place Deploys is no session, so a phone's bar has no figure over it.
+    `usagePart()`'s. Where the account on the usage line has an old reading, or the host is away, its
+    age stands in the place of "+N more". The place Deploys is no session, so a phone's bar has no
+    figure over it.
 
   A press on the strip or on the line opens the view of all usage and of this PC: every account,
   the last five minutes of CPU and memory, and the sessions by use. It follows the same signals
@@ -230,6 +231,14 @@
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
   away and before the first read: it is then `aria-disabled` with "The host is not reached." as its
   title, and nothing is queued for later. A new control that writes does the same.
+  Nothing kept counts on without the host, or while the board is still the kept one. A time left, a
+  running step or job, how long something has lasted and a disagreement take their `now` from
+  `web/src/kept-clock.ts`, which stands at the last successful reading of the board, the deploy queue
+  or the step timeline, whichever the words come from. The usage's times left stand at its own
+  reading, and the current accounts tell their age as the others do. The ages of readings, and
+  whether a named time has passed, always take the real time: "GitHub is not read until ..." is left
+  out once that time has passed. The time labels are drawn anew when the host goes away and when it
+  answers again.
 - `web/src/session-controls.ts` asks `GET /api/session-controls` what can be done with each session.
   The answer costs the server more than the board does, so it follows a read of the board only when
   the board changed or 10 s have passed, and a press at once. A request without an answer is given up
@@ -896,6 +905,13 @@ with the script and the stylesheet it names.
   earlier" and "+1 later" beside the line: they are counted again with these in place, and one that
   would cut the current step is not said. On a phone the lines are all in sight: the current step
   wraps and is never cut, and the others are marks.
+- What the hub was typed about a reading comes among an entry's lines, and the server says whether a
+  line is shown and whether it can be sent again. Why an entry needs a hub is its `needs`, which
+  `rules/needs-hub.ts` words for the entry and for the heading of its notification. Who waits for a pull request comes with its entry (`waiting`) or, for one
+  outside the queue, in the answer's `followed`, drawn under "Not queued: followed for a waiting
+  session" with the parts of a row and no presses (`FollowedRow`); the name of a waiting session
+  opens it (`Waiter` in `deploy-parts.tsx`). An answer without these members adds nothing to the
+  page.
 
 ## Items, lists and views
 

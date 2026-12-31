@@ -16,7 +16,8 @@ import type {
   Summary,
   Task,
 } from "../../src/rules/initiative-section.ts";
-import { lineWords, partWords } from "../../src/rules/line-parts.ts";
+import * as LineParts from "../../src/rules/line-parts.ts";
+import type { LinePart } from "../../src/rules/line-parts.ts";
 import { folds } from "../../src/views.ts";
 import type { ChosenFolds } from "../../src/views.ts";
 import fixture from "../fixtures/views/initiative.json";
@@ -32,6 +33,10 @@ const {
   leftOutText,
   stepMark,
 } = section;
+
+/* The words as said now, of the real time or of the stood one. */
+const partWords = (part: LinePart) => LineParts.partWords(part, Date.now());
+const lineWords = (parts: LinePart[]) => LineParts.lineWords(parts, Date.now());
 
 /* What a server may send, though the types rule it out. */
 function malformed<Type>(value: unknown): Type {

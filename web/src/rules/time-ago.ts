@@ -62,9 +62,9 @@ export function agoInSeconds(iso: string): string {
 
 /* For how long something has lasted that began at `iso`, rounded down, so that it never says more
    than has passed; "" under a minute and where `iso` is no time. */
-export function lasting(iso: string): string {
+export function lasting(iso: string, now: number): string {
   const time = Date.parse(iso);
-  const minutes = Math.floor((Date.now() - time) / 60000);
+  const minutes = Math.floor((now - time) / 60000);
   return minutes >= 1 ? "for" + NO_BREAK + inOneUnit(minutes) : "";
 }
 
