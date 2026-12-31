@@ -425,10 +425,7 @@ fn candidates(locked: &mut Locked<'_>, request: PauseAll) -> Result<Vec<Id>, Err
 }
 
 /// The boards of the live sessions that take part.
-fn live_boards(
-    locked: &mut Locked<'_>,
-    request: PauseAll,
-) -> Result<Vec<(Id, Board)>, StoreError> {
+fn live_boards(locked: &mut Locked<'_>, request: PauseAll) -> Result<Vec<(Id, Board)>, StoreError> {
     let mut live = Vec::new();
     for (sid, board) in locked.all_boards()? {
         let (Some(id), Ok(board)) = (Id::parse(&sid), board) else {

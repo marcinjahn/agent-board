@@ -297,7 +297,7 @@ test.describe("on the desk", () => {
     test.describe(`with ${input}`, () => {
       test.use({ viewport: TABLET, hasTouch });
 
-      for (const { width, words } of [
+      for (const { width, words, tag } of [
         { width: 184, words: false, tag: null },
         { width: 236, words: !hasTouch, tag: null },
         { width: 360, words: true, tag: null },
@@ -420,6 +420,41 @@ test.describe("on the desk", () => {
           await expectFootTidy(page);
           await expectNothingCutOff(page);
         });
+    });
+
+    test("in the narrowest list a session tag and a number of three digits stand whole on one line", async ({
+      page,
+      board,
+      sessions,
+    }) => {
+      const added = await sessions.addAll(
+        Array.from({ length: 100 }, () => ({ turn: working })),
+      );
+      for (const { sid } of added) await giveTag(board, sid, "teal");
+      await page.route(CONTROLS, (route) =>
+        route.fulfill({
+          json: {
+            sessions: Object.fromEntries(
+              added.map(({ sid }) => [sid, { pausable: true }]),
+            ),
+          },
+        }),
+      );
+      await rememberTarget(page, "teal");
+      await openListOf(page, added[0].sid, 184);
+
+      await expect(pauseAll(page)).toHaveAccessibleName("Pause Teal (100)");
+      const number = pauseAll(page).getByText("(100)");
+      expect(
+        await number.evaluate((element) => {
+          const text = document.createRange();
+          text.selectNodeContents(element);
+          return text.getClientRects().length;
+        }),
+        "the lines of the number",
+      ).toBe(1);
+      await expectFootTidy(page);
+      await expectNothingCutOff(page);
     });
   });
 });

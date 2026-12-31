@@ -53,6 +53,14 @@ const OWN = {
   ".place-button": "var(--places-mark-radius)",
 };
 
+/* The parts of one control of two parts, whose corners are square where they meet. */
+const JOINED = [
+  ".pause-all-buttons > #pause-all-open",
+  ".pause-all-buttons > .btn.pause-target-open",
+  ".on-rail #pause-all-open",
+  ".on-rail .pause-all-buttons > .btn.pause-target-open",
+];
+
 /* Every declaration of a corner outside the tokens, with the selector of its rule. */
 function corners() {
   return STYLES.filter(({ file }) => file !== TOKENS).flatMap(
@@ -76,7 +84,8 @@ test("every corner is one of the tokens, only what is round has the round one, a
       ({ selector, value }) =>
         !CORNER.test(value) &&
         OWN[selector] !== value &&
-        !(value === "var(--radius-round)" && ROUND.includes(selector)),
+        !(value === "var(--radius-round)" && ROUND.includes(selector)) &&
+        !(value === "0" && JOINED.includes(selector)),
     )
     .map(
       ({ file, selector, property, value }) =>

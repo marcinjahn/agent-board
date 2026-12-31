@@ -296,6 +296,39 @@ async fn a_start_without_a_window_is_one_unit_and_asks_nothing_of_a_desktop() {
 }
 
 #[tokio::test]
+async fn a_pause_of_one_session_tag_neither_asks_nor_counts_a_starting_session() {
+    let desk = Desk::new(Duration::from_secs(5));
+    let answered = Arc::new(AtomicUsize::new(0));
+    let host = serve_listings(
+        &desk.sockets(),
+        &desk.name(),
+        vec![4240, 1],
+        || None,
+        Arc::clone(&answered),
+    );
+    let started = desk.start(&desk.cage()).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+    let asked_by_the_start = answered.load(Ordering::SeqCst);
+
+    let tagged = json!({"force": false, "tag": "teal"});
+    let reply = desk.board.post("/api/pauses", &tagged).await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json()["leftAlone"]["starting"], 0);
+    assert_eq!(answered.load(Ordering::SeqCst), asked_by_the_start);
+
+    let reply = desk
+        .board
+        .post("/api/pauses", &json!({"force": false}))
+        .await;
+    host.abort();
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json()["leftAlone"]["starting"], 1);
+    assert!(answered.load(Ordering::SeqCst) > asked_by_the_start);
+}
+
+#[tokio::test]
 async fn a_request_for_a_window_opens_one_with_the_setting_off() {
     let desk = desk_opening(false, None);
     desk.record_calls();

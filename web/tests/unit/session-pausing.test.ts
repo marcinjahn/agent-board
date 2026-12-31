@@ -484,12 +484,21 @@ test("of a session tag only the sessions that show it are counted", async () => 
     session(at("teal"), "retagged"),
     session({ ...at("teal"), pause: PAUSED }, "paused"),
   );
-  const ids = ["teal", "pink", "unknown word", "untagged", "retagged", "paused"];
+  const ids = [
+    "teal",
+    "pink",
+    "unknown word",
+    "untagged",
+    "retagged",
+    "paused",
+  ];
   page.store.controls.value = Object.fromEntries(
     ids.map((id) => [id, { pausable: true }]),
   );
   /* A tag that the user just set counts before a board has it. */
-  page.rows.pendingTags.value = { retagged: { tag: "pink" } };
+  page.rows.pendingTags.value = {
+    retagged: { tag: "pink", answeredAt: null },
+  };
 
   const counted = (tag: "teal" | "pink" | "lime" | null) =>
     page.sessionsAtWork(tag).map(({ id }) => id);

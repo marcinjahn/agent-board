@@ -32,7 +32,7 @@ export function PauseTargetList({
   entries: PauseTargetEntry[];
   chosen: PauseTarget;
   /** The buttons that open it, a press on which is theirs to answer. */
-  opener: RefObject<HTMLElement>;
+  opener: RefObject<HTMLElement | null>;
   onChoose: (target: PauseTarget) => void;
   /** The list goes while it has the focus. */
   onLeft: () => void;

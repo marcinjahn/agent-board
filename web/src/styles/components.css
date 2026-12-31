@@ -958,9 +958,18 @@
     margin-bottom: var(--space-1);
   }
 
+  /* The bars, the square of a session tag and a number of three digits, which stand closer where they
+     have no room otherwise. */
+  @container pause-main (width < 65px) {
+    .tagged > .tag-square {
+      margin-inline: -2px;
+    }
+  }
+
   /* As wide as two digits from the start, so that the button keeps its box when the number comes. */
   .pause-all-number {
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .pause-all-number::before {
@@ -997,19 +1006,28 @@
 
   .on-rail #pause-all-open {
     gap: 2px;
-    border-radius: var(--r-s) var(--r-s) 0 0;
+    border-start-start-radius: var(--r-s);
+    border-start-end-radius: var(--r-s);
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
   }
 
   .on-rail .pause-all-buttons > .btn.pause-target-open {
     width: var(--control);
     min-height: var(--space-6);
-    border-radius: 0 0 var(--r-s) var(--r-s);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+    border-end-start-radius: var(--r-s);
+    border-end-end-radius: var(--r-s);
   }
 
   .pause-targets {
     display: flex;
     flex-direction: column;
+    gap: var(--space-1);
     min-width: 0;
+    /* The outline of an entry is drawn outside its box, which the scrolling would cut off. */
+    padding: 1px;
     /* Scrolls in a low window. */
     max-height: 40dvh;
     overflow-y: auto;

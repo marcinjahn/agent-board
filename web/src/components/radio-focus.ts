@@ -29,7 +29,7 @@ export function useRadioFocus<Choice>(chosen: Choice) {
   const stop = focused === undefined ? chosen : focused;
   return {
     group: {
-      role: "radiogroup",
+      role: "radiogroup" as const,
       onKeyDown: moveFocus,
       onFocusOut: ({ currentTarget, relatedTarget }: FocusEvent) => {
         const group = currentTarget as HTMLElement;
@@ -38,7 +38,7 @@ export function useRadioFocus<Choice>(chosen: Choice) {
       },
     },
     radio: (choice: Choice) => ({
-      role: "radio",
+      role: "radio" as const,
       "aria-checked":
         choice === chosen ? ("true" as const) : ("false" as const),
       tabIndex: choice === stop ? 0 : -1,
