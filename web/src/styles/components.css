@@ -5290,9 +5290,18 @@
   }
 
   .usage-name {
-    overflow: hidden;
+    min-width: 0;
     font-size: var(--text-small);
     font-weight: 600;
+  }
+
+  /* The words are cut here and not by their box, which would clip the spread of a ground behind
+     them. */
+  .usage-name > span {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
     text-overflow: ellipsis;
   }
 
@@ -5354,17 +5363,9 @@
     margin-left: 0;
   }
 
-  /* As wide as its words, for a ground behind them to end where they do. */
-  .usage-row > .usage-name {
-    justify-self: start;
-    min-width: 0;
-    max-width: 100%;
-  }
-
   /* The page's own words, unlike an account's name, are never cut: their column is never narrower. */
   .usage-row > .usage-host {
     min-width: auto;
-    overflow: visible;
   }
 
   /* The word goes to a second line, which is out of sight, where it cannot stand beside the dot: it
@@ -5435,14 +5436,15 @@
      its bar and percentage, and the count of the accounts that a phone's line leaves out by the
      worst of them. The ground behind the words is drawn without taking room, so that nothing moves
      as it comes or goes, and is kept inside the line's height, so that the grounds of two windows
-     stay apart. A percentage is marked on an element as wide as its figure, not on its column. */
-  :is(.usage-name, .usage-percent > span, .usage-account h4, .usage-rest)[data-level] {
+     stay apart. A name and a percentage are marked on an element as wide as their words, not on
+     their box or column. */
+  :is(.usage-name > span, .usage-percent > span, .usage-account h4, .usage-rest)[data-level] {
     border-radius: var(--r-x);
     clip-path: inset(1px -2px round var(--r-x));
   }
 
   :is(
-    .usage-name,
+    .usage-name > span,
     .usage-percent > span,
     .usage-account h4,
     .usage-rest
@@ -5452,7 +5454,12 @@
     color: var(--usage-warn);
   }
 
-  :is(.usage-name, .usage-percent > span, .usage-account h4, .usage-rest)[data-level="used_up"] {
+  :is(
+    .usage-name > span,
+    .usage-percent > span,
+    .usage-account h4,
+    .usage-rest
+  )[data-level="used_up"] {
     background: var(--tint-bad);
     box-shadow: 0 0 0 2px var(--tint-bad);
     color: var(--mark-bad);

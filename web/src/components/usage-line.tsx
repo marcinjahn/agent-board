@@ -31,7 +31,7 @@ import * as BoardStore from "../stores/board.ts";
 import { machine } from "../stores/machine.ts";
 import { isUsageFromBeforeAbsence, usage } from "../stores/usage.ts";
 import { Icon } from "./marks.tsx";
-import { GraphLine, Said, WindowParts } from "./usage-parts.tsx";
+import { GraphLine, NameBox, Said, WindowParts } from "./usage-parts.tsx";
 
 const GRAPH = { width: 44, height: 16 };
 
@@ -174,17 +174,11 @@ function Account({
   more: number;
   moreLevel: UseLevel | null;
 }) {
-  const { label, activity, line, fiveHour, sevenDay, level } = account;
+  const { activity, line, fiveHour, sevenDay } = account;
   return (
     <>
       <Said words={accountSpoken(account)} />
-      <span
-        class="usage-name"
-        data-level={level ?? undefined}
-        aria-hidden="true"
-      >
-        {label}
-      </span>
+      <NameBox account={account} />
       <span class="usage-values">
         {activity?.state === "active" && (
           <span class="usage-active" aria-hidden="true">

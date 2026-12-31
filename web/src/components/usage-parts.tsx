@@ -10,20 +10,25 @@ export function Said({ words }: { words: string }) {
   return <span class="visually-hidden">{words}. </span>;
 }
 
-export function AccountName({
-  account: { label, activity, level },
+/* The box of an account's name, which its row or strip sizes, and in it the words, which are as
+   wide as they are for the ground behind them to end where they do. */
+export function NameBox({
+  account: { label, level },
 }: {
   account: AccountView;
 }) {
   return (
+    <span class="usage-name" aria-hidden="true">
+      <span data-level={level ?? undefined}>{label}</span>
+    </span>
+  );
+}
+
+export function AccountName({ account }: { account: AccountView }) {
+  const { activity } = account;
+  return (
     <>
-      <span
-        class="usage-name"
-        data-level={level ?? undefined}
-        aria-hidden="true"
-      >
-        {label}
-      </span>
+      <NameBox account={account} />
       {activity?.state === "active" && (
         <span class="usage-active" aria-hidden="true">
           <span class="usage-dot" />

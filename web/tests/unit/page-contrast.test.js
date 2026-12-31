@@ -21,9 +21,9 @@ const KEYBOARD_BUTTON = `${KEYBOARD_LOOK} :is(.image-add, .message-close)`;
 
 /* The words that a subscription running out marks, as the two rules that colour them are read. */
 const MARKED_WORDS =
-  ".usage-name, .usage-percent > span, .usage-account h4, .usage-rest";
+  ".usage-name > span, .usage-percent > span, .usage-account h4, .usage-rest";
 const NEARLY_USED_UP_WORDS = `:is( ${MARKED_WORDS} )[data-level="nearly_used_up"]`;
-const USED_UP_WORDS = `:is(${MARKED_WORDS})[data-level="used_up"]`;
+const USED_UP_WORDS = `:is( ${MARKED_WORDS} )[data-level="used_up"]`;
 
 /* A rule that writes or draws in each ink. */
 const INKS = {

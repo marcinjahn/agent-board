@@ -603,6 +603,25 @@ test.describe("the usage strip", () => {
       expect.soft(await cutBesideBars(strip, 12), where).toEqual([]);
     }
   });
+
+  test("ends the ground behind a short name as far from its words on the right as on the left", async ({
+    page,
+  }) => {
+    const usedUpTo = (label: string, percent: number) =>
+      account(label, { fiveHour: windowOf(percent, 3 * HOUR) });
+    await open(page, "/", {
+      usage: usageReply([usedUpTo("qa", 85), usedUpTo("north", 100)], {
+        warnAtPercent: 80,
+      }),
+    });
+    const strip = page.locator("#usage-strip");
+    await expect(strip).toContainText("100%");
+
+    expect(await tinted(strip)).toEqual(
+      expect.arrayContaining(["qa orange", "north red"]),
+    );
+    expect(await unevenGrounds(strip)).toEqual([]);
+  });
 });
 
 hostTest(
@@ -657,7 +676,9 @@ hostTest(
 /* Which words of a part have a ground of one of the two tints behind them. */
 function tinted(part: Locator): Promise<string[]> {
   return part
-    .locator(".usage-name, .usage-percent > span, h4, .usage-rest")
+    .locator(
+      ".usage-name, .usage-name > span, .usage-percent > span, h4, .usage-rest",
+    )
     .evaluateAll((elements) => {
       const colourOf = (token: string) => {
         const probe = document.createElement("span");
@@ -678,21 +699,26 @@ function tinted(part: Locator): Promise<string[]> {
     });
 }
 
-/* The tinted percentages whose ground is not as wide as their figure, and so has unequal sides. */
+/* The tinted names and percentages whose ground is not as wide as their words, and so has unequal
+   sides, whichever element of a name carries the mark. */
 function unevenGrounds(part: Locator): Promise<string[]> {
-  return part.locator(".usage-percent > [data-level]").evaluateAll((marks) =>
-    marks.flatMap((mark) => {
-      const range = document.createRange();
-      range.selectNodeContents(mark);
-      const figure = range.getBoundingClientRect();
-      const ground = mark.getBoundingClientRect();
-      const left = figure.left - ground.left;
-      const right = ground.right - figure.right;
-      return Math.abs(left - right) > 0.5
-        ? [`${mark.textContent}: ${left} and ${right}`]
-        : [];
-    }),
-  );
+  return part
+    .locator(
+      ".usage-percent > [data-level], .usage-name[data-level], .usage-name > [data-level]",
+    )
+    .evaluateAll((marks) =>
+      marks.flatMap((mark) => {
+        const range = document.createRange();
+        range.selectNodeContents(mark);
+        const words = range.getBoundingClientRect();
+        const ground = mark.getBoundingClientRect();
+        const left = words.left - ground.left;
+        const right = ground.right - words.right;
+        return Math.abs(left - right) > 0.5
+          ? [`${mark.textContent}: ${left} and ${right}`]
+          : [];
+      }),
+    );
 }
 
 /* Where each thing that shows usage stands, and how large it is. */
