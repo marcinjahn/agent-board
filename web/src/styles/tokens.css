@@ -88,9 +88,37 @@
     --places-radius: 28px;
     --places-mark-radius: 24px;
     --places-blur: blur(16px) saturate(1.5);
+    --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    /* A control answers the pointer and what folds turns. */
+    --motion-control: 120ms ease-out;
+    /* What opens over its place and goes again. */
     --motion-reveal-in: 240ms;
     --motion-reveal-out: 180ms;
-    --motion-reveal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    /* Other content takes a place. */
+    --motion-fade: 160ms;
+    /* A highlight goes to where the user went. */
+    --motion-move: 220ms;
+    --motion-bar: 240ms;
+    /* A mark or a changed value comes or goes. */
+    --motion-mark: 400ms;
+    /* One breath of the mark of a working session. */
+    --motion-pulse: 2.4s;
+    --motion-pulse-low: 0.55;
+    /* A row glides to its new place. */
+    --motion-glide: 420ms;
+    --motion-glide-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    /* A new row comes, once those it pushes aside have begun to glide. */
+    --motion-enter: 360ms;
+    --motion-enter-delay: 100ms;
+    --motion-enter-from: translateY(-10px) scale(0.96);
+    /* A row goes, and those that follow it wait before they close the gap. */
+    --motion-leave: 320ms;
+    --motion-leave-ease: ease-in;
+    --motion-leave-to: translateX(28px);
+    --motion-follow-delay: 120ms;
+    /* A new row stays tinted for a moment. */
+    --motion-tint: 0.16;
+    --motion-tint-time: 1400ms;
     --measure: 680px;
     --measure-alone: 760px;
     --pane-width: 560px;

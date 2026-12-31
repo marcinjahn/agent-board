@@ -22,7 +22,12 @@ import { DrawnOnChange } from "./drawn-on-change.ts";
 import { FoldedEnd, ListGroup, ListRow, MoreRow } from "./grouped-list.tsx";
 import { LineParts } from "./line-parts.tsx";
 import { refusalOf } from "./row-parts.tsx";
-import type { RowValues } from "./row-values.ts";
+import {
+  pointedAttributes,
+  pointedOf,
+  type Pointed,
+  type RowValues,
+} from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
 const searchField = createRef<HTMLInputElement>();
@@ -83,8 +88,8 @@ const FINISHED: Record<FinishedKey, GroupLook> = {
 type PartProps<Shown> = {
   sid: string;
   part: Shown;
-  /** The key of the row a tapped notification was about. */
-  pointedAt: string | null;
+  /** The row a tapped notification was about. */
+  pointedAt: RowValues["pointedAt"];
   unsaved: RowValues["unsaved"];
   timeLabels: number;
 };
@@ -156,7 +161,7 @@ function itemRows({
       {...shared}
       entry={entry}
       strong={look.strong}
-      pointedAt={pointedAt === entry.key}
+      pointedAt={pointedOf(pointedAt, entry.key)}
       refusal={refusalOf(entry, { unsaved: unsaved[entry.key] })}
       timeLabels={saysTime(entry.line.parts) ? timeLabels : undefined}
     />
@@ -165,7 +170,7 @@ function itemRows({
 
 type ItemRowProps = RowLook & {
   entry: ItemEntry;
-  pointedAt: boolean;
+  pointedAt: Pointed | undefined;
   /** Why a change of the item was not saved. It stands in place of the second line. */
   refusal: string | null;
   /** Has the row drawn again once its time needs other words; undefined for a row without one. */
@@ -197,7 +202,7 @@ function TrackedItemRow({
       id={rowId(id)}
       data-item={id}
       data-session={sid}
-      data-landed={pointedAt ? "" : undefined}
+      {...pointedAttributes(pointedAt)}
       tabIndex={-1}
       mark={itemMark(kind, entry.state)}
       title={title}

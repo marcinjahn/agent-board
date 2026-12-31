@@ -257,7 +257,9 @@ else.
   and on a phone. One tagged `@any-size` runs at the desk alone, and the tag promises that neither its
   steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code
   it covers has no branch on them. `web/tests/browser/panes.spec.ts` holds the side-by-side panes,
-  their rails and the on-screen keyboard in them.
+  their rails and the on-screen keyboard in them. Every case runs with reduced motion
+  (`playwright.config.ts`); one about motion asks for `no-preference` itself, and `atRest()` of
+  `message-button.ts` does not wait for a motion that never ends.
 - A browser case about an update, an outage or the kept page takes `testOnStandInHost` of
   `support/test.ts`. Its `host` (`support/stand-in-host.ts`) is one loopback address in front of the
   real board that the case can hold up, stop, start, have answer 502, or have serve another page

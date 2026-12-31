@@ -129,8 +129,11 @@ function readContent(session: ListedSession): HeaderContent {
     form: "full",
     underBar,
     places: tabbedPlaces(session),
+    /* While the room of "Resume" is held, the button may still tell of the end. */
     noTerminal:
-      drawnAs("desk") && !saysEnd(session, standing)
+      drawnAs("desk") &&
+      !standing.holdsResumeRoom &&
+      !saysEnd(session, standing)
         ? whyNoTerminal(session)
         : "",
     ...titled,
@@ -351,6 +354,20 @@ function ResumeButton({ sid, underWay }: { sid: string; underWay: boolean }) {
   );
 }
 
+/* Laid out as the button is, neither seen nor reachable. */
+function ResumeRoom() {
+  return (
+    <button
+      type="button"
+      class="btn small resume-room"
+      aria-hidden="true"
+      inert
+    >
+      Resume
+    </button>
+  );
+}
+
 function IdToCopy({ id }: { id: string }) {
   const [said, copy] = useCopy(id);
   return (
@@ -407,10 +424,22 @@ function Full({
   Titled &
   SessionFacts &
   WithMenu) {
-  const { parts, controlled, resumable, underWay, why, idToCopy, notes } =
-    standing;
+  const {
+    parts,
+    controlled,
+    resumable,
+    holdsResumeRoom,
+    underWay,
+    why,
+    idToCopy,
+    notes,
+  } = standing;
   const trouble = state.trouble && <TroubleWords {...state.trouble} />;
-  const resume = resumable && <ResumeButton sid={sid} underWay={underWay} />;
+  const resume = resumable ? (
+    <ResumeButton sid={sid} underWay={underWay} />
+  ) : (
+    holdsResumeRoom && <ResumeRoom />
+  );
   const age = keptAge(KeptBoardStore.drawnFrom.value);
   const keptParts = age ? partsWithoutRunningTimes(parts) : null;
   const stateMark = <Mark id="session-mark" mark={mark} />;
@@ -419,7 +448,7 @@ function Full({
       {underBar ? (
         <QuietLine labels={labels}>
           {/* The bar says the state itself, and has no room for more. */}
-          {controlled || resumable || why ? (
+          {controlled || resumable || holdsResumeRoom || why ? (
             <>
               {keptParts ? (
                 <InRoomOfState parts={parts}>

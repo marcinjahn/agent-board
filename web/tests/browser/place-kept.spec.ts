@@ -282,7 +282,11 @@ test("the row being read stays in place while a motion runs, and nothing moves w
       () =>
         document
           .getAnimations()
-          .filter((motion) => motion.playState === "running").length,
+          .filter(
+            (motion) =>
+              motion.playState === "running" &&
+              motion.effect?.getComputedTiming().endTime !== Infinity,
+          ).length,
     );
   const initiative = page.locator('[data-view="initiative"]');
   const fold = initiative.getByRole("button", { name: "Tasks of phase 20" });

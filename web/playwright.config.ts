@@ -15,6 +15,8 @@ export default defineConfig({
     screenshot: "off",
     trace: "off",
     video: "off",
+    /* Nothing moves unless a case asks for motion. */
+    contextOptions: { reducedMotion: "reduce" },
   },
   projects: [
     {

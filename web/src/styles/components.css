@@ -513,6 +513,10 @@
     outline-offset: -2px;
   }
 
+  .grouped-row[data-fading] {
+    outline-offset: -2px;
+  }
+
   /* Holds the unseen text of its parts, which would else stand out of what scrolls around it. */
   .parts-line {
     position: relative;
@@ -594,27 +598,19 @@
 
   /* The bar of a phase in progress, a thin line under the row's text. It ends short of the column,
      so that neither the outline of a row nor its hover tint touches it. The fill has the whole
-     height, so the edge is painted as the last background, seen only where nothing is filled. */
+     height, so the edge is an inset shadow, which lies under the fill and is seen only where nothing
+     is filled. */
   .grouped-row[data-step] .meter {
-    --filled: calc(var(--share) * 100%);
+    /* Anything done shows 2 px at least, and anything left to do leaves 2 px unfilled. */
+    --filled: min(
+      max(calc(var(--share) * 100%), min(var(--share) * 1000000px, 2px)),
+      100% - min((1 - var(--share)) * 1000000px, 2px)
+    );
     width: auto;
     height: var(--space-1);
     margin: 2px var(--space-1) 2px 0;
-    border-color: transparent;
-    /* Anything done shows 2 px at least, and anything left to do leaves 2 px unfilled. */
-    background:
-      linear-gradient(
-          to right,
-          var(--mark-good)
-            min(
-              max(var(--filled), min(var(--share) * 1000000px, 2px)),
-              100% - min((1 - var(--share)) * 1000000px, 2px)
-            ),
-          transparent 0
-        )
-        border-box,
-      linear-gradient(var(--figure-ground), var(--figure-ground)) padding-box,
-      var(--figure-edge);
+    border: 0;
+    box-shadow: inset 0 0 0 1px var(--figure-edge);
   }
 
   .grouped-note {
@@ -674,9 +670,9 @@
   .plan-bar::before {
     content: "";
     display: block;
-    width: calc(var(--share) * 100%);
     height: 100%;
     background: var(--mark-good);
+    transform: translateX(calc(var(--share) * 100% - 100%));
   }
 
   .plan-count {
@@ -1469,12 +1465,36 @@
     max-width: min(100%, calc(100cqi - var(--mark-room)));
   }
 
-  /* No figure is shown over the kept board, so what the line has left is for the age. */
-  .state-line > .state-held + .head-figure {
+  /* No figure is shown over the kept board, so where nothing follows its room, what the line has
+     left is for the age. */
+  .state-line > .state-held + .head-figure:last-child {
     flex-grow: 0;
   }
 
-  /* On its ground, because beside a trouble the age can be wider than the unseen words. */
+  /* A trouble or a button after the figure stands where it stands after the first read: the words
+     take their own room alone, the figure keeps its room, and the age is cut to what is left. */
+  .state-line > .state-held:has(~ :not(.head-figure)) {
+    flex: 0 1 auto;
+  }
+
+  .state-held:has(~ :not(.head-figure)) > .state-kept {
+    contain: inline-size;
+  }
+
+  .state-held:has(~ :not(.head-figure)) > .state-kept > .state-said {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .state-held:has(~ :not(.head-figure)) .state-age {
+    flex: 0 1 auto;
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* On its ground, which covers the unseen words. */
   .state-kept {
     position: relative;
     display: flex;
@@ -1546,6 +1566,10 @@
 
   .head-quiet > .btn {
     min-height: 44px;
+  }
+
+  .resume-room {
+    visibility: hidden;
   }
 
   .session-id {
@@ -1823,16 +1847,22 @@
   /* How much is done of what the words beside it say. */
   .meter {
     --share: 0;
+    --filled: calc(var(--share) * 100%);
     box-sizing: border-box;
     width: var(--space-10);
     height: 10px;
+    overflow: hidden;
     border: 1px solid var(--figure-edge);
     border-radius: var(--r-x);
-    background: linear-gradient(
-      to right,
-      var(--mark-good) calc(var(--share) * 100%),
-      var(--figure-ground) 0
-    );
+    background: var(--figure-ground);
+  }
+
+  .meter::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: var(--mark-good);
+    transform: translateX(calc(var(--filled) - 100%));
   }
 
   .empty {
@@ -1863,6 +1893,43 @@
   .list > li[data-landed] {
     outline: 2px solid var(--focus);
     outline-offset: -1px;
+  }
+
+  .list > li[data-fading] {
+    outline-offset: -1px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.meter, .plan-bar)::before,
+    .usage-amount {
+      transition: transform var(--motion-bar) var(--motion-ease);
+    }
+
+    /* The marks of sessions alone, where one is at work: a step of a plan does not breathe, and what
+       waits for the user has another tone. */
+    :is(.tab > .grouped-mark, .rail-session > .grouped-mark, #session-mark, #bar-mark).accent {
+      animation: working-pulse var(--motion-pulse) ease-in-out infinite;
+    }
+
+    :is(.grouped-row, .list > li)[data-fading] {
+      animation: landed-fade var(--motion-mark) linear;
+    }
+
+    @keyframes working-pulse {
+      50% {
+        opacity: var(--motion-pulse-low);
+      }
+    }
+
+    @keyframes landed-fade {
+      from {
+        outline: 2px solid var(--focus);
+      }
+
+      to {
+        outline: 2px solid transparent;
+      }
+    }
   }
 
   .ord {
@@ -5441,9 +5508,12 @@
   }
 
   .usage-amount {
+    --share: 0;
     display: block;
     height: 100%;
     background: var(--ink-2);
+    /* As wide as its bar and moved out of it by what is not used, never past its end. */
+    transform: translateX(calc(min(var(--share), 1) * 100% - 100%));
   }
 
   .usage-percent,
@@ -6282,23 +6352,23 @@
     .wrap:not([data-keyboard]) .overview-foot[data-floating] {
       transform-origin: var(--reveal-x) var(--reveal-y);
       transition:
-        opacity calc(var(--motion-reveal-in) / 6) var(--motion-reveal-ease),
-        transform var(--motion-reveal-in) var(--motion-reveal-ease);
+        opacity calc(var(--motion-reveal-in) / 6) var(--motion-ease),
+        transform var(--motion-reveal-in) var(--motion-ease);
     }
 
     .wrap:not([data-keyboard]) .overview-foot[data-floating="closed"] {
       transform: scale(0.92);
       transition:
-        opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease)
+        opacity calc(var(--motion-reveal-out) / 2) var(--motion-ease)
           calc(var(--motion-reveal-out) / 6),
-        transform var(--motion-reveal-out) var(--motion-reveal-ease);
+        transform var(--motion-reveal-out) var(--motion-ease);
     }
 
     /* The delivery box has no box of its own there, so an opacity on it would do nothing. */
     .wrap:not([data-keyboard])
       .overview-foot[data-floating]
       :is(.message-close, .overview-foot-line, .delivery-box > *) {
-      transition: opacity calc(var(--motion-reveal-in) / 2) var(--motion-reveal-ease)
+      transition: opacity calc(var(--motion-reveal-in) / 2) var(--motion-ease)
         calc(var(--motion-reveal-in) / 6);
     }
 
@@ -6306,16 +6376,16 @@
       .overview-foot[data-floating="closed"]
       :is(.message-close, .overview-foot-line, .delivery-box > *) {
       opacity: 0;
-      transition: opacity calc(var(--motion-reveal-out) / 6) var(--motion-reveal-ease);
+      transition: opacity calc(var(--motion-reveal-out) / 6) var(--motion-ease);
     }
 
     .places-row > * {
-      transition: opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease)
+      transition: opacity calc(var(--motion-reveal-out) / 2) var(--motion-ease)
         calc(var(--motion-reveal-out) / 6);
     }
 
     .places-row[data-message-open] > * {
-      transition: opacity calc(var(--motion-reveal-in) / 6) var(--motion-reveal-ease);
+      transition: opacity calc(var(--motion-reveal-in) / 6) var(--motion-ease);
     }
   }
 

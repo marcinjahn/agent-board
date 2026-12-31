@@ -25,6 +25,9 @@ export type SessionStanding = {
   /** A pause or a resumed start is said in the place of the state. */
   controlled: boolean;
   resumable: boolean;
+  /** The session is over and the server has yet to say whether it can be resumed, so the header
+      holds the room of "Resume". */
+  holdsResumeRoom: boolean;
   /** A press is on its way, so another would do nothing. */
   underWay: boolean;
   /** Why an ended session cannot be resumed, or "". */
@@ -52,6 +55,7 @@ export function sessionStanding(
     mark: stateMark(shown.state),
     controlled: false,
     resumable: false,
+    holdsResumeRoom: false,
     underWay: false,
     why: "",
     idToCopy: "",
@@ -70,6 +74,10 @@ export function sessionStanding(
   const standing = {
     ...ordinary,
     resumable: over ? !!can?.resumable : canGoOn(session),
+    holdsResumeRoom:
+      over &&
+      ControlsStore.controls.value === null &&
+      !ControlsStore.controlsAbsent.value,
     underWay: !!ControlsStore.pressesUnderWay.value[sid],
     why,
     idToCopy: why && can?.whyNotResumable === "no_record" ? sid : "",

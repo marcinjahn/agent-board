@@ -235,10 +235,12 @@
   number until the server has said what can be done with the sessions; only a server without session
   controls takes it away.
 - Over the kept board the session's header says the state without its running times
-  (`partsWithoutRunningTimes()` of `rules/state-parts.ts`), and the age of that board is always whole:
-  what shortens is the state's words, and "Reconnecting…" in the phone's bar. The words with their
-  times stand unseen in the same place (`.state-room`), so the header is as high as after the first
-  read.
+  (`partsWithoutRunningTimes()` of `rules/state-parts.ts`), and the age of that board is whole: what
+  shortens is the state's words, and "Reconnecting…" in the phone's bar. At a desk, where a trouble
+  line or "Resume" follows the state, those stand where they will after the read, and the age is cut
+  instead, whole in its `title`. The words with their times stand unseen in the same place
+  (`.state-room`), so the header is as high as after the first read. Until the server has said what
+  can be done with an ended session, the header holds the room of "Resume" (`holdsResumeRoom`).
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
@@ -609,13 +611,18 @@ What browsers do, as read on 2026-12-30:
 - The closed box stays on the page, transparent and with its controls inert, so that a screen reader
   still tells what becomes of the messages. It grows out of the button and goes back into it
   (`--reveal-x`, `--reveal-y`), with `--motion-reveal-in`, `--motion-reveal-out` and
-  `--motion-reveal-ease` of `tokens.css`. What goes fades out in the first sixth of that time, and
+  `--motion-ease` of `tokens.css`. What goes fades out in the first sixth of that time, and
   only then does what comes fade in: the bar and the button on one side, what is in the box on the
   other, so that the controls of the two are never read at once. The box's ground is there after the
   first sixth of the opening and stays until the box's controls have gone. The bar and the button
   fade each by itself: an opacity on their row would take their blur away. Only `opacity` and
   `transform` move, so the state is there at once. Nothing moves with reduced motion or on the
   keyboard.
+- Every duration, distance and easing of a motion is a custom property of `tokens.css`, and every
+  motion stands under `prefers-reduced-motion: no-preference`, moves `transform`, `opacity` or a
+  colour, and ends in the look the page has without it. A bar's fill is moved within its clipped
+  track, the mark of a working session pulses, and the mark of a tapped notification fades out
+  (`data-fading`, which `notices.ts` sets once `data-landed` is taken off).
 - The bar and the button are translucent. The open box is not, as it is read and written in.
 - The box's controls are told by their fills. The field's border is transparent, not gone: forced
   colours draw it, and with `prefers-contrast: more` it takes `--edge`. In the `desk` arrangement's

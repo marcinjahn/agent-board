@@ -11,9 +11,26 @@ export type RowValues = {
   readReports: Record<string, ReadReport>;
   drafts: Record<string, string>;
   unsaved: Record<string, Unsaved>;
-  /** The key of the row a tapped notification was about. */
-  pointedAt: string | null;
+  /** The row a tapped notification was about. */
+  pointedAt: TapStore.PointedRow | null;
 };
+
+export type Pointed = "marked" | "fading";
+
+export function pointedOf(
+  pointed: TapStore.PointedRow | null,
+  key: string,
+): Pointed | undefined {
+  if (pointed?.key !== key) return undefined;
+  return pointed.fading ? "fading" : "marked";
+}
+
+export function pointedAttributes(pointed: Pointed | undefined) {
+  return {
+    "data-landed": pointed === "marked" ? "" : undefined,
+    "data-fading": pointed === "fading" ? "" : undefined,
+  };
+}
 
 /* What one row shows of them. */
 export type OwnValues = {
@@ -22,7 +39,7 @@ export type OwnValues = {
   readReport: ReadReport | undefined;
   draft: string | undefined;
   unsaved: Unsaved | undefined;
-  pointedAt: boolean;
+  pointedAt: Pointed | undefined;
 };
 
 export function readRowValues(): RowValues {
@@ -31,7 +48,7 @@ export function readRowValues(): RowValues {
     readReports: RowStore.readReports.value,
     drafts: RowStore.drafts.value,
     unsaved: RowStore.unsaved.value,
-    pointedAt: TapStore.pointedAt.value?.key ?? null,
+    pointedAt: TapStore.pointedAt.value,
   };
 }
 
@@ -43,6 +60,6 @@ export function ownValues(values: RowValues, key: string): OwnValues {
     readReport: values.readReports[key],
     draft: values.drafts[key],
     unsaved: values.unsaved[key],
-    pointedAt: values.pointedAt === key,
+    pointedAt: pointedOf(values.pointedAt, key),
   };
 }

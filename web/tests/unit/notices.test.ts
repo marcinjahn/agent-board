@@ -256,12 +256,17 @@ test("a tap is used once: nothing of it is left for a later redraw or a second l
   ]);
 });
 
-test("the row a tap leads to is marked for a moment", async () => {
+test("the row a tap leads to is marked for a moment, and its mark fades out", async () => {
   const { read, Notices, TapStore } = await loaded();
   read("one");
   Notices.openNotified({ sid: "a", view: null, item: "one" });
   assert.deepStrictEqual(TapStore.pointedAt.value, {
     key: itemKey("a", "one"),
+  });
+  await vi.advanceTimersByTimeAsync(2000);
+  assert.deepStrictEqual(TapStore.pointedAt.value, {
+    key: itemKey("a", "one"),
+    fading: true,
   });
   await vi.advanceTimersByTimeAsync(10_000);
   assert.strictEqual(TapStore.pointedAt.value, null);

@@ -60,7 +60,7 @@ export function WindowParts({
               <span
                 class="usage-amount"
                 data-level={window.level ?? undefined}
-                style={{ width: window.share * 100 + "%" }}
+                style={{ "--share": String(window.share) }}
               />
             )}
           </span>

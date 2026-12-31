@@ -36,6 +36,8 @@ export const SESSION_GONE =
 /* Longer than a poll, so that a visible page in another window has recorded what it shows. */
 const SETTLE_MS = POLL_MS + 1000;
 const POINTED_MS = 2000;
+/* Longer than the stylesheet takes to fade the mark out. */
+const FADED_MS = 1000;
 
 /* `startedAt` is when the fetch of the board on screen began. */
 export function notifyOfBoard(startedAt: number): void {
@@ -182,8 +184,19 @@ function pointAt(key: string): void {
   const pointed = { key };
   TapStore.pointedAt.value = pointed;
   setTimeout(() => {
-    if (TapStore.pointedAt.value !== pointed) return;
-    TapStore.pointedAt.value = null;
-    drawRowValues();
+    const fading = { key, fading: true as const };
+    if (!replacePointed(pointed, fading)) return;
+    setTimeout(() => replacePointed(fading, null), FADED_MS);
   }, POINTED_MS);
+}
+
+/* Does nothing where another row has been marked since. */
+function replacePointed(
+  from: TapStore.PointedRow,
+  to: TapStore.PointedRow | null,
+): boolean {
+  if (TapStore.pointedAt.value !== from) return false;
+  TapStore.pointedAt.value = to;
+  drawRowValues();
+  return true;
 }

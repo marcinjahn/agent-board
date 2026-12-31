@@ -8,6 +8,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
+import { rowOf } from "./overview";
 import { standInForClipboard } from "./support/clipboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -341,6 +342,40 @@ for (const { name, fields, controls, words, resumes, why } of HEADS)
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0].route).toBe("live" in fields ? "resumed-start" : "resume");
   });
+
+test("Resume arrives in a head that has held its room, and moves nothing below it", async ({
+  page,
+  sessions,
+}) => {
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add({
+    items: {
+      "loan-period": { kind: "decision", title: "How long is a loan?" },
+    },
+  });
+  replies.change((reply) => changeSession(reply, sid, OVER));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/session-controls", async (route) => {
+    await held;
+    await route.fulfill({ json: { sessions: { [sid]: RESUMABLE } } });
+  });
+  await page.goto(`/#${sid}`);
+
+  const head = page.locator("#session");
+  const resume = head.getByRole("button", { name: "Resume", exact: true });
+  const below = () => rectangleOf(rowOf(page, "loan-period"));
+  await expect(head.locator(".resume-room")).toBeAttached();
+  await expect(resume).toHaveCount(0);
+  const before = await below();
+
+  release();
+  await expect(resume).toBeVisible();
+  await expect(head.locator(".resume-room")).toHaveCount(0);
+  const after = await below();
+  expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(after.left - before.left)).toBeLessThanOrEqual(1);
+});
 
 test("the focus of the head's Resume stays beside it once the session goes on", async ({
   page,

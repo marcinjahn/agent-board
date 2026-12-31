@@ -291,7 +291,7 @@ function Figures({
           {cpuShare !== null && (
             <span
               class="usage-amount"
-              style={{ width: cpuShare * 100 + "%" }}
+              style={{ "--share": String(cpuShare) }}
             />
           )}
         </span>

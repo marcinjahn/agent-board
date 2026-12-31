@@ -118,9 +118,9 @@
     input,
     textarea {
       transition:
-        background-color 120ms ease-out,
-        box-shadow 120ms ease-out,
-        border-color 120ms ease-out;
+        background-color var(--motion-control),
+        box-shadow var(--motion-control),
+        border-color var(--motion-control);
     }
 
     button:active,
@@ -132,7 +132,7 @@
 
     button > .icon,
     summary .icon {
-      transition: transform 120ms ease-out;
+      transition: transform var(--motion-control);
     }
   }
 

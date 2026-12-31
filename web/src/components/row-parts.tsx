@@ -23,7 +23,7 @@ import { ago } from "../rules/time-ago.ts";
 import * as RowStore from "../stores/rows.ts";
 import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
-import type { OwnValues } from "./row-values.ts";
+import { pointedAttributes, type OwnValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
 const str = NotificationRules.str;
@@ -51,7 +51,7 @@ export function Row({
       id={rowId(of.id)}
       data-item={of.id}
       data-session={of.sid}
-      data-landed={values.pointedAt ? "" : undefined}
+      {...pointedAttributes(values.pointedAt)}
       class={className}
       tabIndex={-1}
     >

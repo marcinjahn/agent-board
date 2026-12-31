@@ -11,14 +11,20 @@ export const closeBoxButton = (page: Page) =>
   page.getByRole("button", { name: "Close the message box" });
 
 /**
- * Waits until no transition of the part or of what is in it runs, for its box and its colours to be
- * the final ones.
+ * Waits until no motion of the part or of what is in it runs, for its box and its colours to be the
+ * final ones. A motion that never ends is not waited for.
  */
 export async function atRest(part: Locator): Promise<void> {
   await expect
     .poll(() =>
       part.evaluate(
-        (element) => element.getAnimations({ subtree: true }).length,
+        (element) =>
+          element
+            .getAnimations({ subtree: true })
+            .filter(
+              (motion) =>
+                motion.effect?.getComputedTiming().endTime !== Infinity,
+            ).length,
       ),
     )
     .toBe(0);

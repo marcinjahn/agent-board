@@ -157,6 +157,7 @@ const STATES = [
     kept: "Claude is working",
     read: "Claude is working for 6 min",
     isLong: false,
+    followed: false,
   },
   {
     what: "a stop on an error with its reason",
@@ -171,6 +172,7 @@ const STATES = [
     kept: LONG_STOP,
     read: `${LONG_STOP}, stopped 6 min ago`,
     isLong: true,
+    followed: false,
   },
   {
     what: "a paused session with its button",
@@ -186,6 +188,7 @@ const STATES = [
     kept: PAUSED_SINCE,
     read: PAUSED_SINCE,
     isLong: false,
+    followed: true,
   },
   {
     what: "a working session that an answer was not delivered to",
@@ -204,6 +207,7 @@ const STATES = [
     kept: "Claude is working",
     read: "Claude is working for 6 min",
     isLong: false,
+    followed: true,
   },
 ];
 
@@ -402,8 +406,8 @@ for (const size of [
       release();
     });
 
-    for (const { what, fields, kept, read, isLong } of STATES)
-      test(`has the whole age of the kept board beside ${what}, which has no running time until the first read`, async ({
+    for (const { what, fields, kept, read, isLong, followed } of STATES)
+      test(`says the age of the kept board beside ${what}, which has no running time until the first read`, async ({
         context,
         host,
         sessions,
@@ -423,7 +427,10 @@ for (const size of [
         const below = () => rectangleOf(rowOf(page, "loan-period"));
         const before = await below();
         const over = await standingsOver(page, WIDTHS);
-        expect(over[0].ageIsWhole).toBe(true);
+        /* Where something follows, the age may be cut and is whole in its tip. */
+        if (followed)
+          await expect(age).toHaveAttribute("title", "Last read 5 min ago");
+        else expect(over[0].ageIsWhole).toBe(true);
         if (isLong) expect(over[0].wordsAreCut).toBe(true);
 
         release();
@@ -438,9 +445,37 @@ for (const size of [
           after.map(({ height }) => height),
         );
         const withRoom = over.filter(({ ageFits }) => ageFits);
-        expect(withRoom.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
-        expect(withRoom.some(({ wordsAreCut }) => wordsAreCut)).toBe(true);
+        if (!followed) {
+          expect(withRoom.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
+          expect(withRoom.some(({ wordsAreCut }) => wordsAreCut)).toBe(true);
+        }
         expect(over.some(({ ageFits }) => !ageFits)).toBe(true);
+      });
+
+    for (const { what, fields } of STATES.filter(({ followed }) => followed))
+      test(`moves nothing that follows the state of ${what} at the first read`, async ({
+        context,
+        host,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add({ items: ITEMS });
+        await answerWith(context, sid, fields());
+        await (await openFirst(context, `/#${sid}`)).page.close();
+        await context.clock.fastForward("05:00");
+        const release = host.hold(BOARD_READS);
+
+        const { page } = await openAgain(context, `/#${sid}`);
+        const follower = page
+          .locator("#session .state-line")
+          .locator(".head-trouble, #head-resume");
+        await expect(page.locator(".state-age")).toBeVisible();
+        const before = await rectangleOf(follower);
+
+        release();
+        await expect(page.locator(".state-age")).toHaveCount(0);
+        const after = await rectangleOf(follower);
+        expect(Math.abs(after.left - before.left)).toBeLessThan(1);
+        expect(Math.abs(after.top - before.top)).toBeLessThan(1);
       });
 
     test("breaks the command that starts the server at most between its arguments, and gives it whole to a copy", async ({

@@ -1133,7 +1133,7 @@ test.describe("on a phone", () => {
         return {
           in: parseFloat(value("--motion-reveal-in")),
           out: parseFloat(value("--motion-reveal-out")),
-          easing: value("--motion-reveal-ease"),
+          easing: value("--motion-ease"),
         };
       });
 
