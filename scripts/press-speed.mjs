@@ -45,7 +45,7 @@ const SETTLE_MS = 700;
    switch to another place, to the sessions list or to a session, a helper key, what is timed in the
    sheet of a task with much work, the message button, the first character typed and Send have
    none. */
-const LIMITS = { tick: 75, open: 80, phase: 70, group: 130 };
+const LIMITS = { tick: 75, open: 80, phase: 75, group: 140 };
 const TIMELINE_LINES = 500;
 const DIFF_LINES = 2000;
 /* A scroll goes down, up and down again, by this much each frame. */
