@@ -115,6 +115,7 @@ function changeAndPlay(change: () => void): void {
     const after = readPage(
       drawnChoices,
       (_, key, scope) => before.areas.get(key) === scope,
+      before.places,
     );
     const news = newsOf(before, after);
     /* A copy stays only while its area does and its part has not come back. */
@@ -218,10 +219,12 @@ function choiceFor(area: Element, choices: Choices): string {
 }
 
 /* `choices` are those the page was drawn with; null where that is not known. Of the areas on screen
-   only the `wanted` ones are read. */
+   only the `wanted` ones are read. After a change `had` are the places from before it: what is not
+   among them has just come and shows its signs as part of itself, so those are not read. */
 function readPage(
   choices: Choices | null,
   wanted: (area: Element, key: string, scope: string) => boolean,
+  had?: Reading["places"],
 ): Reading {
   const areas = new Map<string, string>();
   const areaKeys = new Map<Element, string>();
@@ -304,6 +307,8 @@ function readPage(
   ])) {
     const area = nearest(areaKeys, element);
     if (area === undefined || !areas.has(area)) continue;
+    const block = nearest(blockKeys, element);
+    if (had && block !== undefined && !had.has(block)) continue;
     if (!hasBox(element) || isInCopy(element)) continue;
     const isMark = element.matches(".grouped-mark");
     const holder = element.closest("[id]")?.id;
@@ -313,7 +318,7 @@ function readPage(
     signs.push({
       key,
       area,
-      owner: nearest(blockKeys, element) ?? area,
+      owner: block ?? area,
       value: isMark ? element.innerHTML : text,
       tone: isMark ? element.className : undefined,
       counted:
