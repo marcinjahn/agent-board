@@ -295,7 +295,19 @@ test("the row the place is kept on stays while a row above it leaves", async ({
   await scrollRowTo(listsScroller(page, project.name), read, 250);
   const { top } = await rectangleOf(read);
 
-  await board.cli("done", "--session", sid, "shelf-02");
+  /* The topmost row in sight: it is seen to leave, and nothing kept stands above it. */
+  const leaving = await listsScroller(page, project.name).evaluate(
+    (scroller) => {
+      const from = scroller.getBoundingClientRect().top;
+      const first = [
+        ...scroller.querySelectorAll('#main-items li [id^="it-"]'),
+      ].find((row) => row.closest("li")!.getBoundingClientRect().bottom > from);
+      return first!.id.slice("it-".length);
+    },
+  );
+  expect(leaving < "shelf-10", "a row above the one read").toBe(true);
+
+  await board.cli("done", "--session", sid, leaving);
   await poll(page);
   await expect(page.locator("#main-items .leaving")).toBeAttached();
   for (const at of await topsThroughMotion(page, read))

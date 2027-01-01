@@ -207,6 +207,51 @@ function cases() {
     await expect(page.locator(".leaving")).toHaveCount(0);
   });
 
+  test("a long fold copies only the rows in the window as it closes", async ({
+    page,
+    context,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({
+      initiative: {
+        name: "catalogue-migration",
+        phases: [
+          { title: "New ledger", status: "pending" },
+          ...Array.from({ length: 80 }, (_, index) => ({
+            title: `Old ledger ${index + 1}`,
+            status: "completed" as const,
+          })),
+        ],
+      },
+    });
+    await freezeMotions(page, context);
+    await page.goto(`/#${sid}`);
+    await openPlace(page, "initiative");
+    const toggle = page.locator("#initiative-completed-toggle");
+    await toggle.click();
+    await expect(page.getByText("Old ledger 80")).toBeAttached();
+    await finishMotions(page);
+
+    /* Pressed and counted in one go: a copy does not stay for long. */
+    const { rows, inWindow, copies } = await toggle.evaluate((button) => {
+      const boxes = [
+        ...document.querySelectorAll("#initiative-completed li"),
+      ].map((row) => row.getBoundingClientRect());
+      (button as HTMLElement).click();
+      return {
+        rows: boxes.length,
+        inWindow: boxes.filter(
+          ({ top, bottom }) => top < innerHeight && bottom > 0,
+        ).length,
+        copies: document.querySelectorAll(".leaving").length,
+      };
+    });
+
+    expect(rows).toBeGreaterThan(inWindow);
+    expect(copies).toBeGreaterThan(0);
+    expect(copies).toBeLessThanOrEqual(inWindow);
+  });
+
   test("what a closed or opened pane shows fades in", async ({
     page,
     context,

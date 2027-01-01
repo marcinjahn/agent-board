@@ -370,6 +370,7 @@ function playLeaving(
     .filter(([key]) => after.places.has(key))
     .map(([, { element }]) => element);
   let faded = false;
+  const isSeen = seenInWindow();
   /* In the order of the document, so that a group comes before what it holds. */
   for (const { key, area } of before.blocks) {
     if (!news.left.has(key)) continue;
@@ -384,6 +385,7 @@ function playLeaving(
     const drawn = keepsRows ? place.head : place;
     if (!drawn) continue;
     if (!keepsRows) covered.set(element, true);
+    if (!isSeen(drawn.box)) continue;
     fadeCopy(key, area, home, drawn, motion.leave);
     faded = true;
   }
