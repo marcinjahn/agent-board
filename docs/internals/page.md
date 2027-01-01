@@ -241,10 +241,12 @@
   At a desk the words and the age also take the room of the session's figure, which is not shown
   there. A trouble line on a line of its own stands at the read where it stood before. On the line
   of the state, what follows the state moves toward it at the read where the words and the age were
-  wider than the words with their times and that line had room for more than the latter: "Resume" by
-  a few pixels, and a trouble line by as much as the difference, which is some tens of pixels for a
-  working session in a wide header, as beside a folded terminal. Until the server has said what can
-  be done with an ended session, the header holds the room of "Resume" (`holdsResumeRoom`).
+  wider than the words with their times, and by at most the difference. "Resume" moves by a few
+  pixels, where that line had room for more than the latter. A trouble line moves only where the line
+  had room to spare, which for a session that has not ended means room beyond that of its figure. The
+  difference is some tens of pixels for a working session in a wide header, as beside a folded
+  terminal. Until the server has said what can be done with an ended session, the header holds the
+  room of "Resume" (`holdsResumeRoom`).
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
