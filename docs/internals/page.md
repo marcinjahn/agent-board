@@ -236,11 +236,13 @@
   controls takes it away.
 - Over the kept board the session's header says the state without its running times
   (`partsWithoutRunningTimes()` of `rules/state-parts.ts`), and the age of that board is whole: what
-  shortens is the state's words, and "Reconnecting…" in the phone's bar. At a desk, where a trouble
-  line or "Resume" follows the state, those stand where they will after the read, and the age is cut
-  instead, whole in its `title`. The words with their times stand unseen in the same place
-  (`.state-room`), so the header is as high as after the first read. Until the server has said what
-  can be done with an ended session, the header holds the room of "Resume" (`holdsResumeRoom`).
+  shortens is the state's words, and "Reconnecting…" in the phone's bar. The words with their times
+  stand unseen in the same place (`.state-room`), so the header is as high as after the first read.
+  At a desk the words and the age also take the room of the session's figure, which is not shown
+  there, so a trouble line and "Resume" mostly stand where they will after the read. Where short
+  words and the age are wider than the room of the words with their times, "Resume" can move by a
+  few pixels at the read. Until the server has said what can be done with an ended session, the
+  header holds the room of "Resume" (`holdsResumeRoom`).
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is

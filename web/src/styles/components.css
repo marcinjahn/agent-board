@@ -1476,39 +1476,16 @@
     max-width: min(100%, calc(100cqi - var(--mark-room)));
   }
 
-  /* No figure is shown over the kept board, so where nothing follows its room, what the line has
-     left is for the age. */
-  .state-line > .state-held + .head-figure:last-child {
+  /* No figure is shown over the kept board, so what the line has left is for the age. */
+  .state-line > .state-held + .head-figure:not(:has(~ .head-trouble)) {
     flex-grow: 0;
   }
 
-  /* A trouble or a button after the figure stands where it stands after the first read: the words
-     take their own room alone, the figure keeps its room, and the age is cut to what is left. */
-  .state-line > .state-held:has(~ :not(.head-figure)) {
-    flex: 0 1 auto;
-  }
-
-  .state-held:has(~ :not(.head-figure)) > .state-kept {
-    contain: inline-size;
-  }
-
-  .state-held:has(~ :not(.head-figure)) > .state-kept > .state-said {
-    flex: none;
-    max-width: 100%;
-  }
-
-  /* The words stay whole, so that the gap behind them gives way and not they. */
-  .state-held:has(~ :not(.head-figure)) .state-label {
-    flex: none;
-    max-width: calc(100% - var(--mark-room));
-  }
-
-  .state-held:has(~ :not(.head-figure)) .state-age {
-    flex: 0 1 auto;
-    overflow: hidden;
-    min-width: 0;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  /* Before a trouble line the words and the age still come first, and the figure's room takes what
+     they leave: on a line that it has to itself, it holds the trouble where it stands after the first
+     read. */
+  .state-line > .state-held:has(~ .head-trouble) {
+    flex-grow: 999;
   }
 
   /* On its ground, which covers the unseen words. */
