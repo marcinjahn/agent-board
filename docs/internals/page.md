@@ -239,10 +239,12 @@
   shortens is the state's words, and "Reconnecting…" in the phone's bar. The words with their times
   stand unseen in the same place (`.state-room`), so the header is as high as after the first read.
   At a desk the words and the age also take the room of the session's figure, which is not shown
-  there, so a trouble line and "Resume" mostly stand where they will after the read. Where short
-  words and the age are wider than the room of the words with their times, "Resume" can move by a
-  few pixels at the read. Until the server has said what can be done with an ended session, the
-  header holds the room of "Resume" (`holdsResumeRoom`).
+  there. A trouble line on a line of its own stands at the read where it stood before. On the line
+  of the state, what follows the state moves toward it at the read where the words and the age were
+  wider than the words with their times and that line had room for more than the latter: "Resume" by
+  a few pixels, and a trouble line by as much as the difference, which is some tens of pixels for a
+  working session in a wide header, as beside a folded terminal. Until the server has said what can
+  be done with an ended session, the header holds the room of "Resume" (`holdsResumeRoom`).
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
